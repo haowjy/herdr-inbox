@@ -1707,7 +1707,7 @@ class InboxCoordinator {
   // - local paths inside appHome() become relative asset paths immediately
   // - local paths outside appHome() and remote-machine paths are cached once
   //   under `${appHome()}/data/image-cache/` and trigger a redraw when ready.
-  resolveImageSrc(page, rawSrc) {
+  resolveImageSrc(page, rawSrc, liveCx = null) {
     if (typeof rawSrc !== "string") return null;
     const trimmed = rawSrc.trim();
     if (!trimmed) return null;
@@ -1741,7 +1741,8 @@ class InboxCoordinator {
     if (hit === "loading" || hit === "error") return null;
     if (typeof hit === "string") return hit;
 
-    if (!this.ownerCx || checking()) return null;
+    const runner = liveCx || this.ownerCx;
+    if (!runner || checking()) return null;
     this.imageCache.set(cacheKey, "loading");
 
     // Stable short hash + safe extension
@@ -1756,14 +1757,14 @@ class InboxCoordinator {
     const relPath = `data/image-cache/${safeMachine}-${h.toString(16)}.${ext}`;
     const destPath = `${appHome()}/${relPath}`;
 
-    this.ownerCx.spawn(async () => {
+    runner.spawn(async () => {
       try {
         await fs.mkdir(`${appHome()}/data/image-cache`, { recursive: true });
         if (!machine) {
           const bytes = await fs.readFile(path);
           const tmp = `${destPath}.tmp-${Date.now()}`;
           await fs.writeFile(tmp, bytes);
-          await fs.rename(tmp, destPath);
+          await safeRename(tmp, destPath);
         } else {
           const res = await exec("sh", ["-c", 'base64 < "$1"', "sh", path], {
             on: machine,
@@ -1792,7 +1793,7 @@ class InboxCoordinator {
           }
           const tmp = `${destPath}.tmp-${Date.now()}`;
           await fs.writeFile(tmp, out);
-          await fs.rename(tmp, destPath);
+          await safeRename(tmp, destPath);
         }
         this.imageCache.set(cacheKey, relPath);
         this.notifyAll();

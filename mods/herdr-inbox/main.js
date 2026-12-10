@@ -212,7 +212,8 @@ export default class HerdrInbox extends View {
     coordinator.unsubscribe(this.cx);
   }
 
-  render() {
+  render(cx) {
+    this.renderCx = cx;
     const p = props() ?? {};
     const mode = p.mode ?? (p.page ? "page" : "window");
     if (mode === "sidebar") return this.renderSidebar();
@@ -678,7 +679,7 @@ export default class HerdrInbox extends View {
               interactive: false,
               compact: true,
               idPrefix: `preview-${page.pageId}`,
-              resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src),
+              resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src, this.renderCx),
         onImageClick: (src, alt) =>
           openOverlay({
             mod: "herdr-inbox",
@@ -1047,7 +1048,7 @@ export default class HerdrInbox extends View {
         interactive: true,
         compact: false,
         idPrefix: `full-${page.pageId}`,
-        resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src),
+        resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src, this.renderCx),
         onImageClick: (src, alt) =>
           openOverlay({
             mod: "herdr-inbox",
