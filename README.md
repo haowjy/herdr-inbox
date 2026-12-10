@@ -82,11 +82,11 @@ Under `${HERDR_APP_HOME:-~/.config/herdr-app}/data/pages/<HC_TERMINAL_ID>/` (or 
 | `answers.jsonl` | Mod | Append-only log of sent answers (`{statement, place, hash, message, at}`) |
 | `meta.json` | Mod | Page metadata (`terminal`, `space`, `space_name`, `agent`, `started`, `ended`) |
 
-## Benchmarks
+## Illustrative 2-turn comparison
 
-OpenUI's upstream benchmarks compare OpenUI Lang against JSON UI formats (`-45%` to `-67%` fewer tokens across 7 static scenarios). For a live coding agent, the real alternative is emitting raw HTML+CSS+JS or static Markdown and updating it across turns.
+OpenUI's upstream benchmarks compare OpenUI Lang against JSON UI formats (`-45%` to `-67%` fewer tokens across 7 static scenarios). For a live coding agent, the practical alternative is emitting raw HTML+CSS+JS or static Markdown and updating it across turns.
 
-We ran the same 2-turn PR review task (Turn 1: initial dashboard with status, 2 open decisions, flags, and notes; Turn 2: remove Decision 1 after an answer and update test count to 16 passing) with the same model (`opencode/deepseek-v4.1-flash-free`):
+As one concrete example (not a multi-task benchmark suite), we ran a single 2-turn PR review task (Turn 1: initial dashboard with status, 2 open decisions, flags, and notes; Turn 2: remove Decision 1 after an answer and update test count to 16 passing) with the same model (`opencode/deepseek-v4.1-flash-free`):
 
 | Approach | Prompt read | Turn 1 output (time, ops) | Turn 2 update (time, ops) | 2-turn written | Interactive native UI? |
 |---|---:|---:|---:|---:|---|
