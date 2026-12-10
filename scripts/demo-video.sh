@@ -15,8 +15,13 @@ if [[ "${1:-up}" == "down" ]]; then
   exec "$SB" down
 fi
 
-"$SB" up
 ROOT=$("$SB" root)
+mkdir -p "$ROOT/home"
+if [[ ! -f "$ROOT/home/settings.json" ]]; then
+  printf '{\n  "appearance": "dark"\n}\n' > "$ROOT/home/settings.json"
+fi
+
+"$SB" up
 
 # Install current mods/herdr-inbox
 rm -rf "$ROOT/home/mods/herdr-inbox"
