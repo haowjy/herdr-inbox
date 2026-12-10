@@ -24,6 +24,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
 const MOD_DIR = path.join(REPO_ROOT, "mods", "herdr-inbox");
+const PROMPT_PATH = path.join(MOD_DIR, "openui", "PROMPT.md");
 
 function parseArgs(argv) {
   const opts = {
@@ -31,11 +32,14 @@ function parseArgs(argv) {
     port: 4173,
     host: "127.0.0.1",
     help: false,
+    promptPath: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "-h" || a === "--help") {
       opts.help = true;
+    } else if (a === "--prompt-path") {
+      opts.promptPath = true;
     } else if ((a === "-d" || a === "--dir") && argv[i + 1]) {
       opts.dir = path.resolve(argv[++i]);
     } else if ((a === "-p" || a === "--port") && argv[i + 1]) {
@@ -244,7 +248,7 @@ class StandaloneStore {
     return {
       version: this.version,
       pagesDir: this.pagesDir,
-      manualPath: path.join(REPO_ROOT, "skills", "herdr-inbox", "SKILL.md"),
+      manualPath: path.join(REPO_ROOT, "skills", "agent-dashboard", "SKILL.md"),
       pages,
     };
   }
@@ -1040,9 +1044,17 @@ async function main() {
     console.log(`herdr-inbox — standalone web dashboard fallback (no Herdr required)
 
 Usage: herdr-inbox [--dir <pages-dir>] [--port <4173>] [--host <127.0.0.1>]
+       herdr-inbox --prompt-path
 
 Watches <pages-dir>/<session>/patches/*.oui, parses OpenUI Lang with the same
-schema as the Herdr mod, and serves a live browser dashboard with "Copy answers".`);
+schema as the Herdr mod, and serves a live browser dashboard with "Copy answers".
+
+--prompt-path prints the absolute path of the OpenUI Lang PROMPT.md agents read
+before writing patches, then exits.`);
+    process.exit(0);
+  }
+  if (opts.promptPath) {
+    console.log(PROMPT_PATH);
     process.exit(0);
   }
 
@@ -1098,6 +1110,7 @@ schema as the Herdr mod, and serves a live browser dashboard with "Copy answers"
     const port = typeof addr === "object" && addr ? addr.port : opts.port;
     console.log(`herdr-inbox standalone server listening on http://${opts.host}:${port}`);
     console.log(`Watching pages: ${pagesDir}`);
+    console.log(`Agent prompt: ${PROMPT_PATH}`);
   });
 
   const shutdown = () => {
