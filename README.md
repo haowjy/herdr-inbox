@@ -29,7 +29,7 @@ https://github.com/haowjy/openui-dashboard
 
 The agent reads [RECIPE.md](RECIPE.md), copies `mods/openui-dashboard/` into `~/.config/herdr-app/mods/openui-dashboard/` (it ships pre-built, so no `npm install` or build step is needed), verifies it with `herdr-app check`, and can optionally add the sidebar Dashboards block and pane hover button if you use `herdr-file-viewer`'s `dock-main` layout (see [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md)).
 
-Then install the bundled skill ([skills/dashboard/SKILL.md](skills/dashboard/SKILL.md), invoked as `/dashboard`) so your coding agents know where to write `.oui` patches (reading `references/herdr.md` in Herdr or `references/standalone.md` outside Herdr) and how to use the progressive OpenUI Lang prompt (`openui/PROMPT.md` + on-demand `openui/reference/*.md`):
+Then install the bundled skill ([skills/live-dashboard/SKILL.md](skills/live-dashboard/SKILL.md), invoked as `/live-dashboard`) so your coding agents know where to write `.oui` patches (reading `references/herdr.md` in Herdr or `references/standalone.md` outside Herdr) and how to use the progressive OpenUI Lang prompt (`openui/PROMPT.md` + on-demand `openui/reference/*.md`):
 
 ```sh
 npx skills add haowjy/openui-dashboard
@@ -96,7 +96,7 @@ As one concrete example (not a multi-task benchmark suite), we ran a single 2-tu
 | **OpenUI (flat 82)**<br>Native GPUI | 4,620 tok* | 5,278 tok<br>42s | 5,538 / 1,611 tok<br>6-line patch · 15s | **6,889 tok**<br>57s · **$0.73** | <img src="docs/benchmarks/openui-flat.png" alt="OpenUI flat prompt" width="260"> |
 | **`openui-dashboard` (dashboard preset)**<br>Native GPUI + terminal paste | 2,576 tok* | **4,525 tok**<br>40s | **5,464 / 1,658 tok**<br>6-line patch · 15s | **6,183 tok**<br>55s · **$0.65** | <img src="docs/benchmarks/openui-progressive.png" alt="openui-dashboard preset" width="260"> |
 
-*\*Prompt size measured with `deepseek-ai/DeepSeek-V3` tokenizer (`PROMPT.md` is 2,576 tok for the default 30-component `dashboard` preset — 44% smaller than flat `library.prompt({ editMode: true })` at 4,620 tok; the `minimal` preset drops it further to 1,795 tok). `skills/dashboard/SKILL.md` loads once per session (+149 tok for `references/herdr.md` or +202 tok for `references/standalone.md`). Both OpenUI runs parsed and rendered cleanly on the first try with zero errors.*
+*\*Prompt size measured with `deepseek-ai/DeepSeek-V3` tokenizer (`PROMPT.md` is 2,576 tok for the default 30-component `dashboard` preset — 44% smaller than flat `library.prompt({ editMode: true })` at 4,620 tok; the `minimal` preset drops it further to 1,795 tok). `skills/live-dashboard/SKILL.md` loads once per session (+149 tok for `references/herdr.md` or +202 tok for `references/standalone.md`). Both OpenUI runs parsed and rendered cleanly on the first try with zero errors.*
 
 Across two turns on this task, `openui-dashboard` used **80% fewer output tokens** and **71% lower total API cost** than Raw HTML (`$0.65` in `55s` vs `$2.21` in `4m 10s`), and **67% fewer output tokens** (**37% lower cost**) than HTML with DaisyUI 5 + Tailwind CDN (`$1.03` in `2m 23s`). On Turn 2, Raw HTML and DaisyUI had to re-read `22–25 KB` HTML files across multi-step edit loops (`18,903` and `13,760` new input tokens, plus `436k` and `111k` cache-read tokens). `openui-dashboard` wrote a single 6-line patch (`5,464` new input / `1,658` output tokens, `65k` cache-read tokens) — matching Plain Markdown on Turn 2 reads (`5,448`) and beating it on Turn 2 output (`2,197`).
 

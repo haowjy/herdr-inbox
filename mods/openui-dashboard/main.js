@@ -936,7 +936,7 @@ export default class OpenUIDashboard extends View {
     if (!page) {
       const promptPath = `${appHome()}/mods/openui-dashboard/openui/PROMPT.md`;
       const promptText =
-        "Use the /dashboard skill (if not installed, read https://raw.githubusercontent.com/haowjy/openui-dashboard/main/skills/dashboard/SKILL.md and https://raw.githubusercontent.com/haowjy/openui-dashboard/main/mods/openui-dashboard/openui/PROMPT.md) to create or update a live OpenUI dashboard with your current state, pending decisions, and recommendations.";
+        "Use the /live-dashboard skill (if not installed, read https://raw.githubusercontent.com/haowjy/openui-dashboard/main/skills/live-dashboard/SKILL.md and https://raw.githubusercontent.com/haowjy/openui-dashboard/main/mods/openui-dashboard/openui/PROMPT.md) to create or update a live OpenUI dashboard with your current state, pending decisions, and recommendations.";
       return div()
         .flex()
         .flex_col()
