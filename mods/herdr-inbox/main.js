@@ -3,6 +3,7 @@ import { TextView, Textarea } from "gpui-base";
 import { appHome, checking, closeOverlay, focused, props, spaces, theme } from "herdr";
 import { coordinator, formatDuration } from "./coordinator.js";
 import { renderOpenUIPage } from "./renderer.js";
+import { RADIUS, TYPE } from "./ui-tokens.js";
 
 function appIcon(program, size, t) {
   if (!program?.icon) return null;
@@ -25,10 +26,10 @@ function statusMark(status, ended, t) {
       .flex()
       .items_center()
       .justify_center()
-      .rounded(5)
+      .rounded(RADIUS.sm)
       .bg(t.blocked + "26")
       .text_color(t.blocked)
-      .text_size(10)
+      .text_size(TYPE.xs)
       .font_semibold()
       .child("Needs you");
   }
@@ -79,6 +80,9 @@ export default class HerdrInbox extends View {
     this.cx = cx;
     this.alive = true;
     this.copied = false;
+    this.copiedSeq = 0;
+    this.copiedAnswers = false;
+    this.copiedAnswersSeq = 0;
     this.selectedPageId = null;
     this.scope = "this"; // "this" | "all" in floating window
     this.expandedEarlier = new Set();
@@ -134,7 +138,7 @@ export default class HerdrInbox extends View {
         div()
           .px(4)
           .py(6)
-          .text_size(11)
+          .text_size(TYPE.xs)
           .text_color(t.muted)
           .child("Agent pages appear here as agents write them.")
       );
@@ -166,27 +170,25 @@ export default class HerdrInbox extends View {
               .flex_row()
               .items_center()
               .gap(6)
-              .child(div().text_size(12).font_medium().text_color(t.muted).child("Inbox"))
-              .child(
-                totalPages > 0
-                  ? div().text_size(11.5).text_color(t.dim).child(String(totalPages))
-                  : div()
+              .child(div().text_size(TYPE.sm).font_medium().text_color(t.muted).child("Inbox"))
+              .when(totalPages > 0, (el) =>
+                el.child(div().text_size(TYPE.xs).text_color(t.dim).child(String(totalPages)))
               )
           )
-          .child(
-            totalWaiting > 0
-              ? div()
-                  .h(18)
-                  .px(6)
-                  .flex()
-                  .items_center()
-                  .rounded(5)
-                  .bg(t.accent + "26")
-                  .text_size(10.5)
-                  .font_semibold()
-                  .text_color(t.accent)
-                  .child(`${totalWaiting} waiting`)
-              : div()
+          .when(totalWaiting > 0, (el) =>
+            el.child(
+              div()
+                .h(18)
+                .px(6)
+                .flex()
+                .items_center()
+                .rounded(RADIUS.sm)
+                .bg(t.accent + "26")
+                .text_size(TYPE.xs)
+                .font_semibold()
+                .text_color(t.accent)
+                .child(`${totalWaiting} waiting`)
+            )
           )
       )
       .child(body);
@@ -199,7 +201,7 @@ export default class HerdrInbox extends View {
     sec.child(
       div()
         .px(4)
-        .text_size(11)
+        .text_size(TYPE.xs)
         .font_semibold()
         .text_color(t.dim)
         .child(group.spaceName)
@@ -217,9 +219,10 @@ export default class HerdrInbox extends View {
           .id(`earlier-${key}`)
           .px(4)
           .py(3)
-          .rounded(4)
+          .rounded(RADIUS.sm)
           .cursor_pointer()
-          .text_size(11)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .text_size(TYPE.xs)
           .text_color(t.muted)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
@@ -254,7 +257,7 @@ export default class HerdrInbox extends View {
       .flex_row()
       .items_center()
       .justify_between()
-      .gap(6)
+      .gap(8)
       .child(
         div()
           .flex()
@@ -270,13 +273,15 @@ export default class HerdrInbox extends View {
                 .w(7)
                 .h(7)
                 .flex_none()
-                .rounded(999)
+                .rounded(RADIUS.full)
                 .bg(page.ended ? t.dim : statusColor(page.status, t))
           )
           .child(
             div()
+              .min_w(0)
+              .when(!secondaryLabel, (el) => el.flex_1())
               .truncate()
-              .text_size(12.5)
+              .text_size(TYPE.sm)
               .font_medium()
               .text_color(page.ended ? t.muted : t.foreground)
               .child(primaryLabel)
@@ -284,8 +289,10 @@ export default class HerdrInbox extends View {
           .when(Boolean(secondaryLabel), (el) =>
             el.child(
               div()
+                .flex_1()
+                .min_w(0)
                 .truncate()
-                .text_size(12)
+                .text_size(TYPE.sm)
                 .text_color(t.muted)
                 .child(`· ${secondaryLabel}`)
             )
@@ -298,45 +305,43 @@ export default class HerdrInbox extends View {
           .items_center()
           .gap(5)
           .flex_none()
-          .child(
-            touchedAge
-              ? div().text_size(10.5).text_color(t.dim).child(touchedAge)
-              : div()
+          .when(Boolean(touchedAge), (el) =>
+            el.child(div().text_size(TYPE.xs).text_color(t.dim).child(touchedAge))
           )
-          .child(
-            page.waitingCount > 0
-              ? div()
-                  .h(16)
-                  .px(5)
-                  .flex()
-                  .items_center()
-                  .rounded(4)
-                  .bg(t.accent + "26")
-                  .text_size(10)
-                  .font_semibold()
-                  .text_color(t.accent)
-                  .child(String(page.waitingCount))
-              : div()
+          .when(page.waitingCount > 0, (el) =>
+            el.child(
+              div()
+                .h(16)
+                .px(5)
+                .flex()
+                .items_center()
+                .rounded(RADIUS.sm)
+                .bg(t.accent + "26")
+                .text_size(TYPE.xs)
+                .font_semibold()
+                .text_color(t.accent)
+                .child(String(page.waitingCount))
+            )
           )
-          .child(
-            !page.ended && page.isLiveAgent
-              ? div()
-                  .id(`inbox-jump-${page.pageId}`)
-                  .px(4)
-                  .py(1)
-                  .rounded(4)
-                  .text_size(11)
-                  .text_color(t.dim)
-                  .tooltip("Go to agent")
-                  .hover((s) => s.bg(t.raised).text_color(t.foreground))
-                  .cursor_pointer()
-                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                  .on_click((_e, cx) => {
-                    cx.stop_propagation();
-                    coordinator.focusAgent(page.pageId);
-                  })
-                  .child("↗")
-              : div()
+          .when(!page.ended && page.isLiveAgent, (el) =>
+            el.child(
+              div()
+                .id(`inbox-jump-${page.pageId}`)
+                .px(4)
+                .py(1)
+                .rounded(RADIUS.sm)
+                .text_size(TYPE.xs)
+                .text_color(t.dim)
+                .tooltip("Go to agent")
+                .hover((s) => s.bg(t.raised).text_color(t.foreground))
+                .cursor_pointer()
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => {
+                  cx.stop_propagation();
+                  coordinator.focusAgent(page.pageId);
+                })
+                .child("↗")
+            )
           )
           .child(statusMark(page.status, page.ended, t))
       );
@@ -348,14 +353,18 @@ export default class HerdrInbox extends View {
       .gap(3)
       .px(8)
       .py(6)
-      .rounded(6)
+      .rounded(RADIUS.md)
       .bg(isSelected ? t.selected : t.surface + "80")
       .hover((s) => s.bg(t.hover))
       .cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => {
         if (inWindow) {
-          this.selectedPageId = page.pageId;
+          if (this.selectedPageId !== page.pageId) {
+            this.selectedPageId = page.pageId;
+            this.copiedAnswers = false;
+            this.copiedAnswersSeq += 1;
+          }
           cx.notify();
         } else {
           coordinator.openPageTab(page.pageId);
@@ -401,14 +410,14 @@ export default class HerdrInbox extends View {
         .text_color(t.foreground)
         .child(
           div()
-            .text_size(13)
+            .text_size(TYPE.md)
             .font_medium()
             .text_color(t.foreground)
             .child(pageId ? `No page for ${pageId} yet` : "No page selected")
         )
         .child(
           div()
-            .text_size(12)
+            .text_size(TYPE.sm)
             .text_color(t.muted)
             .child(TextView.markdown(`empty-path-${pageId || "none"}`, `Manual: \`${manualPath}\``).selectable(true))
         )
@@ -421,11 +430,11 @@ export default class HerdrInbox extends View {
                 .id(`copy-prompt-${pageId || "none"}`)
                 .px(10)
                 .py(5)
-                .rounded(5)
+                .rounded(RADIUS.md)
                 .bg(t.raised)
                 .border_1()
                 .border_color(t.border)
-                .text_size(11.5)
+                .text_size(TYPE.sm)
                 .text_color(t.foreground)
                 .cursor_pointer()
                 .hover((s) => s.bg(t.hover))
@@ -433,7 +442,14 @@ export default class HerdrInbox extends View {
                 .on_click((_e, cx) => {
                   cx.write_to_clipboard(promptText);
                   this.copied = true;
+                  const seq = ++this.copiedSeq;
                   cx.notify();
+                  cx.timer.after(1800, () => {
+                    if (this.alive && this.copiedSeq === seq) {
+                      this.copied = false;
+                      this.cx?.notify();
+                    }
+                  });
                 })
                 .child(this.copied ? "Copied prompt" : "Copy prompt for agent")
             )
@@ -455,6 +471,7 @@ export default class HerdrInbox extends View {
       .flex_row()
       .items_center()
       .justify_between()
+      .gap(8)
       .h(28)
       .px(12)
       .bg(t.background)
@@ -466,19 +483,23 @@ export default class HerdrInbox extends View {
           .flex_row()
           .items_center()
           .gap(7)
+          .flex_1()
           .min_w(0)
+          .overflow_hidden()
           .child(
             hdrIcon ??
               div()
                 .w(7)
                 .h(7)
                 .flex_none()
-                .rounded(999)
+                .rounded(RADIUS.full)
                 .bg(page.ended ? t.dim : statusColor(page.status, t))
           )
           .child(
             div()
-              .text_size(12)
+              .min_w(0)
+              .truncate()
+              .text_size(TYPE.sm)
               .font_medium()
               .text_color(t.foreground)
               .child(hdrPrimary)
@@ -486,14 +507,17 @@ export default class HerdrInbox extends View {
           .when(Boolean(hdrSecondary), (el) =>
             el.child(
               div()
-                .text_size(12)
+                .min_w(0)
+                .truncate()
+                .text_size(TYPE.sm)
                 .text_color(t.muted)
                 .child(`· ${hdrSecondary}`)
             )
           )
           .child(
             div()
-              .text_size(11)
+              .flex_none()
+              .text_size(TYPE.xs)
               .text_color(t.dim)
               .child(page.terminal)
           )
@@ -504,9 +528,10 @@ export default class HerdrInbox extends View {
           .flex_row()
           .items_center()
           .gap(8)
+          .flex_none()
           .child(
             div()
-              .text_size(11)
+              .text_size(TYPE.xs)
               .text_color(t.muted)
               .child(
                 page.updated_at
@@ -514,54 +539,54 @@ export default class HerdrInbox extends View {
                   : statusLabel(page)
               )
           )
-          .child(
-            !page.ended && page.isLiveAgent
-              ? div()
-                  .id(`jump-agent-${page.pageId}`)
-                  .px(6)
-                  .py(2)
-                  .rounded(4)
-                  .text_size(11)
-                  .text_color(t.accent)
-                  .cursor_pointer()
-                  .hover((s) => s.bg(t.hover))
-                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                  .on_click(() => coordinator.focusAgent(page.pageId))
-                  .child("Go to agent ↗")
-              : div()
+          .when(!page.ended && page.isLiveAgent, (el) =>
+            el.child(
+              div()
+                .id(`jump-agent-${page.pageId}`)
+                .px(6)
+                .py(2)
+                .rounded(RADIUS.sm)
+                .text_size(TYPE.xs)
+                .text_color(t.accent)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click(() => coordinator.focusAgent(page.pageId))
+                .child("Go to agent ↗")
+            )
           )
-          .child(
-            page.errorText
-              ? div()
-                  .px(5)
-                  .py(1)
-                  .rounded(4)
-                  .bg(t.blocked)
-                  .text_size(10)
-                  .font_semibold()
-                  .text_color(t.background)
-                  .child("Patch error")
-              : div()
+          .when(Boolean(page.errorText), (el) =>
+            el.child(
+              div()
+                .px(5)
+                .py(1)
+                .rounded(RADIUS.sm)
+                .bg(t.blocked)
+                .text_size(TYPE.xs)
+                .font_semibold()
+                .text_color(t.background)
+                .child("Patch error")
+            )
           )
-          .child(
-            page.ended
-              ? div()
-                  .id(`dismiss-${page.pageId}`)
-                  .px(6)
-                  .py(2)
-                  .rounded(4)
-                  .text_size(11)
-                  .text_color(t.muted)
-                  .cursor_pointer()
-                  .hover((s) => s.bg(t.hover))
-                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                  .on_click((_e, cx) => {
-                    cx.spawn(async () => {
-                      await coordinator.dismissPage(page.pageId);
-                    });
-                  })
-                  .child("Dismiss")
-              : div()
+          .when(page.ended, (el) =>
+            el.child(
+              div()
+                .id(`dismiss-${page.pageId}`)
+                .px(6)
+                .py(2)
+                .rounded(RADIUS.sm)
+                .text_size(TYPE.xs)
+                .text_color(t.muted)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => {
+                  cx.spawn(async () => {
+                    await coordinator.dismissPage(page.pageId);
+                  });
+                })
+                .child("Dismiss")
+            )
           )
       );
 
@@ -580,11 +605,11 @@ export default class HerdrInbox extends View {
         div()
           .px(10)
           .py(6)
-          .rounded(6)
+          .rounded(RADIUS.md)
           .bg(t.raised)
           .border_1()
           .border_color(t.border)
-          .text_size(11)
+          .text_size(TYPE.xs)
           .text_color(t.muted)
           .child("This agent has ended. Send is off — you can still pick answers and copy them.")
       );
@@ -593,11 +618,11 @@ export default class HerdrInbox extends View {
         div()
           .px(10)
           .py(6)
-          .rounded(6)
+          .rounded(RADIUS.md)
           .bg(t.raised)
           .border_1()
           .border_color(t.blocked)
-          .text_size(11)
+          .text_size(TYPE.xs)
           .text_color(t.blocked)
           .child("The agent is on a dialog. Send is paused — you can stage or copy answers.")
       );
@@ -606,11 +631,11 @@ export default class HerdrInbox extends View {
         div()
           .px(10)
           .py(6)
-          .rounded(6)
+          .rounded(RADIUS.md)
           .bg(t.raised)
           .border_1()
           .border_color(t.working)
-          .text_size(11)
+          .text_size(TYPE.xs)
           .text_color(t.working)
           .child(
             `Idle for ${formatDuration(idleMs)} — Send will paste into this session with an idle note.`
@@ -623,11 +648,11 @@ export default class HerdrInbox extends View {
         div()
           .px(10)
           .py(6)
-          .rounded(6)
+          .rounded(RADIUS.md)
           .bg(t.raised)
           .border_1()
           .border_color(t.blocked)
-          .text_size(11)
+          .text_size(TYPE.xs)
           .text_color(t.blocked)
           .child(`Send failed: ${page.lastSendError}`)
       );
@@ -677,7 +702,7 @@ export default class HerdrInbox extends View {
           .mx(6)
           .px(10)
           .py(5)
-          .rounded_t(8)
+          .rounded_t(RADIUS.lg)
           .bg(t.raised)
           .border_t_1()
           .border_l_1()
@@ -697,18 +722,18 @@ export default class HerdrInbox extends View {
                 div()
                   .h(16)
                   .px(5)
-                  .rounded(4)
+                  .rounded(RADIUS.sm)
                   .bg(t.accent + "26")
                   .flex()
                   .items_center()
-                  .text_size(10.5)
+                  .text_size(TYPE.xs)
                   .font_semibold()
                   .text_color(t.accent)
                   .child(String(stagedCount))
               )
               .child(
                 div()
-                  .text_size(11.5)
+                  .text_size(TYPE.sm)
                   .text_color(t.foreground)
                   .child(
                     stagedCount === 1
@@ -722,8 +747,8 @@ export default class HerdrInbox extends View {
               .id(`clear-staged-${page.pageId}`)
               .px(6)
               .py(2)
-              .rounded(4)
-              .text_size(11)
+              .rounded(RADIUS.sm)
+              .text_size(TYPE.xs)
               .text_color(t.muted)
               .hover((s) => s.bg(t.hover).text_color(t.foreground))
               .cursor_pointer()
@@ -731,6 +756,7 @@ export default class HerdrInbox extends View {
               .on_click((_e, cx) => {
                 page.staged.clear();
                 this.copiedAnswers = false;
+                this.copiedAnswersSeq += 1;
                 cx.notify();
               })
               .child("Clear staged")
@@ -744,7 +770,7 @@ export default class HerdrInbox extends View {
       .flex_col()
       .gap(6)
       .p(8)
-      .rounded(10)
+      .rounded(RADIUS.lg)
       .bg(t.surface)
       .border_1()
       .border_color(t.border);
@@ -761,7 +787,13 @@ export default class HerdrInbox extends View {
             div()
               .flex_1()
               .min_w(0)
-              .child(Textarea.new(page.composerState))
+              .text_size(TYPE.md)
+              .text_color(t.foreground)
+              .child(
+                Textarea.new(page.composerState)
+                  .text_size(TYPE.md)
+                  .text_color(t.foreground)
+              )
           )
           .child(
             div()
@@ -772,8 +804,8 @@ export default class HerdrInbox extends View {
               .flex()
               .items_center()
               .justify_center()
-              .rounded(6)
-              .text_size(13)
+              .rounded(RADIUS.md)
+              .text_size(TYPE.md)
               .text_color(t.muted)
               .hover((s) => s.bg(t.hover).text_color(t.foreground))
               .tooltip(expanded ? "Collapse message box" : "Expand message box")
@@ -815,7 +847,7 @@ export default class HerdrInbox extends View {
             .flex_1()
             .min_w(0)
             .truncate()
-            .text_size(11)
+            .text_size(TYPE.xs)
             .text_color(t.dim)
             .child(hintText)
         )
@@ -830,16 +862,20 @@ export default class HerdrInbox extends View {
               el.child(
                 div()
                   .id(`clear-all-${page.pageId}`)
+                  .h(26)
                   .px(8)
-                  .py(4)
-                  .rounded(6)
-                  .text_size(11.5)
+                  .flex()
+                  .items_center()
+                  .justify_center()
+                  .rounded(RADIUS.md)
+                  .text_size(TYPE.sm)
                   .text_color(t.muted)
                   .hover((s) => s.bg(t.hover).text_color(t.foreground))
                   .cursor_pointer()
                   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                   .on_click(() => {
                     this.copiedAnswers = false;
+                    this.copiedAnswersSeq += 1;
                     coordinator.clearComposerAndStaged(page.pageId);
                   })
                   .child("Clear")
@@ -848,13 +884,16 @@ export default class HerdrInbox extends View {
             .child(
               div()
                 .id(`copy-staged-${page.pageId}`)
+                .h(26)
                 .px(10)
-                .py(4)
-                .rounded(6)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(RADIUS.md)
                 .bg(t.raised)
                 .border_1()
                 .border_color(t.border)
-                .text_size(11.5)
+                .text_size(TYPE.sm)
                 .text_color(hasContent ? t.foreground : t.dim)
                 .opacity(hasContent ? 1 : 0.5)
                 .when(hasContent, (el) =>
@@ -867,7 +906,14 @@ export default class HerdrInbox extends View {
                       if (txt) {
                         cx.write_to_clipboard(txt);
                         this.copiedAnswers = true;
+                        const seq = ++this.copiedAnswersSeq;
                         cx.notify();
+                        cx.timer.after(1800, () => {
+                          if (this.alive && this.copiedAnswersSeq === seq) {
+                            this.copiedAnswers = false;
+                            this.cx?.notify();
+                          }
+                        });
                       }
                     })
                 )
@@ -877,13 +923,16 @@ export default class HerdrInbox extends View {
               el.child(
                 div()
                   .id(`send-staged-${page.pageId}`)
+                  .h(26)
                   .px(12)
-                  .py(4)
-                  .rounded(6)
+                  .flex()
+                  .items_center()
+                  .justify_center()
+                  .rounded(RADIUS.md)
                   .bg(hasContent ? t.accent : t.raised)
                   .border_1()
                   .border_color(hasContent ? t.accent : t.border)
-                  .text_size(11.5)
+                  .text_size(TYPE.sm)
                   .font_semibold()
                   .text_color(hasContent ? t.accent_foreground : t.dim)
                   .opacity(hasContent ? 1 : 0.55)
@@ -891,9 +940,11 @@ export default class HerdrInbox extends View {
                   .when(hasContent, (btn) =>
                     btn
                       .cursor_pointer()
+                      .hover((s) => s.opacity(0.9))
                       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                       .on_click((_e, cx) => {
                         this.copiedAnswers = false;
+                        this.copiedAnswersSeq += 1;
                         coordinator.sendStagedAnswers(page.pageId, cx);
                       })
                   )
@@ -939,7 +990,7 @@ export default class HerdrInbox extends View {
       leftPane.child(
         div()
           .p(8)
-          .text_size(11)
+          .text_size(TYPE.xs)
           .text_color(t.muted)
           .child("No agent pages in this view yet.")
       );
@@ -967,7 +1018,7 @@ export default class HerdrInbox extends View {
           .bg(t.chrome)
           .border_b_1()
           .border_color(t.border)
-          .child(div().text_size(13).font_semibold().child("Herdr Inbox"))
+          .child(div().text_size(TYPE.lg).font_semibold().child("Herdr Inbox"))
           .child(
             div()
               .flex()
@@ -979,9 +1030,10 @@ export default class HerdrInbox extends View {
                   .id("scope-this")
                   .px(8)
                   .py(3)
-                  .rounded(5)
+                  .rounded(RADIUS.md)
                   .bg(this.scope === "this" ? t.selected : t.raised)
-                  .text_size(11)
+                  .hover((s) => s.bg(t.hover))
+                  .text_size(TYPE.xs)
                   .text_color(t.foreground)
                   .cursor_pointer()
                   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -996,9 +1048,10 @@ export default class HerdrInbox extends View {
                   .id("scope-all")
                   .px(8)
                   .py(3)
-                  .rounded(5)
+                  .rounded(RADIUS.md)
                   .bg(this.scope === "all" ? t.selected : t.raised)
-                  .text_size(11)
+                  .hover((s) => s.bg(t.hover))
+                  .text_size(TYPE.xs)
                   .text_color(t.foreground)
                   .cursor_pointer()
                   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -1008,20 +1061,21 @@ export default class HerdrInbox extends View {
                   })
                   .child("All spaces")
               )
-              .child(
-                p.overlay
-                  ? div()
-                      .id("win-close")
-                      .px(8)
-                      .py(3)
-                      .rounded(5)
-                      .text_size(12)
-                      .text_color(t.muted)
-                      .cursor_pointer()
-                      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                      .on_click(() => closeOverlay(p.overlay))
-                      .child("✕")
-                  : div()
+              .when(Boolean(p.overlay), (el) =>
+                el.child(
+                  div()
+                    .id("win-close")
+                    .px(8)
+                    .py(3)
+                    .rounded(RADIUS.md)
+                    .text_size(TYPE.sm)
+                    .text_color(t.muted)
+                    .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                    .cursor_pointer()
+                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                    .on_click(() => closeOverlay(p.overlay))
+                    .child("✕")
+                )
               )
           )
       )

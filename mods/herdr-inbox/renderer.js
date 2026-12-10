@@ -2,6 +2,7 @@ import { div } from "gpui-kit";
 import { Input, TextView, Textarea } from "gpui-base";
 import { exec, theme } from "herdr";
 import { coordinator, extractButtonAction } from "./coordinator.js";
+import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 
 const GAP_PX = {
   none: 0,
@@ -60,10 +61,13 @@ function selectableText(id, text, interactive) {
 export function renderOpenUIPage(page, opts = {}) {
   const { interactive = true, compact = false, idPrefix = "page" } = opts;
   const t = theme();
+  const canvasBg = t.canvas || t.background;
+  const inputBorder = t.input || t.border;
+  const popoverBg = t.popover || t.surface;
   const root = page?.evaluatedRoot ?? page?.parsed?.root;
   if (!root) {
     return div()
-      .text_xs()
+      .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
       .text_color(t.muted)
       .child("No content yet.");
   }
@@ -84,7 +88,7 @@ export function renderOpenUIPage(page, opts = {}) {
     if (!isHighlighted(node)) return el;
     return div()
       .w_full()
-      .rounded(8)
+      .rounded(RADIUS.lg)
       .border_1()
       .border_color(t.accent)
       .bg(t.accent + "14")
@@ -121,11 +125,11 @@ export function renderOpenUIPage(page, opts = {}) {
           break;
         }
         const variant = p.variant ?? "card";
-        let box = applyFlexProps(div().w_full().min_w(0).rounded(8), p, "column", "m");
+        let box = applyFlexProps(div().w_full().min_w(0).rounded(RADIUS.lg), p, "column", "m");
         if (variant === "clear") {
           box = box.p(6);
         } else if (variant === "sunk") {
-          box = box.p(12).bg(t.canvas).border_1().border_color(t.border);
+          box = box.p(12).bg(canvasBg).border_1().border_color(t.border);
         } else {
           box = box.p(14).bg(t.surface).border_1().border_color(t.border);
         }
@@ -138,7 +142,7 @@ export function renderOpenUIPage(page, opts = {}) {
         if (p.title) {
           col.child(
             div()
-              .text_size(compact ? 11 : 14)
+              .text_size(compact ? COMPACT_TYPE.sm : TYPE.lg)
               .font_semibold()
               .text_color(t.foreground)
               .child(String(p.title))
@@ -147,7 +151,7 @@ export function renderOpenUIPage(page, opts = {}) {
         if (p.subtitle) {
           col.child(
             div()
-              .text_size(compact ? 10 : 12)
+              .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
               .text_color(t.muted)
               .child(String(p.subtitle))
           );
@@ -160,10 +164,10 @@ export function renderOpenUIPage(page, opts = {}) {
         const size = p.size ?? "default";
         const px =
           size === "small" || size === "small-heavy"
-            ? compact ? 10 : 12
+            ? compact ? COMPACT_TYPE.xs : TYPE.sm
             : size === "large" || size === "large-heavy"
-            ? compact ? 11 : 15
-            : compact ? 10.5 : 13;
+            ? compact ? COMPACT_TYPE.sm : TYPE.lg
+            : compact ? COMPACT_TYPE.sm : TYPE.md;
         let el = div()
           .w_full()
           .min_w(0)
@@ -181,11 +185,15 @@ export function renderOpenUIPage(page, opts = {}) {
         // Normalize occasional double-escaped \\n from models
         const md = String(p.textMarkdown ?? "").replace(/\\n/g, "\n");
         const variant = p.variant ?? "clear";
-        let wrap = div().w_full().min_w(0).text_size(compact ? 10.5 : 13).text_color(t.foreground);
+        let wrap = div()
+          .w_full()
+          .min_w(0)
+          .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
+          .text_color(t.foreground);
         if (!compact && variant === "card") {
-          wrap = wrap.p(10).rounded(6).bg(t.surface).border_1().border_color(t.border);
+          wrap = wrap.p(10).rounded(RADIUS.md).bg(t.surface).border_1().border_color(t.border);
         } else if (!compact && variant === "sunk") {
-          wrap = wrap.p(10).rounded(6).bg(t.canvas).border_1().border_color(t.border);
+          wrap = wrap.p(10).rounded(RADIUS.md).bg(canvasBg).border_1().border_color(t.border);
         }
         try {
           rendered = wrap.child(TextView.markdown(keyId, md).selectable(interactive));
@@ -212,8 +220,8 @@ export function renderOpenUIPage(page, opts = {}) {
           .min_w(0)
           .flex()
           .flex_row()
-          .rounded(6)
-          .bg(t.canvas)
+          .rounded(RADIUS.md)
+          .bg(canvasBg)
           .border_1()
           .border_color(t.border)
           .overflow_hidden()
@@ -230,7 +238,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 div()
                   .w_full()
                   .min_w(0)
-                  .text_size(compact ? 10.5 : 13)
+                  .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
                   .font_semibold()
                   .text_color(t.foreground)
                   .child(String(p.title ?? ""))
@@ -239,7 +247,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 div()
                   .w_full()
                   .min_w(0)
-                  .text_size(compact ? 10 : 12)
+                  .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                   .text_color(t.muted)
                   .child(selectableText(`${keyId}-cdesc`, p.description ?? "", interactive))
               )
@@ -270,14 +278,14 @@ export function renderOpenUIPage(page, opts = {}) {
                     .w(compact ? 16 : 22)
                     .h(compact ? 16 : 22)
                     .flex_none()
-                    .rounded(999)
+                    .rounded(RADIUS.full)
                     .bg(t.raised)
                     .border_1()
                     .border_color(t.border)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(compact ? 9.5 : 11)
+                    .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                     .font_semibold()
                     .text_color(t.foreground)
                     .child(String(idx + 1))
@@ -291,14 +299,14 @@ export function renderOpenUIPage(page, opts = {}) {
                     .min_w(0)
                     .child(
                       div()
-                        .text_size(compact ? 10.5 : 13)
+                        .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
                         .font_semibold()
                         .text_color(t.foreground)
                         .child(String(ip.title ?? ""))
                     )
                     .child(
                       div()
-                        .text_size(compact ? 10 : 12)
+                        .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                         .text_color(t.muted)
                         .child(String(ip.details ?? ""))
                     )
@@ -313,8 +321,8 @@ export function renderOpenUIPage(page, opts = {}) {
           .flex()
           .flex_col()
           .gap(2)
-          .child(div().text_sm().font_semibold().text_color(t.foreground).child(String(p.title ?? "")))
-          .child(div().text_xs().text_color(t.muted).child(String(p.details ?? "")));
+          .child(div().text_size(TYPE.md).font_semibold().text_color(t.foreground).child(String(p.title ?? "")))
+          .child(div().text_size(TYPE.sm).text_color(t.muted).child(String(p.details ?? "")));
         break;
       }
 
@@ -361,7 +369,7 @@ export function renderOpenUIPage(page, opts = {}) {
           .min_w(0)
           .flex()
           .flex_col()
-          .rounded(6)
+          .rounded(RADIUS.md)
           .border_1()
           .border_color(t.border)
           .overflow_hidden();
@@ -383,7 +391,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 div()
                   .flex_1()
                   .min_w(0)
-                  .text_size(compact ? 10 : 11.5)
+                  .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                   .font_semibold()
                   .text_color(t.muted)
                   .child(c.label)
@@ -396,7 +404,7 @@ export function renderOpenUIPage(page, opts = {}) {
             div()
               .px(10)
               .py(8)
-              .text_size(11.5)
+              .text_size(TYPE.xs)
               .text_color(t.dim)
               .child(page.isQueryLoading ? "Loading…" : "No rows")
           );
@@ -410,7 +418,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 .px(compact ? 6 : 10)
                 .py(compact ? 4 : 6)
                 .gap(8)
-                .bg(r % 2 === 1 ? t.canvas : t.surface)
+                .bg(r % 2 === 1 ? canvasBg : t.surface)
                 .when(r < rowCount - 1, (el) => el.border_b_1().border_color(t.border))
                 .children(
                   colData.map((c) => {
@@ -419,7 +427,7 @@ export function renderOpenUIPage(page, opts = {}) {
                       cell && typeof cell === "object" && cell.type === "element"
                         ? renderNode(cell, activeFormKey)
                         : div()
-                            .text_size(compact ? 10 : 12)
+                            .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                             .text_color(t.foreground)
                             .child(cell == null ? "" : String(cell));
                     return div().flex_1().min_w(0).child(content);
@@ -440,7 +448,7 @@ export function renderOpenUIPage(page, opts = {}) {
           .min_w(0)
           .flex()
           .flex_col()
-          .rounded(6)
+          .rounded(RADIUS.md)
           .border_1()
           .border_color(t.border)
           .bg(t.surface)
@@ -468,7 +476,7 @@ export function renderOpenUIPage(page, opts = {}) {
                     .min_w(0)
                     .child(
                       div()
-                        .text_size(isSmall ? 10 : 11)
+                        .text_size(isSmall ? COMPACT_TYPE.xs : TYPE.xs)
                         .font_semibold()
                         .text_color(t.dim)
                         .child(`${idx + 1}.`)
@@ -482,7 +490,7 @@ export function renderOpenUIPage(page, opts = {}) {
                         .min_w(0)
                         .child(
                           div()
-                            .text_size(isSmall ? 11 : 12.5)
+                            .text_size(isSmall ? COMPACT_TYPE.sm : TYPE.md)
                             .font_medium()
                             .text_color(t.foreground)
                             .child(String(ip.title ?? ""))
@@ -490,7 +498,7 @@ export function renderOpenUIPage(page, opts = {}) {
                         .when(Boolean(ip.subtitle), (el) =>
                           el.child(
                             div()
-                              .text_size(isSmall ? 10 : 11.5)
+                              .text_size(isSmall ? COMPACT_TYPE.xs : TYPE.sm)
                               .text_color(t.muted)
                               .child(String(ip.subtitle))
                           )
@@ -500,7 +508,7 @@ export function renderOpenUIPage(page, opts = {}) {
               if (ip.actionLabel) {
                 row.child(
                   div()
-                    .text_size(11)
+                    .text_size(TYPE.xs)
                     .text_color(t.accent)
                     .child(String(ip.actionLabel))
                 );
@@ -519,8 +527,8 @@ export function renderOpenUIPage(page, opts = {}) {
           .min_w(0)
           .flex()
           .flex_col()
-          .rounded(6)
-          .bg(t.canvas)
+          .rounded(RADIUS.md)
+          .bg(canvasBg)
           .border_1()
           .border_color(t.border)
           .overflow_hidden()
@@ -532,7 +540,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 .bg(t.raised)
                 .border_b_1()
                 .border_color(t.border)
-                .text_size(10.5)
+                .text_size(TYPE.xs)
                 .text_color(t.muted)
                 .child(lang)
             )
@@ -540,7 +548,7 @@ export function renderOpenUIPage(page, opts = {}) {
           .child(
             div()
               .p(compact ? 6 : 10)
-              .text_size(compact ? 10.5 : 12)
+              .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
               .text_color(t.foreground)
               .child(
                 interactive
@@ -575,7 +583,7 @@ export function renderOpenUIPage(page, opts = {}) {
         const bar = div()
           .w_full()
           .h(compact ? 8 : 12)
-          .rounded(999)
+          .rounded(RADIUS.full)
           .bg(t.raised)
           .overflow_hidden()
           .flex()
@@ -585,14 +593,12 @@ export function renderOpenUIPage(page, opts = {}) {
           for (let i = 0; i < values.length; i++) {
             const v = values[i];
             if (v <= 0) continue;
-            // Approximate proportional width via flex_grow
-            const pct = Math.max(1, Math.round((v / total) * 100));
+            const pct = Math.max(1, (v / total) * 100);
             bar.child(
               div()
                 .h_full()
                 .bg(palette[i % palette.length])
-                .w_full()
-                .max_w(pct * 6)
+                .w(`${pct.toFixed(2)}%`)
             );
           }
         }
@@ -609,10 +615,10 @@ export function renderOpenUIPage(page, opts = {}) {
                 .flex_row()
                 .items_center()
                 .gap(5)
-                .child(div().w(8).h(8).rounded(999).bg(palette[i % palette.length]))
+                .child(div().w(8).h(8).rounded(RADIUS.full).bg(palette[i % palette.length]))
                 .child(
                   div()
-                    .text_size(compact ? 10 : 11.5)
+                    .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                     .text_color(t.muted)
                     .child(`${lbl}: ${values[i] ?? 0}`)
                 )
@@ -647,8 +653,8 @@ export function renderOpenUIPage(page, opts = {}) {
 
         const bar = div()
           .w_full()
-          .h(compact ? 8 : 14)
-          .rounded(999)
+          .h(compact ? 8 : 12)
+          .rounded(RADIUS.full)
           .bg(t.raised)
           .overflow_hidden()
           .flex()
@@ -658,8 +664,8 @@ export function renderOpenUIPage(page, opts = {}) {
           for (let i = 0; i < values.length; i++) {
             const v = values[i];
             if (v <= 0) continue;
-            const pct = Math.max(1, Math.round((v / total) * 100));
-            bar.child(div().h_full().bg(palette[i % palette.length]).w_full().max_w(pct * 6));
+            const pct = Math.max(1, (v / total) * 100);
+            bar.child(div().h_full().bg(palette[i % palette.length]).w(`${pct.toFixed(2)}%`));
           }
         }
 
@@ -678,12 +684,12 @@ export function renderOpenUIPage(page, opts = {}) {
                 .flex_row()
                 .items_center()
                 .gap(6)
-                .child(div().w(8).h(8).rounded(999).bg(palette[i % palette.length]))
-                .child(div().text_size(compact ? 10 : 12).text_color(t.foreground).child(String(lbl)))
+                .child(div().w(8).h(8).rounded(RADIUS.full).bg(palette[i % palette.length]))
+                .child(div().text_size(compact ? COMPACT_TYPE.xs : TYPE.sm).text_color(t.foreground).child(String(lbl)))
             )
             .child(
               div()
-                .text_size(compact ? 10 : 11.5)
+                .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                 .text_color(t.muted)
                 .child(`${v} (${pct}%)`)
             );
@@ -739,7 +745,7 @@ export function renderOpenUIPage(page, opts = {}) {
               .gap(2)
               .child(
                 div()
-                  .text_size(9.5)
+                  .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                   .text_color(t.muted)
                   .child(String(v))
               )
@@ -747,7 +753,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 div()
                   .w(seriesList.length > 1 ? 8 : 12)
                   .h(hPx)
-                  .rounded(3)
+                  .rounded(RADIUS.sm)
                   .bg(palette[si % palette.length])
               );
           });
@@ -771,7 +777,7 @@ export function renderOpenUIPage(page, opts = {}) {
             )
             .child(
               div()
-                .text_size(compact ? 9.5 : 10.5)
+                .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                 .text_color(t.dim)
                 .child(String(lbl))
             );
@@ -797,8 +803,8 @@ export function renderOpenUIPage(page, opts = {}) {
                       .flex_row()
                       .items_center()
                       .gap(5)
-                      .child(div().w(8).h(8).rounded(999).bg(palette[si % palette.length]))
-                      .child(div().text_size(11).text_color(t.muted).child(s.category))
+                      .child(div().w(8).h(8).rounded(RADIUS.full).bg(palette[si % palette.length]))
+                      .child(div().text_size(TYPE.xs).text_color(t.muted).child(s.category))
                   )
                 )
             )
@@ -812,8 +818,8 @@ export function renderOpenUIPage(page, opts = {}) {
               .gap(6)
               .px(8)
               .py(6)
-              .rounded(6)
-              .bg(t.canvas)
+              .rounded(RADIUS.md)
+              .bg(canvasBg)
               .border_1()
               .border_color(t.border)
               .children(cols)
@@ -844,23 +850,24 @@ export function renderOpenUIPage(page, opts = {}) {
           .justify_between()
           .px(10)
           .py(7)
-          .rounded(6)
-          .bg(t.canvas)
+          .rounded(RADIUS.md)
+          .bg(canvasBg)
           .border_1()
-          .border_color(isOpen ? t.accent : t.input)
+          .border_color(isOpen ? t.accent : inputBorder)
           .child(
             div()
-              .text_size(12.5)
+              .text_size(TYPE.md)
               .text_color(selectedItem ? t.foreground : t.dim)
               .child(displayLabel)
           )
-          .child(div().text_size(11).text_color(t.muted).child(isOpen ? "▴" : "▾"));
+          .child(div().text_size(TYPE.xs).text_color(t.muted).child(isOpen ? "▴" : "▾"));
 
         if (disabled) {
           trigger = trigger.opacity(0.6);
         } else {
           trigger = trigger
             .cursor_pointer()
+            .hover((s) => s.bg(t.hover))
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click(() => coordinator.setUiState(page.pageId, openKey, !isOpen));
         }
@@ -872,8 +879,8 @@ export function renderOpenUIPage(page, opts = {}) {
               .w_full()
               .flex()
               .flex_col()
-              .rounded(6)
-              .bg(t.popover || t.surface)
+              .rounded(RADIUS.md)
+              .bg(popoverBg)
               .border_1()
               .border_color(t.border)
               .overflow_hidden()
@@ -886,9 +893,9 @@ export function renderOpenUIPage(page, opts = {}) {
                     .id(`${keyId}-sel-opt-${idx}`)
                     .px(10)
                     .py(6)
-                    .bg(isSel ? t.selected : t.popover || t.surface)
+                    .bg(isSel ? t.selected : popoverBg)
                     .hover((s) => s.bg(t.hover))
-                    .text_size(12)
+                    .text_size(TYPE.sm)
                     .text_color(isSel ? t.accent : t.foreground)
                     .cursor_pointer()
                     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -943,8 +950,8 @@ export function renderOpenUIPage(page, opts = {}) {
                     .flex_row()
                     .items_center()
                     .gap(5)
-                    .child(div().w(8).h(8).rounded(2).bg(palette[si % palette.length]))
-                    .child(div().text_size(11).text_color(t.muted).child(s.category))
+                    .child(div().w(8).h(8).rounded(RADIUS.sm).bg(palette[si % palette.length]))
+                    .child(div().text_size(TYPE.xs).text_color(t.muted).child(s.category))
                 )
               )
           );
@@ -954,14 +961,14 @@ export function renderOpenUIPage(page, opts = {}) {
           const row = div().w_full().min_w(0).flex().flex_col().gap(3);
           row.child(
             div()
-              .text_size(compact ? 10 : 11.5)
+              .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
               .font_medium()
               .text_color(t.foreground)
               .child(String(labels[li]))
           );
           for (let si = 0; si < seriesList.length; si++) {
             const val = seriesList[si].values[li] ?? 0;
-            const barPx = Math.max(4, Math.round((val / maxVal) * 280));
+            const pct = val > 0 ? Math.max(2, (val / maxVal) * 100) : 0;
             row.child(
               div()
                 .flex()
@@ -969,16 +976,29 @@ export function renderOpenUIPage(page, opts = {}) {
                 .items_center()
                 .gap(8)
                 .w_full()
+                .min_w(0)
                 .child(
                   div()
+                    .flex_1()
+                    .min_w(0)
                     .h(compact ? 7 : 10)
-                    .w(barPx)
-                    .rounded(3)
-                    .bg(palette[si % palette.length])
+                    .rounded(RADIUS.full)
+                    .bg(t.raised)
+                    .overflow_hidden()
+                    .when(pct > 0, (el) =>
+                      el.child(
+                        div()
+                          .h_full()
+                          .w(`${pct.toFixed(1)}%`)
+                          .rounded(RADIUS.full)
+                          .bg(palette[si % palette.length])
+                      )
+                    )
                 )
                 .child(
                   div()
-                    .text_size(compact ? 10 : 11)
+                    .flex_none()
+                    .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                     .text_color(t.muted)
                     .child(
                       seriesList.length > 1
@@ -1014,17 +1034,17 @@ export function renderOpenUIPage(page, opts = {}) {
           .gap(2)
           .px(10)
           .py(6)
-          .rounded(6)
+          .rounded(RADIUS.md)
           .bg(t.raised)
           .when(Boolean(p.title), (el) =>
-            el.child(div().text_size(12).font_semibold().text_color(fg).child(String(p.title)))
+            el.child(div().text_size(TYPE.sm).font_semibold().text_color(fg).child(String(p.title)))
           )
           .when(Boolean(p.description), (el) =>
             el.child(
               div()
                 .w_full()
                 .min_w(0)
-                .text_size(11.5)
+                .text_size(TYPE.sm)
                 .text_color(t.muted)
                 .child(String(p.description))
             )
@@ -1059,15 +1079,16 @@ export function renderOpenUIPage(page, opts = {}) {
                 .id(`${keyId}-tab-${idx}`)
                 .px(10)
                 .py(4)
-                .rounded(5)
+                .rounded(RADIUS.md)
                 .bg(isActive ? t.selected : t.surface)
-                .text_size(compact ? 10.5 : 12)
+                .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
                 .font_medium()
                 .text_color(isActive ? t.foreground : t.muted)
                 .child(String(it.props.trigger ?? val));
               if (interactive) {
                 tabBtn = tabBtn
                   .cursor_pointer()
+                  .hover((s) => s.bg(isActive ? t.selected : t.hover).text_color(t.foreground))
                   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                   .on_click(() => coordinator.setUiState(page.pageId, stateKey, val));
               }
@@ -1100,7 +1121,7 @@ export function renderOpenUIPage(page, opts = {}) {
           .min_w(0)
           .flex()
           .flex_col()
-          .rounded(6)
+          .rounded(RADIUS.md)
           .border_1()
           .border_color(t.border)
           .bg(t.surface)
@@ -1126,20 +1147,21 @@ export function renderOpenUIPage(page, opts = {}) {
                 .bg(isOpen ? t.raised : t.surface)
                 .child(
                   div()
-                    .text_size(compact ? 10.5 : 12.5)
+                    .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
                     .font_medium()
                     .text_color(t.foreground)
                     .child(String(it.props.trigger ?? val))
                 )
                 .child(
                   div()
-                    .text_size(11)
+                    .text_size(TYPE.xs)
                     .text_color(t.muted)
                     .child(isOpen ? "▾" : "▸")
                 );
               if (interactive) {
                 trigger = trigger
                   .cursor_pointer()
+                  .hover((s) => s.bg(t.hover))
                   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                   .on_click(() =>
                     coordinator.setUiState(page.pageId, stateKey, isOpen ? "" : val)
@@ -1161,7 +1183,7 @@ export function renderOpenUIPage(page, opts = {}) {
                       .flex()
                       .flex_col()
                       .gap(6)
-                      .bg(t.canvas)
+                      .bg(canvasBg)
                       .children(bodyKids)
                   )
                 );
@@ -1197,10 +1219,10 @@ export function renderOpenUIPage(page, opts = {}) {
             .items_center()
             .justify_between()
             .gap(10)
-            .px(8)
-            .py(6)
-            .rounded(6)
-            .bg(t.canvas)
+            .px(10)
+            .py(7)
+            .rounded(RADIUS.md)
+            .bg(canvasBg)
             .border_1()
             .border_color(t.border)
             .child(
@@ -1212,7 +1234,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 .min_w(0)
                 .child(
                   div()
-                    .text_size(12.5)
+                    .text_size(TYPE.md)
                     .font_medium()
                     .text_color(t.foreground)
                     .child(String(item.label ?? itemName))
@@ -1220,7 +1242,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 .when(Boolean(item.description), (el) =>
                   el.child(
                     div()
-                      .text_size(11)
+                      .text_size(TYPE.xs)
                       .text_color(t.muted)
                       .child(String(item.description))
                   )
@@ -1231,7 +1253,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 .w(30)
                 .h(16)
                 .flex_none()
-                .rounded(999)
+                .rounded(RADIUS.full)
                 .bg(on ? t.accent : t.raised)
                 .border_1()
                 .border_color(on ? t.accent : t.border)
@@ -1239,13 +1261,14 @@ export function renderOpenUIPage(page, opts = {}) {
                 .items_center()
                 .px(2)
                 [on ? "justify_end" : "justify_start"]()
-                .child(div().w(10).h(10).rounded(999).bg(on ? t.accent_foreground : t.muted))
+                .child(div().w(10).h(10).rounded(RADIUS.full).bg(on ? t.accent_foreground : t.muted))
             );
           if (disabled) {
             row = row.opacity(0.6);
           } else {
             row = row
               .cursor_pointer()
+              .hover((s) => s.bg(t.hover))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_click(() => {
                 const next = { ...(current || {}), [itemName]: !on };
@@ -1297,11 +1320,11 @@ export function renderOpenUIPage(page, opts = {}) {
             div()
               .px(8)
               .py(5)
-              .rounded(6)
-              .bg(t.canvas)
+              .rounded(RADIUS.md)
+              .bg(canvasBg)
               .border_1()
               .border_color(t.done)
-              .text_size(11)
+              .text_size(TYPE.xs)
               .text_color(t.done)
               .child(`Submitted:\n${sent.message}`)
           );
@@ -1310,11 +1333,11 @@ export function renderOpenUIPage(page, opts = {}) {
             div()
               .px(8)
               .py(5)
-              .rounded(6)
-              .bg(t.canvas)
+              .rounded(RADIUS.md)
+              .bg(canvasBg)
               .border_1()
               .border_color(t.accent)
-              .text_size(11)
+              .text_size(TYPE.xs)
               .text_color(t.accent)
               .child(`Staged:\n${staged.message}`)
           );
@@ -1328,7 +1351,7 @@ export function renderOpenUIPage(page, opts = {}) {
         if (p.label) {
           col.child(
             div()
-              .text_size(compact ? 10.5 : 12)
+              .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
               .font_semibold()
               .text_color(t.foreground)
               .child(String(p.label))
@@ -1339,7 +1362,7 @@ export function renderOpenUIPage(page, opts = {}) {
           if (inp) col.child(inp);
         }
         if (p.hint && !compact) {
-          col.child(div().text_size(11).text_color(t.muted).child(String(p.hint)));
+          col.child(div().text_size(TYPE.xs).text_color(t.muted).child(String(p.hint)));
         }
         rendered = col;
         break;
@@ -1376,8 +1399,8 @@ export function renderOpenUIPage(page, opts = {}) {
             .items_start()
             .gap(8)
             .p(compact ? 5 : 10)
-            .rounded(7)
-            .bg(selected ? t.accent + "18" : t.canvas)
+            .rounded(RADIUS.md)
+            .bg(selected ? t.accent + "18" : canvasBg)
             .border_1()
             .border_color(selected ? t.accent : t.border)
             .child(
@@ -1386,10 +1409,22 @@ export function renderOpenUIPage(page, opts = {}) {
                 .h(14)
                 .mt(2)
                 .flex_none()
-                .rounded(multi ? 3 : 999)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(multi ? RADIUS.sm : RADIUS.full)
                 .border_1()
                 .border_color(selected ? t.accent : t.muted)
                 .bg(selected ? t.accent : t.surface)
+                .when(selected, (el) =>
+                  multi
+                    ? el
+                        .text_size(10)
+                        .font_semibold()
+                        .text_color(t.accent_foreground)
+                        .child("✓")
+                    : el.child(div().w(6).h(6).rounded(RADIUS.full).bg(t.accent_foreground))
+                )
             )
             .child(
               div()
@@ -1400,7 +1435,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 .min_w(0)
                 .child(
                   div()
-                    .text_size(compact ? 10.5 : 12.5)
+                    .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
                     .font_semibold()
                     .text_color(t.foreground)
                     .child(String(item.title ?? val))
@@ -1408,7 +1443,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 .when(Boolean(item.subtitle), (el) =>
                   el.child(
                     div()
-                      .text_size(compact ? 10 : 11.5)
+                      .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                       .text_color(t.muted)
                       .child(String(item.subtitle))
                   )
@@ -1420,6 +1455,7 @@ export function renderOpenUIPage(page, opts = {}) {
           } else {
             card = card
               .cursor_pointer()
+              .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_click(() => {
                 if (multi) {
@@ -1463,19 +1499,28 @@ export function renderOpenUIPage(page, opts = {}) {
             .flex_row()
             .items_start()
             .gap(8)
-            .p(6)
-            .rounded(6)
-            .bg(selected ? t.hover : t.surface)
+            .px(10)
+            .py(7)
+            .rounded(RADIUS.md)
+            .bg(selected ? t.accent + "18" : canvasBg)
+            .border_1()
+            .border_color(selected ? t.accent : t.border)
             .child(
               div()
                 .w(14)
                 .h(14)
                 .mt(2)
                 .flex_none()
-                .rounded(999)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(RADIUS.full)
                 .border_1()
                 .border_color(selected ? t.accent : t.muted)
                 .bg(selected ? t.accent : t.surface)
+                .when(selected, (el) =>
+                  el.child(div().w(6).h(6).rounded(RADIUS.full).bg(t.accent_foreground))
+                )
             )
             .child(
               div()
@@ -1486,7 +1531,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 .min_w(0)
                 .child(
                   div()
-                    .text_size(12.5)
+                    .text_size(TYPE.md)
                     .font_medium()
                     .text_color(t.foreground)
                     .child(String(item.label ?? val))
@@ -1494,7 +1539,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 .when(Boolean(item.description), (el) =>
                   el.child(
                     div()
-                      .text_size(11.5)
+                      .text_size(TYPE.sm)
                       .text_color(t.muted)
                       .child(String(item.description))
                   )
@@ -1505,6 +1550,7 @@ export function renderOpenUIPage(page, opts = {}) {
           } else {
             row = row
               .cursor_pointer()
+              .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_click(() => {
                 coordinator.setFormField(page.pageId, formKey, fieldName, val);
@@ -1547,19 +1593,32 @@ export function renderOpenUIPage(page, opts = {}) {
             .flex_row()
             .items_start()
             .gap(8)
-            .p(6)
-            .rounded(6)
-            .bg(checked ? t.hover : t.surface)
+            .px(10)
+            .py(7)
+            .rounded(RADIUS.md)
+            .bg(checked ? t.accent + "18" : canvasBg)
+            .border_1()
+            .border_color(checked ? t.accent : t.border)
             .child(
               div()
                 .w(14)
                 .h(14)
                 .mt(2)
                 .flex_none()
-                .rounded(3)
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(RADIUS.sm)
                 .border_1()
                 .border_color(checked ? t.accent : t.muted)
                 .bg(checked ? t.accent : t.surface)
+                .when(checked, (el) =>
+                  el
+                    .text_size(10)
+                    .font_semibold()
+                    .text_color(t.accent_foreground)
+                    .child("✓")
+                )
             )
             .child(
               div()
@@ -1570,7 +1629,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 .min_w(0)
                 .child(
                   div()
-                    .text_size(12.5)
+                    .text_size(TYPE.md)
                     .font_medium()
                     .text_color(t.foreground)
                     .child(String(item.label ?? itemName))
@@ -1578,7 +1637,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 .when(Boolean(item.description), (el) =>
                   el.child(
                     div()
-                      .text_size(11.5)
+                      .text_size(TYPE.sm)
                       .text_color(t.muted)
                       .child(String(item.description))
                   )
@@ -1589,6 +1648,7 @@ export function renderOpenUIPage(page, opts = {}) {
           } else {
             row = row
               .cursor_pointer()
+              .when(!checked, (el) => el.hover((s) => s.bg(t.hover)))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_click(() => {
                 const next = { ...(current || {}), [itemName]: !checked };
@@ -1609,18 +1669,18 @@ export function renderOpenUIPage(page, opts = {}) {
             .w_full()
             .px(8)
             .py(4)
-            .rounded(5)
-            .bg(t.canvas)
+            .rounded(RADIUS.md)
+            .bg(canvasBg)
             .border_1()
-            .border_color(t.input)
-            .text_size(10.5)
+            .border_color(inputBorder)
+            .text_size(COMPACT_TYPE.xs)
             .text_color(t.dim)
             .child(String(p.placeholder ?? ""));
           break;
         }
         const state = coordinator.getFieldState(page, formKey, fieldName);
         if (!state) {
-          rendered = div().text_xs().text_color(t.muted).child(String(p.placeholder ?? ""));
+          rendered = div().text_size(TYPE.sm).text_color(t.muted).child(String(p.placeholder ?? ""));
           break;
         }
         rendered = div()
@@ -1628,14 +1688,14 @@ export function renderOpenUIPage(page, opts = {}) {
           .min_w(0)
           .px(10)
           .py(7)
-          .rounded(6)
-          .bg(t.canvas)
+          .rounded(RADIUS.md)
+          .bg(canvasBg)
           .border_1()
-          .border_color(t.input)
-          .text_size(13)
+          .border_color(inputBorder)
+          .text_size(TYPE.md)
           .text_color(t.foreground)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .child(Input.new(state));
+          .child(Input.new(state).text_size(TYPE.md).text_color(t.foreground));
         break;
       }
 
@@ -1647,18 +1707,18 @@ export function renderOpenUIPage(page, opts = {}) {
             .w_full()
             .px(8)
             .py(4)
-            .rounded(5)
-            .bg(t.canvas)
+            .rounded(RADIUS.md)
+            .bg(canvasBg)
             .border_1()
-            .border_color(t.input)
-            .text_size(10.5)
+            .border_color(inputBorder)
+            .text_size(COMPACT_TYPE.xs)
             .text_color(t.dim)
             .child(String(p.placeholder ?? ""));
           break;
         }
         const state = coordinator.getFieldState(page, formKey, fieldName);
         if (!state) {
-          rendered = div().text_xs().text_color(t.muted).child(String(p.placeholder ?? ""));
+          rendered = div().text_size(TYPE.sm).text_color(t.muted).child(String(p.placeholder ?? ""));
           break;
         }
         rendered = div()
@@ -1666,14 +1726,14 @@ export function renderOpenUIPage(page, opts = {}) {
           .min_w(0)
           .px(10)
           .py(7)
-          .rounded(6)
-          .bg(t.canvas)
+          .rounded(RADIUS.md)
+          .bg(canvasBg)
           .border_1()
-          .border_color(t.input)
-          .text_size(13)
+          .border_color(inputBorder)
+          .text_size(TYPE.md)
           .text_color(t.foreground)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .child(Textarea.new(state));
+          .child(Textarea.new(state).text_size(TYPE.md).text_color(t.foreground));
         break;
       }
 
@@ -1710,11 +1770,11 @@ export function renderOpenUIPage(page, opts = {}) {
         wrap.child(row);
 
         if (interactive && sent) {
-          wrap.child(div().text_size(11).text_color(t.done).child(`Sent: ${sent.message}`));
+          wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
         } else if (interactive && staged) {
           wrap.child(
             div()
-              .text_size(11)
+              .text_size(TYPE.xs)
               .text_color(t.accent)
               .child(`Staged: ${staged.message} (click again to unstage)`)
           );
@@ -1742,9 +1802,14 @@ export function renderOpenUIPage(page, opts = {}) {
           })
         );
         if (interactive && sent) {
-          wrap.child(div().text_size(11).text_color(t.done).child(`Sent: ${sent.message}`));
+          wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
         } else if (interactive && staged) {
-          wrap.child(div().text_size(11).text_color(t.accent).child(`Staged: ${staged.message}`));
+          wrap.child(
+            div()
+              .text_size(TYPE.xs)
+              .text_color(t.accent)
+              .child(`Staged: ${staged.message} (click again to unstage)`)
+          );
         }
         rendered = wrap;
         break;
@@ -1754,11 +1819,11 @@ export function renderOpenUIPage(page, opts = {}) {
         rendered = div()
           .px(8)
           .py(4)
-          .rounded(4)
+          .rounded(RADIUS.sm)
           .bg(t.raised)
           .border_1()
           .border_color(t.border)
-          .text_size(11)
+          .text_size(TYPE.xs)
           .text_color(t.muted)
           .child(`[${node.typeName ?? "Unknown"}]`);
         break;
@@ -1781,11 +1846,11 @@ export function renderOpenUIPage(page, opts = {}) {
         div()
           .px(10)
           .py(6)
-          .rounded(6)
+          .rounded(RADIUS.md)
           .bg(t.raised)
           .border_1()
           .border_color(t.working)
-          .text_size(11)
+          .text_size(TYPE.xs)
           .text_color(t.working)
           .child(`Live query error: ${qErrors.map((e) => e.message ?? String(e)).join("; ")}`)
       );
@@ -1823,7 +1888,7 @@ function renderFormButtons(buttonsNode, keyId, ctx) {
 function renderTag(text, variant, size, t) {
   const px = size === "sm" ? 6 : size === "lg" ? 10 : 8;
   const py = size === "sm" ? 2 : size === "lg" ? 4 : 3;
-  const fontSize = size === "sm" ? 10 : size === "lg" ? 12 : 11;
+  const fontSize = size === "sm" ? COMPACT_TYPE.xs : size === "lg" ? TYPE.sm : TYPE.xs;
   const fg =
     variant === "danger"
       ? t.blocked
@@ -1838,7 +1903,7 @@ function renderTag(text, variant, size, t) {
   return div()
     .px(px)
     .py(py)
-    .rounded(999)
+    .rounded(RADIUS.full)
     .bg(t.raised)
     .border_1()
     .border_color(t.border)
@@ -1863,11 +1928,13 @@ function renderButton(node, btnId, ctx) {
   let bg = t.raised;
   let fg = t.foreground;
   let borderColor = t.border;
+  let isSolidFill = false;
 
   if (isSelected) {
     bg = t.accent;
     fg = t.accent_foreground;
     borderColor = t.accent;
+    isSolidFill = true;
   } else if (isSentChoice) {
     bg = t.raised;
     fg = t.done;
@@ -1876,10 +1943,12 @@ function renderButton(node, btnId, ctx) {
     bg = t.blocked;
     fg = t.background;
     borderColor = t.blocked;
+    isSolidFill = true;
   } else if (variant === "primary") {
     bg = t.solid;
     fg = t.solid_foreground;
     borderColor = t.solid;
+    isSolidFill = true;
   } else if (variant === "tertiary") {
     bg = t.surface;
     fg = t.muted;
@@ -1889,12 +1958,12 @@ function renderButton(node, btnId, ctx) {
   let el = div()
     .id(btnId)
     .px(compact ? 7 : 12)
-    .py(compact ? 3 : 7)
-    .rounded(6)
+    .py(compact ? 3 : 6)
+    .rounded(RADIUS.md)
     .bg(bg)
     .border_1()
     .border_color(borderColor)
-    .text_size(compact ? 10.5 : 12)
+    .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
     .font_medium()
     .text_color(fg)
     .child(act.label);
@@ -1904,6 +1973,7 @@ function renderButton(node, btnId, ctx) {
   } else {
     el = el
       .cursor_pointer()
+      .hover((s) => (isSolidFill ? s.opacity(0.9) : s.bg(t.hover)))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => {
         if (act.kind === "open_url") {
@@ -1927,7 +1997,7 @@ function renderButton(node, btnId, ctx) {
       .child(el)
       .child(
         div()
-          .text_size(10)
+          .text_size(TYPE.xs)
           .text_color(t.dim)
           .child(`→ ${act.message.length > 60 ? act.message.slice(0, 57) + "…" : act.message}`)
       );
