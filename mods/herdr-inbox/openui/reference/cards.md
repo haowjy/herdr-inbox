@@ -1,4 +1,4 @@
-# OpenUI Lang Reference — KPI & Rich Card Blocks
+# OpenUI Lang Reference — Cards
 
 ## Component Signatures
 

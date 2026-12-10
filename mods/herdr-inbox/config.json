@@ -15,7 +15,6 @@
   "groups": [
     {
       "name": "Forms",
-      "title": "Forms & Interactive Controls",
       "summary": "Forms, option cards, chips, radio/checkbox/switch groups, selects, sliders, date pickers, inputs, icon buttons",
       "components": [
         "Form",
@@ -42,7 +41,6 @@
     },
     {
       "name": "Data",
-      "title": "Data, Tables, Media, Steps & Code",
       "summary": "Editable tables, entity lists, lists, steps, rich tags, icons, images, code blocks, separators, inline callouts",
       "components": [
         "EditableTable",
@@ -63,7 +61,6 @@
     },
     {
       "name": "Cards",
-      "title": "KPI & Rich Card Blocks",
       "summary": "Metric indicators, icon/image text blocks, and snippet/overview/context/composite/visual card grids",
       "components": [
         "Text",
@@ -87,7 +84,6 @@
     },
     {
       "name": "Charts",
-      "title": "Charts",
       "summary": "Stacked/grouped/horizontal bars, line, area, radar, pie, radial, and scatter charts",
       "components": [
         "SingleStackedBarChart",
@@ -107,7 +103,6 @@
     },
     {
       "name": "Layout",
-      "title": "Layout Containers & Overlays",
       "summary": "Inline headers, tabbed dashboards, accordions, carousels, modals",
       "components": [
         "InlineHeader",
@@ -120,5 +115,9 @@
       ]
     }
   ],
-  "liveTools": ["git_status", "git_diff_stat", "agents"]
+  "liveTools": [
+    "git_status",
+    "git_diff_stat",
+    "agents"
+  ]
 }

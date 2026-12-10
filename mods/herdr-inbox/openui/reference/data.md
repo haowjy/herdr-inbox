@@ -1,4 +1,4 @@
-# OpenUI Lang Reference — Data, Tables, Media, Steps & Code
+# OpenUI Lang Reference — Data
 
 ## Component Signatures
 

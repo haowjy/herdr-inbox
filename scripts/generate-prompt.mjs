@@ -2,7 +2,11 @@ import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import * as lc from "@openuidev/lang-core";
 import { z } from "zod";
-import { createOpenUIHerdrLibrary } from "../packages/openui-herdr-js/library.js";
+import {
+  COMPONENT_GROUPS,
+  DEFAULT_CORE_COMPONENTS,
+  createOpenUIHerdrLibrary,
+} from "../packages/openui-herdr-js/library.js";
 import { generateProgressivePrompt } from "../packages/openui-progressive-prompt/index.js";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
@@ -21,8 +25,32 @@ const TOOL_ROWS = {
     "| `agents` | `{}` | `{ rows: [{ address, name, space, status, age }], count }` |",
 };
 
+function defaultConfig() {
+  return {
+    coreComponents: [...DEFAULT_CORE_COMPONENTS],
+    groups: COMPONENT_GROUPS.map(({ name, summary, components }) => ({
+      name,
+      summary,
+      components: [...components],
+    })),
+    liveTools: Object.keys(TOOL_ROWS),
+  };
+}
+
+if (process.argv.includes("--reset-config")) {
+  const fresh = defaultConfig();
+  await writeFile(configPath, `${JSON.stringify(fresh, null, 2)}\n`);
+  console.log(`reset ${configPath} to defaults (${fresh.coreComponents.length} core, ${fresh.groups.length} groups, ${fresh.liveTools.length} liveTools)`);
+}
+
+let config;
+try {
+  config = JSON.parse(await readFile(configPath, "utf8"));
+} catch {
+  config = defaultConfig();
+}
+
 const ui = { ...lc, z };
-const config = JSON.parse(await readFile(configPath, "utf8"));
 const { components, componentGroups, coreComponents } =
   createOpenUIHerdrLibrary(ui, config);
 

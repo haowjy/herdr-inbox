@@ -1,4 +1,4 @@
-# OpenUI Lang Reference — Forms & Interactive Controls
+# OpenUI Lang Reference — Forms
 
 ## Component Signatures
 

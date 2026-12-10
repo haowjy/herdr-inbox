@@ -2,7 +2,7 @@
 // Component signatures are derived directly from library.toSpec() so runtime
 // error messages, the parser schema, and generated prompts never drift.
 
-export function createOpenUIHerdrLibrary(ui, config = null) {
+export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []) {
   const { z, defineComponent, createLibrary } = ui;
 
   const FlexProps = {
@@ -1064,7 +1064,13 @@ export function createOpenUIHerdrLibrary(ui, config = null) {
   for (const g of componentGroups) {
     for (const n of g.components) allowedNames.add(n);
   }
-  const components = allComponents.filter((c) => allowedNames.has(c.name));
+  const extraList = Array.isArray(extraComponents)
+    ? extraComponents.filter((c) => c?.name && !disabledSet.has(c.name))
+    : [];
+  const components = [
+    ...allComponents.filter((c) => allowedNames.has(c.name)),
+    ...extraList.filter((c) => !allowedNames.has(c.name)),
+  ];
 
   const library = createLibrary({
     root: "Stack",
@@ -1106,7 +1112,6 @@ export const DEFAULT_CORE_COMPONENTS = [
 export const COMPONENT_GROUPS = [
   {
     name: "Forms",
-    title: "Forms & Interactive Controls",
     summary:
       "Forms, option cards, chips, radio/checkbox/switch groups, selects, sliders, date pickers, inputs, icon buttons",
     components: [
@@ -1134,7 +1139,6 @@ export const COMPONENT_GROUPS = [
   },
   {
     name: "Data",
-    title: "Data, Tables, Media, Steps & Code",
     summary:
       "Editable tables, entity lists, lists, steps, rich tags, icons, images, code blocks, separators, inline callouts",
     components: [
@@ -1156,7 +1160,6 @@ export const COMPONENT_GROUPS = [
   },
   {
     name: "Cards",
-    title: "KPI & Rich Card Blocks",
     summary:
       "Metric indicators, icon/image text blocks, and snippet/overview/context/composite/visual card grids",
     components: [
@@ -1181,7 +1184,6 @@ export const COMPONENT_GROUPS = [
   },
   {
     name: "Charts",
-    title: "Charts",
     summary:
       "Stacked/grouped/horizontal bars, line, area, radar, pie, radial, and scatter charts",
     components: [
@@ -1202,7 +1204,6 @@ export const COMPONENT_GROUPS = [
   },
   {
     name: "Layout",
-    title: "Layout Containers & Overlays",
     summary: "Inline headers, tabbed dashboards, accordions, carousels, modals",
     components: [
       "InlineHeader",

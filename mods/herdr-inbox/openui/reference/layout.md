@@ -1,4 +1,4 @@
-# OpenUI Lang Reference — Layout Containers & Overlays
+# OpenUI Lang Reference — Layout
 
 ## Component Signatures
 
