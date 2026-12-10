@@ -347,6 +347,20 @@ const INDEX_HTML = `<!doctype html>
   .card.clear { background: transparent; border: none; padding: 0; }
   .card-hdr-title { font-size: var(--text-lg); font-weight: 600; }
   .card-hdr-sub { font-size: var(--text-sm); color: var(--muted); }
+  .inline-hdr-title { font-size: 14px; font-weight: 600; }
+  .inline-hdr-sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+  .kpi-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+  .icon-text { display: flex; align-items: center; gap: 8px; }
+  .icon-badge { width: 22px; height: 22px; border-radius: 6px; background: var(--raised); border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); flex: none; }
+  .icon-badge.success { color: #16a34a; border-color: rgba(22,163,74,.35); }
+  .icon-badge.info { color: var(--accent); border-color: rgba(37,99,235,.35); }
+  .icon-badge.warning { color: #d97706; border-color: rgba(217,119,6,.35); }
+  .icon-badge.error { color: #dc2626; border-color: rgba(220,38,38,.35); }
+  .metric-val { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+  .metric-sub { font-size: 12px; color: var(--muted); margin-left: 6px; font-weight: 400; }
+  .img-block { max-width: 100%; border-radius: 8px; border: 1px solid var(--border); display: block; }
+  .img-gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
   .callout { padding: 10px 12px; border-radius: var(--radius-md); background: var(--raised); border-left: 3px solid var(--accent); display: flex; flex-direction: column; gap: 2px; }
   .callout.warning { border-left-color: var(--working); }
   .callout.success { border-left-color: var(--done); }
@@ -545,6 +559,71 @@ function renderNode(node, page, ctx = {}) {
     const d = el("div");
     if (p.title) d.appendChild(el("div", "card-hdr-title", p.title));
     if (p.subtitle) d.appendChild(el("div", "card-hdr-sub", p.subtitle));
+    return d;
+  }
+  if (t === "InlineHeader") {
+    const d = el("div");
+    if (p.title || p.heading) d.appendChild(el("div", "inline-hdr-title", p.title || p.heading));
+    if (p.subtitle || p.description) d.appendChild(el("div", "inline-hdr-sub", p.subtitle || p.description));
+    return d;
+  }
+  if (t === "OverviewCardBlock") {
+    const d = el("div", "kpi-grid");
+    for (const c of p.items || p.cards || []) d.appendChild(renderNode(c, page, ctx));
+    return d;
+  }
+  if (t === "OverviewCardItem") {
+    const d = el("div", "kpi-card");
+    const top = p.top ?? p.label;
+    const bottom = p.bottom ?? p.metric;
+    if (top) d.appendChild(typeof top === "string" ? el("div", "inline-hdr-title", top) : renderNode(top, page, ctx));
+    if (bottom) d.appendChild(typeof bottom === "string" ? el("div", "metric-val", bottom) : renderNode(bottom, page, ctx));
+    if (p.description) d.appendChild(el("div", "inline-hdr-sub", p.description));
+    return d;
+  }
+  if (t === "Icon") {
+    const name = String(p.name || "").toLowerCase();
+    const sym = name.includes("check") ? "✓" : name.includes("alert") || name.includes("warn") ? "!" : name.includes("help") ? "?" : name.includes("zap") ? "⚡" : name.includes("git") ? "⎇" : "•";
+    return el("span", "icon-badge " + (p.variant || ""), sym);
+  }
+  if (t === "IconText") {
+    const d = el("div", "icon-text");
+    if (p.icon) {
+      const ic = renderNode(p.icon, page, ctx);
+      const v = p.iconVariant || p.variant;
+      if (v && ic.classList) ic.classList.add(v);
+      d.appendChild(ic);
+    }
+    const textWrap = el("div");
+    if (p.title || p.text) textWrap.appendChild(el("div", "inline-hdr-title", p.title || p.text));
+    if (p.subtitle || p.description) textWrap.appendChild(el("div", "inline-hdr-sub", p.subtitle || p.description));
+    d.appendChild(textWrap);
+    return d;
+  }
+  if (t === "MetricIndicatorInline") {
+    const d = el("div");
+    d.appendChild(el("span", "metric-val", p.value ?? p.label ?? ""));
+    if (p.subtext || p.subtitle || p.delta) d.appendChild(el("span", "metric-sub", p.subtext || p.subtitle || p.delta));
+    return d;
+  }
+  if (t === "ImageBlock") {
+    const d = el("div", "stack");
+    const src = String(p.src || "");
+    if (src.startsWith("http://") || src.startsWith("https://") || src.startsWith("data:image/")) {
+      const img = el("img", "img-block");
+      img.src = src;
+      img.alt = p.alt || "";
+      d.appendChild(img);
+    } else if (src) {
+      d.appendChild(el("div", "inline-hdr-sub", (p.alt ? p.alt + " — " : "") + src));
+    }
+    return d;
+  }
+  if (t === "ImageGallery") {
+    const d = el("div", "img-gallery");
+    for (const item of p.images || p.items || []) {
+      d.appendChild(renderNode(item?.typeName ? item : { typeName: "ImageBlock", props: item }, page, ctx));
+    }
     return d;
   }
   if (t === "TextContent" || t === "MarkDownRenderer") {
