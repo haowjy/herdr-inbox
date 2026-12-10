@@ -112,7 +112,14 @@ export default class HerdrInbox extends View {
     const mode = p.mode ?? (p.page ? "page" : "window");
     if (mode === "sidebar") return this.renderSidebar();
     if (mode === "menu") return this.renderContextMenu(p.page, p.overlay);
-    if (mode === "page") return this.renderPageView(p.page);
+    if (mode === "page") {
+      return this.renderPageView(p.page, {
+        split: Boolean(p.split),
+        popout: Boolean(p.popout),
+        overlay: p.overlay ?? null,
+        inWindow: false,
+      });
+    }
     return this.renderWindow();
   }
 
@@ -170,6 +177,11 @@ export default class HerdrInbox extends View {
     menu.child(
       menuItem("ctx-tab", "Open in new tab", () => {
         coordinator.openPageTab(page.pageId);
+      })
+    );
+    menu.child(
+      menuItem("ctx-popout", "Pop out window", () => {
+        coordinator.popOutPage(page.pageId, false);
       })
     );
     if (!page.ended && page.isLiveAgent) {
@@ -448,7 +460,7 @@ export default class HerdrInbox extends View {
         if (inWindow) return;
         const menuHeight =
           (!page.ended && page.ownPane ? 30 : 0) +
-          30 +
+          60 +
           (!page.ended && page.isLiveAgent ? 30 : 0) +
           36 +
           10;
@@ -495,9 +507,13 @@ export default class HerdrInbox extends View {
     return card;
   }
 
-  renderPageView(pageId) {
+  renderPageView(pageId, viewOpts = {}) {
     const t = theme();
     const page = pageId ? coordinator.pages.get(pageId) : null;
+    const isSplit = Boolean(viewOpts.split);
+    const isPopout = Boolean(viewOpts.popout);
+    const inWindow = Boolean(viewOpts.inWindow);
+    const overlayId = viewOpts.overlay ?? null;
 
     if (!page) {
       const manualPath = `${appHome()}/mods/herdr-inbox/SKILL.md`;
@@ -641,6 +657,59 @@ export default class HerdrInbox extends View {
                   : statusLabel(page)
               )
           )
+          .when(!inWindow && !isSplit && !page.ended && Boolean(page.ownPane), (el) =>
+            el.child(
+              div()
+                .id(`attach-agent-${page.pageId}`)
+                .px(6)
+                .py(2)
+                .rounded(RADIUS.sm)
+                .text_size(TYPE.xs)
+                .text_color(t.muted)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                .tooltip("Move this page beside its agent")
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) =>
+                  coordinator.attachBesideAgent(page.pageId, cx, overlayId)
+                )
+                .child("Attach to agent")
+            )
+          )
+          .when(!inWindow && (isSplit || isPopout), (el) =>
+            el.child(
+              div()
+                .id(`move-tab-${page.pageId}`)
+                .px(6)
+                .py(2)
+                .rounded(RADIUS.sm)
+                .text_size(TYPE.xs)
+                .text_color(t.muted)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                .tooltip("Move this page to its own tab")
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click(() => coordinator.moveToTab(page.pageId, overlayId))
+                .child("Move to tab")
+            )
+          )
+          .when(!inWindow && !isPopout, (el) =>
+            el.child(
+              div()
+                .id(`popout-page-${page.pageId}`)
+                .px(6)
+                .py(2)
+                .rounded(RADIUS.sm)
+                .text_size(TYPE.xs)
+                .text_color(t.muted)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                .tooltip("Pop out into a floating window")
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click(() => coordinator.popOutPage(page.pageId, true))
+                .child("Pop out")
+            )
+          )
           .when(!page.ended && page.isLiveAgent, (el) =>
             el.child(
               div()
@@ -655,6 +724,26 @@ export default class HerdrInbox extends View {
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click(() => coordinator.focusAgent(page.pageId))
                 .child("Go to agent ↗")
+            )
+          )
+          .when(isPopout && Boolean(overlayId), (el) =>
+            el.child(
+              div()
+                .id(`close-popout-${page.pageId}`)
+                .w(20)
+                .h(20)
+                .rounded(RADIUS.sm)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(TYPE.xs)
+                .text_color(t.muted)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                .tooltip("Close floating window")
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click(() => closeOverlay(overlayId))
+                .child("✕")
             )
           )
           .when(Boolean(page.errorText), (el) =>
@@ -1234,7 +1323,12 @@ export default class HerdrInbox extends View {
           .flex_1()
           .overflow_hidden()
           .child(leftPane)
-          .child(div().flex_1().h_full().child(this.renderPageView(this.selectedPageId)))
+          .child(
+            div()
+              .flex_1()
+              .h_full()
+              .child(this.renderPageView(this.selectedPageId, { inWindow: true }))
+          )
       );
   }
 }

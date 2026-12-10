@@ -2,9 +2,11 @@ import {
   agents,
   appHome,
   checking,
+  closeOverlay,
   exec,
   hc,
   machines,
+  openOverlay,
   panes,
   readTextFile,
   run,
@@ -1454,21 +1456,20 @@ class InboxCoordinator {
     this.notifyAll();
   }
 
-  // Find an already-open herdr-inbox pane for this page (split beside agent or standalone tab).
-  findOpenPagePane(page) {
+  findSplitPane(page) {
+    if (!page?.ownPane) return null;
+    const allPanes = panes() ?? [];
+    const agentPane = allPanes.find((p) => p.pane === page.ownPane);
+    if (!agentPane) return null;
+    const splitPane = allPanes.find(
+      (p) => p.tab === agentPane.tab && p.mod === "herdr-inbox"
+    );
+    return splitPane ? { pane: splitPane.pane, tab: splitPane.tab } : null;
+  }
+
+  findStandaloneTab(page) {
     if (!page) return null;
     const allPanes = panes() ?? [];
-    // 1. Split pane in the same tab as the agent's pane
-    if (page.ownPane) {
-      const agentPane = allPanes.find((p) => p.pane === page.ownPane);
-      if (agentPane) {
-        const splitPane = allPanes.find(
-          (p) => p.tab === agentPane.tab && p.mod === "herdr-inbox"
-        );
-        if (splitPane) return { pane: splitPane.pane, tab: splitPane.tab };
-      }
-    }
-    // 2. Standalone tab named for this page
     const tabName = `Page: ${page.agent} (${page.terminal})`;
     const modTabIds = new Set(
       allPanes.filter((p) => p.mod === "herdr-inbox").map((p) => p.tab)
@@ -1482,6 +1483,56 @@ class InboxCoordinator {
       }
     }
     return null;
+  }
+
+  // Find an already-open herdr-inbox pane for this page (split beside agent or standalone tab).
+  findOpenPagePane(page) {
+    return this.findSplitPane(page) ?? this.findStandaloneTab(page);
+  }
+
+  // Swap from standalone tab or popout -> attached split beside agent.
+  attachBesideAgent(pageId, cx, overlayId = null) {
+    const page = this.pages.get(pageId);
+    if (!page?.ownPane) return;
+    const standalone = this.findStandaloneTab(page);
+    if (overlayId) closeOverlay(overlayId);
+    this.splitBesideAgent(pageId, cx);
+    if (standalone?.tab) {
+      run("tab.close", { id: standalone.tab });
+    }
+  }
+
+  // Swap from attached split or popout -> standalone tab.
+  moveToTab(pageId, overlayId = null) {
+    const page = this.pages.get(pageId);
+    if (!page) return;
+    const split = this.findSplitPane(page);
+    if (overlayId) closeOverlay(overlayId);
+    this.openPageTab(pageId);
+    if (split?.pane) {
+      run("pane.close", { pane: split.pane });
+    }
+  }
+
+  // Pop out a page into a draggable floating Herdr window (optionally closing
+  // the split pane or standalone tab it came from so there's no duplicate).
+  popOutPage(pageId, closeSource = true) {
+    const page = this.pages.get(pageId);
+    if (!page) return;
+    if (closeSource) {
+      const split = this.findSplitPane(page);
+      const standalone = this.findStandaloneTab(page);
+      if (split?.pane) run("pane.close", { pane: split.pane });
+      if (standalone?.tab) run("tab.close", { id: standalone.tab });
+    }
+    openOverlay({
+      mod: "herdr-inbox",
+      kind: "window",
+      key: `herdr-inbox-popout-${pageId}`,
+      width: 680,
+      height: 620,
+      props: { mode: "page", page: pageId, popout: true },
+    });
   }
 
   // Default sidebar click: focus already-open split/tab first; otherwise split
