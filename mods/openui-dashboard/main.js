@@ -609,7 +609,7 @@ export default class HerdrInbox extends View {
           .flex_row()
           .items_center()
           .gap(6)
-          .child(div().font_medium().text_color(t.foreground).child("Inbox"))
+          .child(div().font_medium().text_color(t.foreground).child("Dashboards"))
           .when(totalPages > 0, (el) =>
             el.child(div().text_color(t.dim).child(String(totalPages)))
           )

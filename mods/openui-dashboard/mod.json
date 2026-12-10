@@ -1,6 +1,6 @@
 {
   "place": "none",
-  "title": "Inbox",
+  "title": "Dashboards",
   "focusable": true,
   "overlay": {
     "kind": "window",
@@ -11,7 +11,7 @@
   },
   "palette": [
     {
-      "title": "Inbox: open this space's pages",
+      "title": "Dashboards: open this space's pages",
       "command": "mod.open",
       "args": { "name": "openui-dashboard" }
     }
