@@ -63,38 +63,33 @@ export function isSafeImageSrc(src) {
   return false;
 }
 
-let activeImageResolver = null;
-export function setImageResolver(fn) {
-  activeImageResolver = typeof fn === "function" ? fn : null;
+// The page-specific hooks of the render in progress: renderOpenUI sets them around one render
+// and clears them after. Read them while rendering, never inside an event handler: by click time
+// they belong to another page's render, or to none.
+let renderHooks = {};
+let imageSeq = 0;
+export function setRenderHooks(hooks) {
+  renderHooks = hooks ?? {};
+  imageSeq = 0;
 }
 
-let activeImageClickHandler = null;
-export function setImageClickHandler(fn) {
-  activeImageClickHandler = typeof fn === "function" ? fn : null;
-}
-
-let activeUrlHandler = null;
-export function setUrlHandler(fn) {
-  activeUrlHandler = typeof fn === "function" ? fn : null;
-}
-
-export function isSafeOpenTarget(url) {
-  if (typeof url !== "string") return false;
-  const s = url.trim();
-  return /^https?:\/\//i.test(s) || s.startsWith("/") || s.startsWith("file://");
-}
-
-export function openExternalUrl(url) {
-  if (!isSafeOpenTarget(url)) return;
+/** A click handler that opens an @OpenUrl target for this render's page, or null when the
+ *  target can't be opened (the button shows disabled). */
+export function urlOpener(url) {
+  if (typeof url !== "string") return null;
   const u = url.trim();
-  if (activeUrlHandler) {
-    activeUrlHandler(u);
-    return;
+  const handler = renderHooks.onOpenUrl;
+  if (handler) {
+    return /^https?:\/\//i.test(u) || u.startsWith("/") || u.startsWith("file://")
+      ? () => handler(u)
+      : null;
   }
-  if (!isSafeHttpUrl(u)) return;
-  exec("xdg-open", [u]).catch(() => {
-    exec("open", [u]).catch(() => {});
-  });
+  if (!isSafeHttpUrl(u)) return null;
+  return () => {
+    exec("xdg-open", [u]).catch(() => {
+      exec("open", [u]).catch(() => {});
+    });
+  };
 }
 
 export function selectableText(id, text, interactive) {
@@ -479,12 +474,11 @@ export function renderSafeImage(src, alt, opts, t) {
   const { width = null, height = 140, radius = RADIUS.md, canvasBg = t.background } = opts ?? {};
   const cleanSrc = typeof src === "string" ? src.trim() : "";
   const cleanAlt = String(alt ?? "").trim();
-  const resolvedSrc =
-    cleanSrc && activeImageResolver ? activeImageResolver(cleanSrc) : cleanSrc;
+  const { resolveImageSrc, onImageClick, idPrefix = "img" } = renderHooks;
+  const resolvedSrc = cleanSrc && resolveImageSrc ? resolveImageSrc(cleanSrc) : cleanSrc;
 
   if (resolvedSrc && isSafeImageSrc(resolvedSrc)) {
     try {
-      const onClick = activeImageClickHandler;
       let frame = div()
         .rounded(radius)
         .bg(canvasBg)
@@ -497,15 +491,17 @@ export function renderSafeImage(src, alt, opts, t) {
       if (width != null) frame = frame.w(width).flex_none();
       else frame = frame.w_full();
       if (height != null) frame = frame.h(height);
-      if (onClick) {
+      if (onImageClick) {
+        const onSelect = opts?.onClick ?? null;
         frame = frame
-          .id(`img-${resolvedSrc.slice(-24)}-${cleanAlt.slice(0, 12)}`)
+          .id(`${idPrefix}-img-${imageSeq++}`)
           .cursor_pointer()
           .hover((s) => s.border_color(t.accent))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
             cx.stop_propagation();
-            onClick(resolvedSrc, cleanAlt);
+            onSelect?.();
+            onImageClick(resolvedSrc, cleanAlt);
           });
       }
       const imgEl = image(resolvedSrc).w_full().h_full();

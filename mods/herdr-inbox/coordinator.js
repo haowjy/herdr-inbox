@@ -33,6 +33,11 @@ const LONG_IDLE_MS = 30 * 60 * 1000; // 30 minutes
 const HIGHLIGHT_MS = 2500;
 const MIN_REFRESH_MS = 5000;
 const MAX_ENDED_PER_SPACE = 20;
+const IMAGE_LOAD_STALE_MS = 30 * 1000;
+const IMAGE_READ_SCRIPT =
+  'n=$(wc -c < "$1") || exit 1; ' +
+  'if [ "$n" -gt 6000000 ]; then echo "image too large: $n bytes" >&2; exit 3; fi; ' +
+  'base64 < "$1"';
 const GIT_READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 
 // Safe file operations that work both inside $HOME and when HERDR_APP_HOME is
@@ -428,10 +433,13 @@ class InboxCoordinator {
     // remote pageId -> last synced file-checksum fingerprint
     this.remoteFingerprints = new Map();
     this.hasSyncedRemotes = false;
-    // "${machine|'local'}:${src}" -> relative appHome asset path | "loading" | "error"
+    // "${pageId}:${machine|'local'}:${path}" -> { rel, stamp, loadingSince? }: the cached copy
+    // (relative to appHome) and the page updated_at it was taken at
     this.imageCache = new Map();
     // relative appHome asset path -> { w, h }
     this.imageDims = new Map();
+    // Clearing the last run's image copies, started by the first copy
+    this.imageCacheCleared = null;
     // Whether the optional `viewer` mod is installed locally (for remote HTML / localhost tunneling)
     this.hasViewerMod = false;
   }
@@ -1704,11 +1712,12 @@ class InboxCoordinator {
     return [...groups.values()].sort((a, b) => a.order - b.order);
   }
 
-  // Resolve image src to a path GPUI's `image()` can load:
-  // - http(s) URLs pass straight through
-  // - local paths inside appHome() become relative asset paths immediately
-  // - local paths outside appHome() and remote-machine paths are cached once
-  //   under `${appHome()}/data/image-cache/` and trigger a redraw when ready.
+  // Resolve an image src to a path GPUI's `image()` can load: http(s) URLs pass
+  // straight through; every file path (absolute, file://, or relative to
+  // appHome() on this computer) is copied into `${appHome()}/data/image-cache/`
+  // through `exec` on the page's machine, since the mod's fs can't read outside
+  // $HOME and can't reach other machines. A copy is redone when its page
+  // changes, under a new name, because GPUI caches images by path.
   resolveImageSrc(page, rawSrc, liveCx = null) {
     if (typeof rawSrc !== "string") return null;
     const trimmed = rawSrc.trim();
@@ -1723,92 +1732,70 @@ class InboxCoordinator {
         path = path.slice("file://".length);
       }
     }
-
     const machine = page?.machine ?? null;
-    if (!machine) {
-      const home = appHome().replace(/\/+$/, "");
-      if (path.startsWith(`${home}/`)) {
-        return path.slice(home.length + 1);
-      }
-      if (!path.startsWith("/") && !path.includes("..") && !path.includes(":")) {
-        return path;
-      }
-      if (!path.startsWith("/")) return null;
-    } else if (!path.startsWith("/")) {
-      return null;
+    if (!path.startsWith("/")) {
+      if (machine || path.includes("..") || path.includes(":")) return null;
+      path = `${appHome().replace(/\/+$/, "")}/${path}`;
     }
 
-    const cacheKey = `${machine ?? "local"}:${path}`;
-    const hit = this.imageCache.get(cacheKey);
-    if (hit === "loading" || hit === "error") return null;
-    if (typeof hit === "string") return hit;
+    // Per page: the copy is retaken at its own page's updated_at, so two pages showing
+    // one file would otherwise retake it on every render.
+    const key = `${page?.pageId ?? ""}:${machine ?? "local"}:${path}`;
+    const stamp = page?.updated_at ?? 0;
+    const entry = this.imageCache.get(key);
+    const loading = entry?.loadingSince && Date.now() - entry.loadingSince < IMAGE_LOAD_STALE_MS;
+    if (entry?.stamp !== stamp && !loading) {
+      const runner = liveCx || this.ownerCx;
+      if (runner && !checking()) this.cacheImage(runner, key, path, machine, stamp);
+    }
+    return entry?.rel ?? null;
+  }
 
-    const runner = liveCx || this.ownerCx;
-    if (!runner || checking()) return null;
-    this.imageCache.set(cacheKey, "loading");
+  cacheImage(runner, key, path, machine, stamp) {
+    const prev = this.imageCache.get(key);
+    this.imageCache.set(key, { ...prev, loadingSince: Date.now() });
 
-    // Stable short hash + safe extension
     let h = 2166136261;
-    for (let i = 0; i < cacheKey.length; i++) {
-      h ^= cacheKey.charCodeAt(i);
+    for (let i = 0; i < key.length; i++) {
+      h ^= key.charCodeAt(i);
       h = Math.imul(h, 16777619) >>> 0;
     }
-    const extMatch = path.match(/\.([A-Za-z0-9]{1,5})$/);
-    const ext = extMatch ? extMatch[1].toLowerCase() : "png";
+    const ext = path.match(/\.([A-Za-z0-9]{1,5})$/)?.[1].toLowerCase() ?? "png";
     const safeMachine = machine ? machine.replace(/[^A-Za-z0-9_-]/g, "_") : "local";
-    const relPath = `data/image-cache/${safeMachine}-${h.toString(16)}.${ext}`;
-    const destPath = `${appHome()}/${relPath}`;
+    const rel = `data/image-cache/${safeMachine}-${h.toString(16)}-${stamp.toString(36)}.${ext}`;
+    const dest = `${appHome()}/${rel}`;
 
     runner.spawn(async () => {
+      let next = { rel: prev?.rel ?? null, stamp };
       try {
-        await fs.mkdir(`${appHome()}/data/image-cache`, { recursive: true });
-        if (!machine) {
-          const bytes = await fs.readFile(path);
-          const dims = parseImageDimensions(bytes);
-          if (dims) this.imageDims.set(relPath, dims);
-          const tmp = `${destPath}.tmp-${Date.now()}`;
+        // stdout is capped at 8 MiB; refuse files whose base64 wouldn't fit.
+        const res = await exec("sh", ["-c", IMAGE_READ_SCRIPT, "sh", path], {
+          on: machine,
+          timeout: 15000,
+        });
+        if (res.code === 0 && res.stdout) {
+          const bin = atob(res.stdout.replace(/\s+/g, ""));
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          // Copies are named per run (imageCache starts empty): clear the last run's first.
+          this.imageCacheCleared ??= PATCH_IO.rmDir(`${appHome()}/data/image-cache`);
+          await this.imageCacheCleared;
+          await fs.mkdir(`${appHome()}/data/image-cache`, { recursive: true });
+          const tmp = `${dest}.tmp-${Date.now()}`;
           await fs.writeFile(tmp, bytes);
-          await safeRename(tmp, destPath);
-        } else {
-          const res = await exec("sh", ["-c", 'base64 < "$1"', "sh", path], {
-            on: machine,
-            timeout: 15000,
-          });
-          if (res.code !== 0 || !res.stdout) {
-            this.imageCache.set(cacheKey, "error");
-            return;
+          await safeRename(tmp, dest);
+          const dims = parseImageDimensions(bytes);
+          if (dims) this.imageDims.set(rel, dims);
+          if (prev?.rel && prev.rel !== rel) {
+            this.imageDims.delete(prev.rel);
+            await safeUnlink(`${appHome()}/${prev.rel}`);
           }
-          const b64 = res.stdout.replace(/\s+/g, "");
-          const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-          const lut = new Int16Array(128).fill(-1);
-          for (let i = 0; i < 64; i++) lut[alphabet.charCodeAt(i)] = i;
-          const pad = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
-          const out = new Uint8Array(Math.floor((b64.length * 3) / 4) - pad);
-          let o = 0;
-          for (let i = 0; i < b64.length; i += 4) {
-            const c0 = lut[b64.charCodeAt(i)] ?? 0;
-            const c1 = lut[b64.charCodeAt(i + 1)] ?? 0;
-            const c2 = lut[b64.charCodeAt(i + 2)];
-            const c3 = lut[b64.charCodeAt(i + 3)];
-            const triple = (c0 << 18) | (c1 << 12) | ((c2 > 0 ? c2 : 0) << 6) | (c3 > 0 ? c3 : 0);
-            if (o < out.length) out[o++] = (triple >> 16) & 255;
-            if (o < out.length) out[o++] = (triple >> 8) & 255;
-            if (o < out.length) out[o++] = triple & 255;
-          }
-          const dims = parseImageDimensions(out);
-          if (dims) this.imageDims.set(relPath, dims);
-          const tmp = `${destPath}.tmp-${Date.now()}`;
-          await fs.writeFile(tmp, out);
-          await safeRename(tmp, destPath);
+          next = { rel, stamp };
         }
-        this.imageCache.set(cacheKey, relPath);
-        this.notifyAll();
-      } catch {
-        this.imageCache.set(cacheKey, "error");
-      }
+      } catch {}
+      this.imageCache.set(key, next);
+      this.notifyAll();
     });
-
-    return null;
   }
 
   // Open an @OpenUrl target: delegate local/remote HTML files, file paths, and
@@ -1826,7 +1813,7 @@ class InboxCoordinator {
       }
     }
     const isHttp = /^https?:\/\//i.test(target);
-    const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(target);
+    const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d+)?(\/|$)/i.test(target);
     const isFilePath = target.startsWith("/");
 
     if (this.hasViewerMod && (isFilePath || isLocalhost)) {
@@ -1863,6 +1850,22 @@ function parseImageDimensions(bytes) {
   // GIF
   if (b[0] === 71 && b[1] === 73 && b[2] === 70) {
     return { w: d.getUint16(6, true), h: d.getUint16(8, true) };
+  }
+  // WebP: RIFF....WEBP, then a VP8X, VP8L or VP8 chunk
+  const tag = (o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+  if (b.length >= 30 && tag(0) === "RIFF" && tag(8) === "WEBP") {
+    const chunk = tag(12);
+    const u24 = (o) => b[o] | (b[o + 1] << 8) | (b[o + 2] << 16);
+    if (chunk === "VP8X") return { w: 1 + u24(24), h: 1 + u24(27) };
+    if (chunk === "VP8L") {
+      return {
+        w: 1 + (((b[22] & 0x3f) << 8) | b[21]),
+        h: 1 + (((b[24] & 0xf) << 10) | (b[23] << 2) | ((b[22] & 0xc0) >> 6)),
+      };
+    }
+    if (chunk === "VP8 ") {
+      return { w: d.getUint16(26, true) & 0x3fff, h: d.getUint16(28, true) & 0x3fff };
+    }
   }
   // JPEG
   if (b[0] === 255 && b[1] === 216) {

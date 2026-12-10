@@ -3,7 +3,7 @@ import { TextView } from "gpui-base";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 import {
   extractButtonAction,
-  openExternalUrl,
+  urlOpener,
   renderIconBadge,
   renderSafeImage,
   resolveGap,
@@ -56,12 +56,13 @@ function renderTrendPill(trend, t, compact) {
 function attachCardBlockAction(cardEl, blockAction, itemLabel, keyId, ctx) {
   if (!blockAction || !ctx.interactive) return cardEl;
   const act = extractButtonAction({ props: { label: itemLabel, action: blockAction } });
+  const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
   return cardEl
     .cursor_pointer()
     .hover((s) => s.bg(ctx.t.hover).border_color(ctx.t.accent))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click(() => {
-      if (act.kind === "open_url") openExternalUrl(act.url);
+      if (act.kind === "open_url") openUrl?.();
       else ctx.onAction?.(keyId, act.label, act.message);
     });
 }

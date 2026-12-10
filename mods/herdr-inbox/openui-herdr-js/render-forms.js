@@ -5,8 +5,7 @@ import {
   extractButtonAction,
   extractIconSpec,
   iconGlyph,
-  isSafeHttpUrl,
-  openExternalUrl,
+  urlOpener,
 } from "./render-shared.js";
 
 function formatIsoDate(offsetDays = 0) {
@@ -1273,9 +1272,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         size === "extra-small" ? TYPE.xs : size === "large" ? TYPE.lg : TYPE.sm;
       const isSelected = Boolean(staged && staged.message === act.message);
       const isSentChoice = Boolean(sent && sent.message === act.message);
+      const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
       const disabled =
         act.kind === "open_url"
-          ? !interactive || !isSafeHttpUrl(act.url)
+          ? !interactive || !openUrl
           : controlsDisabled || Boolean(sent);
 
       let bg = t.raised;
@@ -1332,7 +1332,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click(() => {
             if (act.kind === "open_url") {
-              openExternalUrl(act.url);
+              openUrl();
               return;
             }
             if (!ctrlKey) return;
@@ -1384,9 +1384,10 @@ function renderButton(node, btnId, ctx) {
   const isDestructive = p.type === "destructive";
   const isSelected = Boolean(staged && !onPress && staged.message === act.message);
   const isSentChoice = Boolean(sent && !onPress && sent.message === act.message);
+  const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
   const disabled =
     act.kind === "open_url"
-      ? !interactive || !isSafeHttpUrl(act.url)
+      ? !interactive || !openUrl
       : controlsDisabled || Boolean(sent);
 
   let bg = t.raised;
@@ -1441,7 +1442,7 @@ function renderButton(node, btnId, ctx) {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => {
         if (act.kind === "open_url") {
-          openExternalUrl(act.url);
+          openUrl();
           return;
         }
         if (onPress) {

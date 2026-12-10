@@ -4,7 +4,7 @@ import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 import {
   extractButtonAction,
   iconGlyph,
-  openExternalUrl,
+  urlOpener,
   renderSafeImage,
   renderTag,
   selectableText,
@@ -233,7 +233,13 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                 renderSafeImage(
                   item?.src,
                   item?.alt,
-                  { height: compact ? 56 : 112, radius: RADIUS.sm, canvasBg },
+                  {
+                    height: compact ? 56 : 112,
+                    radius: RADIUS.sm,
+                    canvasBg,
+                    // Opening the image also selects its tile, so its details show beneath.
+                    onClick: () => setUiState(stateKey, idx),
+                  },
                   t
                 )
               )
@@ -401,12 +407,13 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                 .child(String(ip.actionLabel));
               if (interactive && ip.action) {
                 const act = extractButtonAction({ props: { label: ip.actionLabel, action: ip.action } });
+                const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
                 actEl = actEl
                   .cursor_pointer()
                   .hover((s) => s.opacity(0.8))
                   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                   .on_click(() => {
-                    if (act.kind === "open_url") openExternalUrl(act.url);
+                    if (act.kind === "open_url") openUrl?.();
                     else onAction?.(`${keyId}-li-${idx}`, act.label, act.message);
                   });
               }

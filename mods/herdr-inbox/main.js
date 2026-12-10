@@ -79,6 +79,19 @@ function statusLabel(page) {
   return age ? `${page.status} ${age}` : page.status;
 }
 
+// A rendered image's click: pop it out to fit, zoom and pan (render's "image" mode).
+function openImageLightbox(src, alt) {
+  const dims = coordinator.getImageDimensions(src);
+  openOverlay({
+    mod: "herdr-inbox",
+    kind: "dialog",
+    width: 0.88,
+    height: 0.88,
+    key: "herdr-inbox-image-lightbox",
+    props: { mode: "image", src, alt, w: dims?.w ?? null, h: dims?.h ?? null },
+  });
+}
+
 export default class HerdrInbox extends View {
   init(_props, cx) {
     this.cx = cx;
@@ -368,6 +381,11 @@ export default class HerdrInbox extends View {
           })
           .on_mouse_move((e, cx) => {
             if (!this.lbDrag) return;
+            // Released outside the canvas: its mouse up never came here.
+            if (e.pressed_button !== "left") {
+              this.lbDrag = null;
+              return;
+            }
             if (this.lbScale == null) this.lbScale = scale;
             this.lbX = e.position.x - this.lbDrag.x;
             this.lbY = e.position.y - this.lbDrag.y;
@@ -778,17 +796,6 @@ export default class HerdrInbox extends View {
               compact: true,
               idPrefix: `preview-${page.pageId}`,
               resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src, this.renderCx),
-        onImageClick: (src, alt) => {
-          const dims = coordinator.getImageDimensions(src);
-          openOverlay({
-            mod: "herdr-inbox",
-            kind: "dialog",
-            width: 0.88,
-            height: 0.88,
-            key: "herdr-inbox-image-lightbox",
-            props: { mode: "image", src, alt, w: dims?.w ?? null, h: dims?.h ?? null },
-          });
-        },
             })
           )
       );
@@ -1151,17 +1158,7 @@ export default class HerdrInbox extends View {
         compact: false,
         idPrefix: `full-${page.pageId}`,
         resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src, this.renderCx),
-        onImageClick: (src, alt) => {
-          const dims = coordinator.getImageDimensions(src);
-          openOverlay({
-            mod: "herdr-inbox",
-            kind: "dialog",
-            width: 0.88,
-            height: 0.88,
-            key: "herdr-inbox-image-lightbox",
-            props: { mode: "image", src, alt, w: dims?.w ?? null, h: dims?.h ?? null },
-          });
-        },
+        onImageClick: openImageLightbox,
         onOpenUrl: (url) => coordinator.openUrl(page, url),
         getTextState: (formKey, fieldName, spec) =>
           this.getViewFieldState(page.pageId, formKey, fieldName, spec),
