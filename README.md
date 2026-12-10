@@ -84,20 +84,20 @@ Under `${HERDR_APP_HOME:-~/.config/herdr-app}/data/pages/<HC_TERMINAL_ID>/` (or 
 
 ## Illustrative 2-turn comparison
 
-OpenUI's upstream benchmarks compare OpenUI Lang against JSON UI formats (`-45%` to `-67%` fewer tokens across 7 static scenarios). For a live coding agent, the practical alternative is emitting raw HTML+CSS+JS or static Markdown and updating it across turns.
+OpenUI's upstream benchmarks compare OpenUI Lang against JSON UI formats (45% to 67% fewer tokens across 7 static scenarios). For a live coding agent, the practical alternative is emitting raw HTML+CSS+JS or static Markdown and updating it across turns.
 
-As one concrete example (not a multi-task benchmark suite), we ran a single 2-turn PR review task (Turn 1: initial dashboard with status, 2 open decisions, flags, and notes; Turn 2: remove Decision 1 after an answer and update test count to 16 passing) with the same model (`opencode/deepseek-v4.1-flash-free`):
+As one concrete example (not a multi-task benchmark suite), we ran a single 2-turn pre-deploy audit on the same `auth-service` repo (Turn 1: 4 KPI cards, changed-files table, and 2 interactive deployment decisions; Turn 2: lock both decisions, remove the forms, and update KPIs) using Claude Code (`claude-opus-5-5`, exact API `output_tokens` and wall-clock time across both turns):
 
-| Approach | Prompt | Turn 1 | Turn 2 | Total written | Preview (Turn 1) |
+| Approach | Prompt | Turn 1 | Turn 2 | Total output | Preview (after Turn 2) |
 |---|---:|---:|---:|---:|---|
-| **Raw HTML**<br>Browser only | 0 | 8,382 tok<br>7 ops · 1m50s | 1,861 tok<br>15 edits · 56s | **10,243 tok** | <img src="docs/benchmarks/raw-html.png" alt="Raw HTML" width="260"> |
-| **Plain Markdown**<br>Static `.md`, no UI | 0 | 571 tok<br>1 write · 12s | 550 tok<br>2 edits · 15s | **1,121 tok** | <img src="docs/benchmarks/plain-md.png" alt="Plain Markdown" width="260"> |
-| **OpenUI (flat 82)**<br>Native GPUI | 4,620 tok | 1,010 tok<br>1 write · 1m30s | 279 tok<br>1 patch · 33s | **1,289 tok** | <img src="docs/benchmarks/openui-flat.png" alt="OpenUI flat prompt" width="260"> |
-| **`herdr-inbox` (dashboard preset)**<br>Native GPUI + terminal paste | 2,576 tok* | **946 tok**<br>1 write · 0 refs | **257 tok**<br>1 patch · 5 lines · 23s | **1,203 tok** | <img src="docs/benchmarks/openui-progressive.png" alt="herdr-inbox dashboard preset" width="260"> |
+| **Raw HTML**<br>Browser only | 0 | 21,754 tok<br>2m 52s | 9,463 tok<br>1m 18s | **31,217 tok**<br>4m 10s | <img src="docs/benchmarks/raw-html.png" alt="Raw HTML" width="260"> |
+| **Plain Markdown**<br>Static `.md`, no UI | 0 | 2,339 tok<br>23s | 2,197 tok<br>19s | **4,536 tok**<br>42s | <img src="docs/benchmarks/plain-md.png" alt="Plain Markdown" width="260"> |
+| **OpenUI (flat 82)**<br>Native GPUI | 4,620 tok* | 5,278 tok<br>42s | 1,611 tok<br>6-line patch · 15s | **6,889 tok**<br>57s | <img src="docs/benchmarks/openui-flat.png" alt="OpenUI flat prompt" width="260"> |
+| **`herdr-inbox` (dashboard preset)**<br>Native GPUI + terminal paste | 2,576 tok* | **4,525 tok**<br>40s | **1,658 tok**<br>6-line patch · 15s | **6,183 tok**<br>55s | <img src="docs/benchmarks/openui-progressive.png" alt="herdr-inbox dashboard preset" width="260"> |
 
-*\*Measured with the `deepseek-ai/DeepSeek-V3` tokenizer (`PROMPT.md` 2,576 tok for the default 30-component `dashboard` preset — `-44%` vs flat `library.prompt({ editMode: true })`, with zero extra reference reads; the `minimal` preset drops `PROMPT.md` further to 1,795 tok). `skills/herdr-inbox/SKILL.md` adds 1,178 tok once per session. Both OpenUI runs parsed cleanly on the first try with zero errors.*
+*\*Prompt size measured with `deepseek-ai/DeepSeek-V3` tokenizer (`PROMPT.md` is 2,576 tok for the default 30-component `dashboard` preset — 44% smaller than flat `library.prompt({ editMode: true })` at 4,620 tok; the `minimal` preset drops it further to 1,795 tok). `skills/herdr-inbox/SKILL.md` adds 1,178 tok once per session. Both OpenUI runs parsed and rendered cleanly on the first try with zero errors.*
 
-Across two turns, `herdr-inbox`'s default `dashboard` preset writes **88% fewer tokens than raw HTML** (1,203 vs 10,243 tok; 2 file writes vs 22 write/edit operations) — roughly the same token footprint as static Plain Markdown (1,121 tok) while rendering a native GPU-accelerated KPI + decision dashboard wired directly back to the agent's terminal.
+Across two turns on this task, `herdr-inbox` used **80% fewer output tokens** and ran **4.5× faster** than Raw HTML (`6,183` tok in `55s` vs `31,217` tok in `4m 10s`). On Turn 2, the 6-line Edit Mode `.oui` patch (`1,658` tok, `15s`) beat even Plain Markdown (`2,197` tok, `19s`), while rendering a native GPUI dashboard wired back to the agent's terminal.
 
 ## Packages
 
