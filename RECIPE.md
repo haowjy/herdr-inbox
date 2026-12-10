@@ -21,7 +21,7 @@ A Herdr mod that renders live, agent-designed OpenUI Lang dashboards inside Herd
 ## Built from
 
 - **Mod folder:** `mods/herdr-inbox/` (`mod.json`, `main.js` holding the `HerdrInbox` view class, `coordinator.js` holding the shared `coordinator` singleton, `core.js`, `openui-herdr-js/*.js`, `lang-core.js`, `config.json`, `openui/PROMPT.md`, `openui/reference/*.md`, `icons/*.svg`). Ships no layout of its own.
-- **Installable agent skill:** `skills/agent-dashboard/SKILL.md` + `references/{herdr,standalone}.md` (discoverable via `npx skills add` or `meridian mars add`).
+- **Installable agent skill:** `skills/dashboard/SKILL.md` + `references/{herdr,standalone}.md` (discoverable via `npx skills add` or `mars add`).
 - **Props roles:** `{ mode: "sidebar" }`, `{ mode: "page", page: "<pageId>", split?: true }`, `{ mode: "menu", page: "<pageId>" }`, `{ mode: "image", src, alt }`, or `{ mode: "window", page?: "<pageId>" }` (default floating window overlay).
 - **Bundled runtime:** `@openuidev/lang-core@1.3.0` + `zod@4.4.3` bundled to `lang-core.js`. Because `lang-core` expects standard `setInterval`/`clearInterval`, pages that contain a `Query` get a per-page runtime whose timer adapter is bound to Herdr's `cx.timer.every` so polling pauses when hidden and stops when the page ends.
 - **Read-only live tools:** `git_status` (`git --no-optional-locks status --porcelain=v2 --branch`), `git_diff_stat` (`git --no-optional-locks diff --numstat`), and `agents` (from `terminals()`).

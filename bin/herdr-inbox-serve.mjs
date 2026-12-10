@@ -248,7 +248,7 @@ class StandaloneStore {
     return {
       version: this.version,
       pagesDir: this.pagesDir,
-      manualPath: path.join(REPO_ROOT, "skills", "agent-dashboard", "SKILL.md"),
+      manualPath: path.join(REPO_ROOT, "skills", "dashboard", "SKILL.md"),
       pages,
     };
   }

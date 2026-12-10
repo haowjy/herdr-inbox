@@ -1,11 +1,11 @@
 ---
-name: agent-dashboard
-description: Use when talking directly with the user or coordinating other agents to keep a live OpenUI dashboard of current state, pending decisions, and recommendations up to date instead of dumping walls of text in the terminal.
+name: dashboard
+description: Create or update a live OpenUI dashboard of current state, pending decisions, and recommendations instead of dumping walls of text in the terminal.
 ---
 
-# agent-dashboard
+# dashboard
 
-Keep a live OpenUI Lang dashboard up to date with your current state, pending decisions, and recommendations. Keep terminal replies short instead of repeating the dashboard in prose.
+Create or update a live OpenUI Lang dashboard with your current state, pending decisions, and recommendations. Keep terminal replies short instead of repeating the dashboard in prose.
 
 If `HC_TERMINAL_ID` is set, you run inside Herdr: read `references/herdr.md`. Otherwise read `references/standalone.md`. Either one gives you your `$PAGE_DIR` and where to find `PROMPT.md`, the OpenUI Lang guide to read before your first patch.
 
