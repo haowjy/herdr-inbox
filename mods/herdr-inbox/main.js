@@ -100,8 +100,11 @@ export default class HerdrInbox extends View {
     coordinator.subscribe(cx);
 
     const initialProps = props() ?? {};
-    if (initialProps.page && !checking()) {
-      this.createComposerState(initialProps.page);
+    const initialPage = coordinator.resolvePageId(initialProps.page, {
+      popout: Boolean(initialProps.popout),
+    });
+    if (initialPage && !checking()) {
+      this.createComposerState(initialPage);
     }
 
     // Each view awaits coordinator changes on its own spawned taskCx so
@@ -215,7 +218,10 @@ export default class HerdrInbox extends View {
     if (mode === "sidebar") return this.renderSidebar();
     if (mode === "menu") return this.renderContextMenu(p.page, p.overlay);
     if (mode === "page") {
-      return this.renderPageView(p.page, {
+      const resolvedPage = coordinator.resolvePageId(p.page, {
+        popout: Boolean(p.popout),
+      });
+      return this.renderPageView(resolvedPage, {
         split: Boolean(p.split),
         popout: Boolean(p.popout),
         overlay: p.overlay ?? null,

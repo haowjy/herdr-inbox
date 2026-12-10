@@ -4,6 +4,7 @@ import {
   checking,
   closeOverlay,
   exec,
+  focused,
   hc,
   machines,
   openOverlay,
@@ -1246,6 +1247,31 @@ class InboxCoordinator {
     this.notifyAll();
   }
 
+  // Resolve a `props.page` value to this window's coordinator pageId.
+  // Herdr stores mod props verbatim in each machine's core doc (never
+  // machine-qualifying them), so panes/tabs store an unqualified dirName and
+  // resolve against the active space's machine here. Popout overlays are
+  // window-local and always pass the full pageId.
+  resolvePageId(rawPageId, { popout = false } = {}) {
+    if (!rawPageId) return null;
+    const raw = String(rawPageId);
+    if (popout) return raw;
+    const { machine, dirName } = parsePageId(raw);
+    if (!machine) {
+      const allSpaces = spaces() ?? [];
+      const activeSpaceId = focused()?.space ?? allSpaces.find((s) => s.active)?.id ?? null;
+      const activeMachine = allSpaces.find((s) => s.id === activeSpaceId)?.machine ?? null;
+      return activeMachine ? `${activeMachine}/${dirName}` : dirName;
+    }
+    if (this.pages.has(raw)) return raw;
+    // Backwards-compat: if a remote Herdr wrote a machine-qualified pageId
+    // into our local core doc and we're viewing it locally, strip our own prefix.
+    const isKnownRemote =
+      (machines() ?? []).some((m) => m.name === machine) ||
+      (spaces() ?? []).some((s) => s.machine === machine);
+    return isKnownRemote ? raw : dirName;
+  }
+
   findSplitPane(page) {
     if (!page?.ownPane) return null;
     const allPanes = panes() ?? [];
@@ -1260,12 +1286,19 @@ class InboxCoordinator {
   findStandaloneTab(page) {
     if (!page) return null;
     const allPanes = panes() ?? [];
-    const tabName = `Page: ${page.agent} (${page.terminal})`;
+    const { dirName } = parsePageId(page.pageId);
+    const localTabName = `Page: ${page.agent} (${dirName})`;
+    const qualifiedTabName = `Page: ${page.agent} (${page.terminal})`;
     const modTabIds = new Set(
       allPanes.filter((p) => p.mod === "herdr-inbox").map((p) => p.tab)
     );
     for (const s of spaces() ?? []) {
-      const existing = s.tabs?.find((t) => t.name === tabName && modTabIds.has(t.id));
+      const sameMachine = (s.machine ?? null) === (page.machine ?? null);
+      const existing = s.tabs?.find(
+        (t) =>
+          modTabIds.has(t.id) &&
+          (t.name === qualifiedTabName || (sameMachine && t.name === localTabName))
+      );
       if (existing) {
         const p = allPanes.find((x) => x.tab === existing.id && x.mod === "herdr-inbox");
         return { pane: p?.pane ?? null, tab: existing.id };
@@ -1344,15 +1377,25 @@ class InboxCoordinator {
   openPageTab(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return;
-    const tabName = `Page: ${page.agent} (${page.terminal})`;
-    const targetSpace = page.space || (spaces() ?? []).find((s) => s.active)?.id || null;
+    const allSpaces = spaces() ?? [];
+    const targetSpace = page.space || allSpaces.find((s) => s.active)?.id || null;
     if (!targetSpace) return;
 
-    const sp = (spaces() ?? []).find((s) => s.id === targetSpace);
+    const sp = allSpaces.find((s) => s.id === targetSpace);
+    const sameMachine = (sp?.machine ?? null) === (page.machine ?? null);
+    const { dirName } = parsePageId(pageId);
+    const localTabName = `Page: ${page.agent} (${dirName})`;
+    const qualifiedTabName = `Page: ${page.agent} (${page.terminal})`;
+    const tabName = sameMachine ? localTabName : qualifiedTabName;
     const modTabIds = new Set(
       (panes() ?? []).filter((p) => p.mod === "herdr-inbox").map((p) => p.tab)
     );
-    const existing = sp?.tabs?.find((t) => t.name === tabName && modTabIds.has(t.id)) ?? null;
+    const existing =
+      sp?.tabs?.find(
+        (t) =>
+          modTabIds.has(t.id) &&
+          (t.name === qualifiedTabName || (sameMachine && t.name === localTabName))
+      ) ?? null;
     if (existing) {
       run("tab.select", { id: existing.id });
       return;
@@ -1361,7 +1404,7 @@ class InboxCoordinator {
       space: targetSpace,
       name: tabName,
       mod: "herdr-inbox",
-      props: { mode: "page", page: pageId },
+      props: { mode: "page", page: sameMachine ? dirName : pageId },
     });
   }
 
@@ -1388,12 +1431,13 @@ class InboxCoordinator {
       }
       run("tab.select", { id: agentPane.tab });
     }
+    const { dirName } = parsePageId(pageId);
     const before = new Set(allPanes.map((p) => p.pane));
     run("pane.split", {
       pane: page.ownPane,
       direction: "right",
       mod: "herdr-inbox",
-      props: { mode: "page", page: pageId, split: true },
+      props: { mode: "page", page: dirName, split: true },
     });
     if (cx) {
       cx.spawn(async (taskCx) => {
