@@ -1,0 +1,21 @@
+/target
+/node_modules
+mods/*/gpui-kit.d.ts
+mods/*/jsconfig.json
+Cargo.lock.bak
+/snapshots/out
+.env
+# local design notes, spikes, and agent tooling (kept out of public repo)
+/spikes/
+/design/
+/.handoff/
+/mars.toml
+/mars.lock
+/meridian.toml
+/.agents/
+/.agy/
+/.claude/
+/.codex/
+/.mars/
+/.opencode/
+/.pi/

@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Private headless sandbox for testing herdr-inbox without touching ~/.config/herdr-app
+# or Jimmy's live desktop/herdr-core.
+set -euo pipefail
+
+name=${HERDR_APP_SANDBOX:-herdr-inbox}
+root=${HERDR_APP_SANDBOX_ROOT:-/var/tmp/herdr-app-$name}
+if [[ -e $root/.git ]]; then
+  echo "sandbox directory is a git checkout: $root" >&2
+  exit 1
+fi
+
+bin=${HERDR_APP_BIN:-$(command -v herdr-app)}
+input_py=/home/jimyao/.meridian/ref/herdr-app/scripts/sandbox-input.py
+
+export HC_SESSION=herdr-app-$name
+export HERDR_APP_HOME=$root/home
+export XDG_STATE_HOME=$root/state
+export HERDR_APP_NO_SOUND=1
+
+if [[ -f $root/display ]]; then export DISPLAY=$(cat "$root/display"); fi
+
+ours() { { tr '\0' '\n' <"/proc/$1/environ"; } 2>/dev/null | grep -qx "HERDR_APP_HOME=$HERDR_APP_HOME"; }
+
+start_display() {
+  mkdir -p "$root"
+  if [[ -f $root/xpid ]] && kill -0 "$(cat "$root/xpid")" 2>/dev/null; then return 0; fi
+  rm -f "$root/weston.log" "$root/xvfb.log" "$root/display"
+  if command -v weston >/dev/null 2>&1; then
+    weston --backend=headless --xwayland --socket="herdr-app-$name" --width=1400 --height=900 \
+      --log="$root/weston.log" >/dev/null 2>&1 &
+    echo $! >"$root/xpid"
+    for _ in $(seq 50); do
+      local d
+      d=$(grep -o 'xserver listening on display :[0-9]*' "$root/weston.log" 2>/dev/null | grep -o ':[0-9]*$' || true)
+      if [[ -n $d ]]; then
+        echo "$d" >"$root/display"
+        export DISPLAY=$d
+        return 0
+      fi
+      sleep 0.1
+    done
+    echo "the sandbox display did not start; see $root/weston.log" >&2
+    return 1
+  else
+    # Pick a free Xvfb display via -displayfd
+    exec 3>"$root/display_num"
+    setsid Xvfb -displayfd 3 -screen 0 1400x900x24 -nolisten tcp >"$root/xvfb.log" 2>&1 </dev/null &
+    echo $! >"$root/xpid"
+    exec 3>&-
+    for _ in $(seq 50); do
+      if [[ -s $root/display_num ]]; then
+        local num
+        num=$(tr -d '\r\n' <"$root/display_num")
+        echo ":$num" >"$root/display"
+        export DISPLAY=":$num"
+        return 0
+      fi
+      sleep 0.1
+    done
+    echo "the sandbox Xvfb display did not start; see $root/xvfb.log" >&2
+    return 1
+  fi
+}
+
+stop_window() {
+  [[ -f $root/pid ]] || return 0
+  local pid
+  pid=$(cat "$root/pid")
+  if ours "$pid"; then
+    kill "$pid"
+    for _ in $(seq 50); do ours "$pid" || break; sleep 0.1; done
+  fi
+  rm -f "$root/pid"
+}
+
+start_window() {
+  start_display
+  mkdir -p "$HERDR_APP_HOME" "$root/bin"
+  if [[ -n ${HERDR_APP_SANDBOX_USER_HOME:-} ]]; then mkdir -p "$HERDR_APP_SANDBOX_USER_HOME"; fi
+  for opener in xdg-open open; do
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>%q\n' "$root/opened" >"$root/bin/$opener"
+    chmod +x "$root/bin/$opener"
+  done
+  HOME=${HERDR_APP_SANDBOX_USER_HOME:-$HOME} PATH=$root/bin:$PATH WAYLAND_DISPLAY= setsid "$bin" >"$root/app.log" 2>&1 </dev/null &
+  echo $! >"$root/pid"
+  for _ in $(seq 100); do
+    "$bin" status >/dev/null 2>&1 && { echo "sandbox $name is up on $DISPLAY (root: $root, log: $root/app.log)"; return 0; }
+    ours "$(cat "$root/pid")" || { cat "$root/app.log"; echo "sandbox $name died" >&2; return 1; }
+    sleep 0.2
+  done
+  echo "sandbox $name did not answer; see $root/app.log" >&2
+  return 1
+}
+
+input() { uv run -q --with python-xlib python "$input_py" "$@"; }
+
+case ${1:-} in
+  up | restart) stop_window; start_window ;;
+  down)
+    stop_window
+    hc server stop >/dev/null 2>&1 || true
+    if [[ -f $root/xpid ]]; then kill "$(cat "$root/xpid")" 2>/dev/null || true; fi
+    rm -rf "$root"
+    echo "sandbox $name is gone"
+    ;;
+  do | status) exec "$bin" "$@" ;;
+  shot)
+    out=${2:-$root/shot.png}
+    "$bin" shot "$out"
+    ;;
+  move | click | drag | type | key | hold | release | sequence) input "$@" ;;
+  log) cat "$root/app.log" ;;
+  opened) cat "$root/opened" 2>/dev/null || true ;;
+  hc) shift; exec hc "$@" ;;
+  root) echo "$root" ;;
+  *) echo "usage: sandbox up|restart|down|do|status|shot|click|...|log|opened|hc|root" >&2; exit 2 ;;
+esac

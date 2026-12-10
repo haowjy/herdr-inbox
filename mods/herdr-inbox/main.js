@@ -1,0 +1,876 @@
+import { View, div, image, svg } from "gpui-kit";
+import { TextView } from "gpui-base";
+import { appHome, checking, closeOverlay, focused, props, spaces, theme } from "herdr";
+import { coordinator, formatDuration } from "./coordinator.js";
+import { renderOpenUIPage } from "./renderer.js";
+
+function appIcon(program, size, t) {
+  if (!program?.icon) return null;
+  return program.tint
+    ? svg(program.icon).size(size).flex_none().text_color(t.foreground)
+    : image(program.icon).size(size).flex_none();
+}
+
+function statusMark(status, ended, t) {
+  if (ended) {
+    return div().w(14).flex_none().flex().items_center().justify_center().child(
+      div().size(6).rounded_full().bg(t.dim)
+    );
+  }
+  if (status === "blocked") {
+    return div()
+      .h(18)
+      .px(5)
+      .flex_none()
+      .flex()
+      .items_center()
+      .justify_center()
+      .rounded(5)
+      .bg(t.blocked + "26")
+      .text_color(t.blocked)
+      .text_size(10)
+      .font_semibold()
+      .child("Needs you");
+  }
+  const slot = div().w(14).flex_none().flex().items_center().justify_center();
+  if (status === "working") {
+    return slot.child(
+      svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900)
+    );
+  }
+  if (status === "idle") {
+    return slot.child(div().size(7).rounded_full().border(1.5).border_color(t.idle ?? t.dim));
+  }
+  if (status === "done") {
+    return slot.child(div().size(7).rounded_full().bg(t.done));
+  }
+  return slot;
+}
+
+function statusColor(status, t) {
+  switch (status) {
+    case "blocked": return t.blocked;
+    case "done": return t.done;
+    case "working": return t.working;
+    case "idle": return t.idle;
+    default: return t.dim;
+  }
+}
+
+function shortAge(ts) {
+  if (!ts) return "";
+  const ms = Math.max(0, Date.now() - ts);
+  const minutes = Math.floor(ms / 60000);
+  if (minutes < 1) return "<1m";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
+function statusLabel(page) {
+  if (page.ended) return "ended";
+  if (!page.status) return "live";
+  const age = page.since != null ? shortAge(page.since) : "";
+  return age ? `${page.status} ${age}` : page.status;
+}
+
+export default class HerdrInbox extends View {
+  init(_props, cx) {
+    this.cx = cx;
+    this.alive = true;
+    this.copied = false;
+    this.selectedPageId = null;
+    this.scope = "this"; // "this" | "all" in floating window
+    this.expandedEarlier = new Set();
+    coordinator.subscribe(cx);
+
+    // Each view awaits coordinator changes on its own spawned taskCx so
+    // taskCx.notify() reliably redraws THIS copy when another copy merges a patch.
+    if (!checking()) {
+      cx.spawn(async (taskCx) => {
+        let ver = coordinator.version;
+        while (this.alive) {
+          ver = await coordinator.waitForChange(ver);
+          if (!this.alive) break;
+          taskCx.notify();
+        }
+      });
+    }
+  }
+
+  async close() {
+    this.alive = false;
+    coordinator.unsubscribe(this.cx);
+  }
+
+  render() {
+    const p = props() ?? {};
+    const mode = p.mode ?? (p.page ? "page" : "window");
+    if (mode === "sidebar") return this.renderSidebar();
+    if (mode === "page") return this.renderPageView(p.page);
+    return this.renderWindow();
+  }
+
+  renderSidebar() {
+    const t = theme();
+    const groups = coordinator.getGroupedPages(null);
+    const totalWaiting = groups.reduce(
+      (sum, g) => sum + g.active.filter((p) => p.waitingCount > 0).length,
+      0
+    );
+
+    const body = div()
+      .id("inbox-sidebar-scroll")
+      .flex()
+      .flex_col()
+      .flex_1()
+      .overflow_y_scroll()
+      .px(8)
+      .pb(8)
+      .gap(10);
+
+    if (groups.length === 0) {
+      body.child(
+        div()
+          .px(4)
+          .py(6)
+          .text_size(11)
+          .text_color(t.muted)
+          .child("Agent pages appear here as agents write them.")
+      );
+    } else {
+      for (const g of groups) {
+        body.child(this.renderSpaceGroup(g, { inWindow: false }));
+      }
+    }
+
+    const totalPages = groups.reduce((sum, g) => sum + g.active.length, 0);
+
+    return div()
+      .flex()
+      .flex_col()
+      .size_full()
+      .bg(t.chrome)
+      .text_color(t.foreground)
+      .child(
+        div()
+          .flex()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .px(12)
+          .py(8)
+          .child(
+            div()
+              .flex()
+              .flex_row()
+              .items_center()
+              .gap(6)
+              .child(div().text_size(12).font_medium().text_color(t.muted).child("Inbox"))
+              .child(
+                totalPages > 0
+                  ? div().text_size(11.5).text_color(t.dim).child(String(totalPages))
+                  : div()
+              )
+          )
+          .child(
+            totalWaiting > 0
+              ? div()
+                  .h(18)
+                  .px(6)
+                  .flex()
+                  .items_center()
+                  .rounded(5)
+                  .bg(t.accent + "26")
+                  .text_size(10.5)
+                  .font_semibold()
+                  .text_color(t.accent)
+                  .child(`${totalWaiting} waiting`)
+              : div()
+          )
+      )
+      .child(body);
+  }
+
+  renderSpaceGroup(group, { inWindow }) {
+    const t = theme();
+    const sec = div().flex().flex_col().gap(6);
+
+    sec.child(
+      div()
+        .px(4)
+        .text_size(11)
+        .font_semibold()
+        .text_color(t.dim)
+        .child(group.spaceName)
+    );
+
+    for (const page of group.active) {
+      sec.child(this.renderInboxCard(page, { inWindow }));
+    }
+
+    if (group.ended.length > 0) {
+      const key = group.spaceId || "_unassigned";
+      const open = this.expandedEarlier.has(key);
+      sec.child(
+        div()
+          .id(`earlier-${key}`)
+          .px(4)
+          .py(3)
+          .rounded(4)
+          .cursor_pointer()
+          .text_size(11)
+          .text_color(t.muted)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => {
+            if (open) this.expandedEarlier.delete(key);
+            else this.expandedEarlier.add(key);
+            cx.notify();
+          })
+          .child(`${open ? "▾" : "▸"} Earlier (${group.ended.length})`)
+      );
+      if (open) {
+        for (const page of group.ended) {
+          sec.child(this.renderInboxCard(page, { inWindow }));
+        }
+      }
+    }
+
+    return sec;
+  }
+
+  renderInboxCard(page, { inWindow }) {
+    const t = theme();
+    const isSelected = inWindow && this.selectedPageId === page.pageId;
+    const iconEl = appIcon(page.program, 14, t);
+    const touchedAge = shortAge(page.updated_at || page.ended_at);
+    const primaryLabel = page.space_name && page.space_name !== "Unassigned"
+      ? page.space_name
+      : page.agent;
+    const secondaryLabel = page.detail || (primaryLabel !== page.agent ? page.agent : null);
+
+    const header = div()
+      .flex()
+      .flex_row()
+      .items_center()
+      .justify_between()
+      .gap(6)
+      .child(
+        div()
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(7)
+          .min_w(0)
+          .child(
+            iconEl ??
+              div()
+                .w(7)
+                .h(7)
+                .flex_none()
+                .rounded(999)
+                .bg(page.ended ? t.dim : statusColor(page.status, t))
+          )
+          .child(
+            div()
+              .text_size(12.5)
+              .font_medium()
+              .text_color(page.ended ? t.muted : t.foreground)
+              .child(primaryLabel)
+          )
+          .when(Boolean(secondaryLabel), (el) =>
+            el.child(
+              div()
+                .text_size(12)
+                .text_color(t.muted)
+                .child(`· ${secondaryLabel}`)
+            )
+          )
+      )
+      .child(
+        div()
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(5)
+          .flex_none()
+          .child(
+            touchedAge
+              ? div().text_size(10.5).text_color(t.dim).child(touchedAge)
+              : div()
+          )
+          .child(
+            page.waitingCount > 0
+              ? div()
+                  .h(16)
+                  .px(5)
+                  .flex()
+                  .items_center()
+                  .rounded(4)
+                  .bg(t.accent + "26")
+                  .text_size(10)
+                  .font_semibold()
+                  .text_color(t.accent)
+                  .child(String(page.waitingCount))
+              : div()
+          )
+          .child(
+            !page.ended && page.isLiveAgent
+              ? div()
+                  .id(`inbox-jump-${page.pageId}`)
+                  .px(4)
+                  .py(1)
+                  .rounded(4)
+                  .text_size(11)
+                  .text_color(t.dim)
+                  .tooltip("Go to agent")
+                  .hover((s) => s.bg(t.raised).text_color(t.foreground))
+                  .cursor_pointer()
+                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                  .on_click((_e, cx) => {
+                    cx.stop_propagation();
+                    coordinator.focusAgent(page.pageId);
+                  })
+                  .child("↗")
+              : div()
+          )
+          .child(statusMark(page.status, page.ended, t))
+      );
+
+    const card = div()
+      .id(`inbox-card-${page.pageId}`)
+      .flex()
+      .flex_col()
+      .gap(3)
+      .px(8)
+      .py(6)
+      .rounded(6)
+      .bg(isSelected ? t.selected : t.surface + "80")
+      .hover((s) => s.bg(t.hover))
+      .cursor_pointer()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        if (inWindow) {
+          this.selectedPageId = page.pageId;
+          cx.notify();
+        } else {
+          coordinator.openPageTab(page.pageId);
+        }
+      })
+      .child(header);
+
+    // Compact 1–2 line clipped preview aligned under the title
+    if (!page.ended && page.parsed?.root) {
+      card.child(
+        div()
+          .pl(21)
+          .max_h(30)
+          .overflow_hidden()
+          .opacity(0.85)
+          .child(
+            renderOpenUIPage(page, {
+              interactive: false,
+              compact: true,
+              idPrefix: `preview-${page.pageId}`,
+            })
+          )
+      );
+    }
+
+    return card;
+  }
+
+  renderPageView(pageId) {
+    const t = theme();
+    const page = pageId ? coordinator.pages.get(pageId) : null;
+
+    if (!page) {
+      const manualPath = `${appHome()}/mods/herdr-inbox/SKILL.md`;
+      const promptText = `Read ${manualPath} and keep a herdr-inbox page up to date with the current state, pending/open decisions, and your recommendations.`;
+      return div()
+        .flex()
+        .flex_col()
+        .size_full()
+        .p(20)
+        .gap(10)
+        .bg(t.background)
+        .text_color(t.foreground)
+        .child(
+          div()
+            .text_size(13)
+            .font_medium()
+            .text_color(t.foreground)
+            .child(pageId ? `No page for ${pageId} yet` : "No page selected")
+        )
+        .child(
+          div()
+            .text_size(12)
+            .text_color(t.muted)
+            .child(TextView.markdown(`empty-path-${pageId || "none"}`, `Manual: \`${manualPath}\``).selectable(true))
+        )
+        .child(
+          div()
+            .flex()
+            .flex_row()
+            .child(
+              div()
+                .id(`copy-prompt-${pageId || "none"}`)
+                .px(10)
+                .py(5)
+                .rounded(5)
+                .bg(t.raised)
+                .border_1()
+                .border_color(t.border)
+                .text_size(11.5)
+                .text_color(t.foreground)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => {
+                  cx.write_to_clipboard(promptText);
+                  this.copied = true;
+                  cx.notify();
+                })
+                .child(this.copied ? "Copied prompt" : "Copy prompt for agent")
+            )
+        );
+    }
+
+    const idleMs = coordinator.getIdleMs(page);
+    const longIdle = coordinator.isLongIdle(page);
+    const stagedCount = page.staged?.size ?? 0;
+
+    // Slim native-style header bar (~28px, matching herdr's pane header)
+    const hdrIcon = appIcon(page.program, 14, t);
+    const hdrPrimary =
+      page.space_name && page.space_name !== "Unassigned" ? page.space_name : page.agent;
+    const hdrSecondary = page.detail || (hdrPrimary !== page.agent ? page.agent : null);
+
+    const header = div()
+      .flex()
+      .flex_row()
+      .items_center()
+      .justify_between()
+      .h(28)
+      .px(12)
+      .bg(t.background)
+      .border_b_1()
+      .border_color(t.border)
+      .child(
+        div()
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(7)
+          .min_w(0)
+          .child(
+            hdrIcon ??
+              div()
+                .w(7)
+                .h(7)
+                .flex_none()
+                .rounded(999)
+                .bg(page.ended ? t.dim : statusColor(page.status, t))
+          )
+          .child(
+            div()
+              .text_size(12)
+              .font_medium()
+              .text_color(t.foreground)
+              .child(hdrPrimary)
+          )
+          .when(Boolean(hdrSecondary), (el) =>
+            el.child(
+              div()
+                .text_size(12)
+                .text_color(t.muted)
+                .child(`· ${hdrSecondary}`)
+            )
+          )
+          .child(
+            div()
+              .text_size(11)
+              .text_color(t.dim)
+              .child(page.terminal)
+          )
+      )
+      .child(
+        div()
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(8)
+          .child(
+            div()
+              .text_size(11)
+              .text_color(t.muted)
+              .child(
+                page.updated_at
+                  ? `updated ${shortAge(page.updated_at)} · ${statusLabel(page)}`
+                  : statusLabel(page)
+              )
+          )
+          .child(
+            !page.ended && page.isLiveAgent
+              ? div()
+                  .id(`jump-agent-${page.pageId}`)
+                  .px(6)
+                  .py(2)
+                  .rounded(4)
+                  .text_size(11)
+                  .text_color(t.accent)
+                  .cursor_pointer()
+                  .hover((s) => s.bg(t.hover))
+                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                  .on_click(() => coordinator.focusAgent(page.pageId))
+                  .child("Go to agent ↗")
+              : div()
+          )
+          .child(
+            page.errorText
+              ? div()
+                  .px(5)
+                  .py(1)
+                  .rounded(4)
+                  .bg(t.blocked)
+                  .text_size(10)
+                  .font_semibold()
+                  .text_color(t.background)
+                  .child("Patch error")
+              : div()
+          )
+          .child(
+            page.ended
+              ? div()
+                  .id(`dismiss-${page.pageId}`)
+                  .px(6)
+                  .py(2)
+                  .rounded(4)
+                  .text_size(11)
+                  .text_color(t.muted)
+                  .cursor_pointer()
+                  .hover((s) => s.bg(t.hover))
+                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                  .on_click((_e, cx) => {
+                    cx.spawn(async () => {
+                      await coordinator.dismissPage(page.pageId);
+                    });
+                  })
+                  .child("Dismiss")
+              : div()
+          )
+      );
+
+    const content = div()
+      .id(`page-scroll-${page.pageId}`)
+      .flex()
+      .flex_col()
+      .flex_1()
+      .overflow_y_scroll()
+      .p(16)
+      .gap(12);
+
+    // Status notices
+    if (page.ended) {
+      content.child(
+        div()
+          .px(10)
+          .py(6)
+          .rounded(6)
+          .bg(t.raised)
+          .border_1()
+          .border_color(t.border)
+          .text_size(11)
+          .text_color(t.muted)
+          .child("This agent has ended. Send is off — you can still pick answers and copy them.")
+      );
+    } else if (page.status === "blocked") {
+      content.child(
+        div()
+          .px(10)
+          .py(6)
+          .rounded(6)
+          .bg(t.raised)
+          .border_1()
+          .border_color(t.blocked)
+          .text_size(11)
+          .text_color(t.blocked)
+          .child("The agent is on a dialog. Send is paused — you can stage or copy answers.")
+      );
+    } else if (longIdle) {
+      content.child(
+        div()
+          .px(10)
+          .py(6)
+          .rounded(6)
+          .bg(t.raised)
+          .border_1()
+          .border_color(t.working)
+          .text_size(11)
+          .text_color(t.working)
+          .child(
+            `Idle for ${formatDuration(idleMs)} — sending will wake this session (and note the idle gap).`
+          )
+      );
+    }
+
+    if (page.lastSendError) {
+      content.child(
+        div()
+          .px(10)
+          .py(6)
+          .rounded(6)
+          .bg(t.raised)
+          .border_1()
+          .border_color(t.blocked)
+          .text_size(11)
+          .text_color(t.blocked)
+          .child(`Send failed: ${page.lastSendError}`)
+      );
+    }
+
+    // Rendered OpenUI page
+    content.child(
+      renderOpenUIPage(page, {
+        interactive: true,
+        compact: false,
+        idPrefix: `full-${page.pageId}`,
+      })
+    );
+
+    const root = div()
+      .flex()
+      .flex_col()
+      .size_full()
+      .bg(t.background)
+      .text_color(t.foreground)
+      .child(header)
+      .child(content);
+
+    // Sticky batch bar when answers are staged (supports both Send and Copy fallback)
+    if (stagedCount > 0) {
+      const canSend = !page.ended && page.isLiveAgent && page.status !== "blocked";
+      root.child(
+        div()
+          .flex()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .px(16)
+          .py(10)
+          .bg(t.chrome)
+          .border_t_1()
+          .border_color(t.border)
+          .child(
+            div()
+              .text_size(12)
+              .text_color(t.foreground)
+              .child(
+                `${stagedCount} ${stagedCount === 1 ? "answer" : "answers"} staged`
+              )
+          )
+          .child(
+            div()
+              .flex()
+              .flex_row()
+              .gap(8)
+              .child(
+                div()
+                  .id(`clear-staged-${page.pageId}`)
+                  .px(10)
+                  .py(6)
+                  .rounded(6)
+                  .bg(t.raised)
+                  .border_1()
+                  .border_color(t.border)
+                  .text_size(12)
+                  .text_color(t.muted)
+                  .cursor_pointer()
+                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                  .on_click((_e, cx) => {
+                    page.staged.clear();
+                    this.copiedAnswers = false;
+                    cx.notify();
+                  })
+                  .child("Clear")
+              )
+              .child(
+                div()
+                  .id(`copy-staged-${page.pageId}`)
+                  .px(12)
+                  .py(6)
+                  .rounded(6)
+                  .bg(t.raised)
+                  .border_1()
+                  .border_color(t.border)
+                  .text_size(12)
+                  .text_color(t.foreground)
+                  .cursor_pointer()
+                  .hover((s) => s.bg(t.hover))
+                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                  .on_click((_e, cx) => {
+                    const txt = coordinator.formatStagedAnswers(page.pageId);
+                    if (txt) {
+                      cx.write_to_clipboard(txt);
+                      this.copiedAnswers = true;
+                      cx.notify();
+                    }
+                  })
+                  .child(this.copiedAnswers ? "Copied!" : "Copy answers")
+              )
+              .when(canSend, (el) =>
+                el.child(
+                  div()
+                    .id(`send-staged-${page.pageId}`)
+                    .px(14)
+                    .py(6)
+                    .rounded(6)
+                    .bg(t.accent)
+                    .text_size(12)
+                    .font_semibold()
+                    .text_color(t.accent_foreground)
+                    .cursor_pointer()
+                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                    .on_click((_e, cx) => {
+                      this.copiedAnswers = false;
+                      cx.spawn(async () => {
+                        await coordinator.sendStagedAnswers(page.pageId);
+                      });
+                    })
+                    .child(`Send ${stagedCount} ${stagedCount === 1 ? "answer" : "answers"}`)
+                )
+              )
+          )
+      );
+    }
+
+    return root;
+  }
+
+  renderWindow() {
+    const t = theme();
+    const p = props() ?? {};
+    const activeSpace = focused()?.space ?? (spaces() ?? []).find((s) => s.active)?.id ?? null;
+    const filterSpace = this.scope === "this" ? activeSpace : null;
+    const groups = coordinator.getGroupedPages(filterSpace);
+
+    // Auto-select first page if none selected or selected no longer exists
+    const allPages = groups.flatMap((g) => [...g.active, ...g.ended]);
+    if (!this.selectedPageId || !coordinator.pages.has(this.selectedPageId)) {
+      this.selectedPageId = allPages[0]?.pageId ?? null;
+    }
+
+    const leftPane = div()
+      .id("win-list-scroll")
+      .w(260)
+      .h_full()
+      .flex()
+      .flex_col()
+      .overflow_y_scroll()
+      .p(10)
+      .gap(10)
+      .bg(t.chrome)
+      .border_r_1()
+      .border_color(t.border);
+
+    if (groups.length === 0) {
+      leftPane.child(
+        div()
+          .p(8)
+          .text_size(11)
+          .text_color(t.muted)
+          .child("No agent pages in this view yet.")
+      );
+    } else {
+      for (const g of groups) {
+        leftPane.child(this.renderSpaceGroup(g, { inWindow: true }));
+      }
+    }
+
+    return div()
+      .flex()
+      .flex_col()
+      .size_full()
+      .bg(t.background)
+      .text_color(t.foreground)
+      .child(
+        // Draggable window titlebar
+        div()
+          .flex()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .px(14)
+          .py(8)
+          .bg(t.chrome)
+          .border_b_1()
+          .border_color(t.border)
+          .child(div().text_size(13).font_semibold().child("Herdr Inbox"))
+          .child(
+            div()
+              .flex()
+              .flex_row()
+              .items_center()
+              .gap(6)
+              .child(
+                div()
+                  .id("scope-this")
+                  .px(8)
+                  .py(3)
+                  .rounded(5)
+                  .bg(this.scope === "this" ? t.selected : t.raised)
+                  .text_size(11)
+                  .text_color(t.foreground)
+                  .cursor_pointer()
+                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                  .on_click((_e, cx) => {
+                    this.scope = "this";
+                    cx.notify();
+                  })
+                  .child("This space")
+              )
+              .child(
+                div()
+                  .id("scope-all")
+                  .px(8)
+                  .py(3)
+                  .rounded(5)
+                  .bg(this.scope === "all" ? t.selected : t.raised)
+                  .text_size(11)
+                  .text_color(t.foreground)
+                  .cursor_pointer()
+                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                  .on_click((_e, cx) => {
+                    this.scope = "all";
+                    cx.notify();
+                  })
+                  .child("All spaces")
+              )
+              .child(
+                p.overlay
+                  ? div()
+                      .id("win-close")
+                      .px(8)
+                      .py(3)
+                      .rounded(5)
+                      .text_size(12)
+                      .text_color(t.muted)
+                      .cursor_pointer()
+                      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                      .on_click(() => closeOverlay(p.overlay))
+                      .child("✕")
+                  : div()
+              )
+          )
+      )
+      .child(
+        div()
+          .flex()
+          .flex_row()
+          .flex_1()
+          .overflow_hidden()
+          .child(leftPane)
+          .child(div().flex_1().h_full().child(this.renderPageView(this.selectedPageId)))
+      );
+  }
+}

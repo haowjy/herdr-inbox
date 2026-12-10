@@ -1,0 +1,5 @@
+{
+  "enabledGroups": ["Layout", "Content & Data", "Forms & Actions"],
+  "disabledComponents": [],
+  "liveTools": ["git_status", "git_diff_stat", "agents"]
+}

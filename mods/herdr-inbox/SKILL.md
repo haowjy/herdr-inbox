@@ -1,0 +1,57 @@
+---
+name: herdr-inbox-manual
+description: Compact OpenUI Lang mechanics and core components for herdr-inbox, with progressive reference docs.
+---
+
+# herdr-inbox — Page Mechanics & Core Reference
+
+> Generated from `library.js` + `config.json` (39 components, 3 live tools). Edit `config.json` and run `npm run manual` to customize.
+
+If `HC_TERMINAL_ID` is not set, skip writing a page.
+
+## Files
+
+Let `PAGE_DIR="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/pages/$HC_TERMINAL_ID"`:
+- **Write patches:** `$PAGE_DIR/patches/<unix-ms>-<word>.oui` (**always create a new file**; applied files are deleted immediately).
+- **Current page:** `$PAGE_DIR/page.oui` (read this after compaction/restart before patching).
+- **Errors:** check `$PAGE_DIR/error.txt` after writing; rejected patches move to `$PAGE_DIR/rejected/`.
+- **Past answers:** `$PAGE_DIR/answers.jsonl`.
+
+## Patching & controls
+
+- Every page defines `root = Stack([...])`. Later patches send only changed statements (1–10 lines): same name replaces, new name adds, remove by re-declaring parent without it (never `x = null`).
+- Declare **parent before child**; no dangling references; use single `\n` in strings (not `\\n`).
+- A `Form`, `Buttons` group, or standalone `Button` (not `@OpenUrl`) is a **control**. Clicking/submitting sends text to your terminal via `hc send` (1 live control sends immediately; >1 live controls stage and send together). Answered controls stay `sent` until you patch their statement.
+
+## Core components
+
+- `Stack(children: Component[], direction?: "row"|"column", gap?: "none"|"xs"|"s"|"m"|"l"|"xl"|"2xl", align?, justify?, wrap?)`
+- `Card(children: Component[], variant?: "card"|"sunk"|"clear", direction?, gap?, align?, justify?, wrap?)`
+- `CardHeader(title?: string, subtitle?: string)`
+- `TextContent(text: string, size?: "small"|"default"|"large"|"small-heavy"|"large-heavy")`
+- `MarkDownRenderer(textMarkdown: string, variant?: "clear"|"card"|"sunk")`
+- `Callout(variant: "info"|"warning"|"error"|"success"|"neutral", title: string, description: string)`
+- `Buttons(buttons: Button[], direction?: "row"|"column")`
+- `Button(label: string, action?: @ToAssistant(msg)|@OpenUrl(url), variant?: "primary"|"secondary"|"tertiary", type?: "normal"|"destructive", size?)`
+
+Example:
+```
+root = Stack([hdr, card1])
+hdr = CardHeader("Build status", "1 decision waiting")
+card1 = Card([msg, btns])
+msg = TextContent("Ready to deploy?")
+btns = Buttons([b1, b2])
+b1 = Button("Deploy now", @ToAssistant("Deploy now"), "primary")
+b2 = Button("Hold off", @ToAssistant("Hold off"), "secondary")
+```
+
+## Additional components & live queries (read only when needed)
+
+Paths are relative to `${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/herdr-inbox/`:
+
+| Reference file | When to read |
+|---|---|
+| `reference/forms.md` | Interactive forms, option cards, radio/checkbox/switch groups, text inputs (Form, FormControl, OptionCards, OptionCard, RadioGroup, RadioItem, CheckBoxGroup, CheckBoxItem, SwitchGroup, SwitchItem, Input, TextArea) |
+| `reference/data.md` | Tables, lists, numbered steps, tags, code blocks, separators, inline callouts (Table, Col, ListBlock, ListItem, Steps, StepsItem, TagBlock, Tag, CodeBlock, Separator, TextCallout) |
+| `reference/charts.md` | Stacked progress bars, vertical and horizontal bar charts (SingleStackedBarChart, BarChart, HorizontalBarChart, Series) |
+| `reference/layout-and-live.md` | Tabbed dashboards, collapsible background sections, and auto-refreshing read-only Query tools (Tabs, TabItem, Accordion, AccordionItem + Query tools) |

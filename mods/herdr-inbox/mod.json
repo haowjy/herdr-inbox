@@ -1,0 +1,19 @@
+{
+  "place": "none",
+  "title": "Inbox",
+  "focusable": true,
+  "overlay": {
+    "kind": "window",
+    "key": "herdr-inbox",
+    "keep": true,
+    "width": 940,
+    "height": 640
+  },
+  "palette": [
+    {
+      "title": "Inbox: open this space's pages",
+      "command": "mod.open",
+      "args": { "name": "herdr-inbox" }
+    }
+  ]
+}
