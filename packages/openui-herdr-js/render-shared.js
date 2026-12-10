@@ -68,9 +68,17 @@ export function setImageResolver(fn) {
   activeImageResolver = typeof fn === "function" ? fn : null;
 }
 
+let activeImageClickHandler = null;
+export function setImageClickHandler(fn) {
+  activeImageClickHandler = typeof fn === "function" ? fn : null;
+}
+
 export function openExternalUrl(url) {
   if (!isSafeHttpUrl(url)) return;
-  exec("xdg-open", [url.trim()]).catch(() => {});
+  const u = url.trim();
+  exec("xdg-open", [u]).catch(() => {
+    exec("open", [u]).catch(() => {});
+  });
 }
 
 export function selectableText(id, text, interactive) {
@@ -460,6 +468,7 @@ export function renderSafeImage(src, alt, opts, t) {
 
   if (resolvedSrc && isSafeImageSrc(resolvedSrc)) {
     try {
+      const onClick = activeImageClickHandler;
       let frame = div()
         .rounded(radius)
         .bg(canvasBg)
@@ -472,6 +481,17 @@ export function renderSafeImage(src, alt, opts, t) {
       if (width != null) frame = frame.w(width).flex_none();
       else frame = frame.w_full();
       if (height != null) frame = frame.h(height);
+      if (onClick) {
+        frame = frame
+          .id(`img-${resolvedSrc.slice(-24)}-${cleanAlt.slice(0, 12)}`)
+          .cursor_pointer()
+          .hover((s) => s.border_color(t.accent))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            onClick(resolvedSrc, cleanAlt);
+          });
+      }
       const imgEl = image(resolvedSrc).w_full().h_full();
       return frame.child(imgEl);
     } catch {

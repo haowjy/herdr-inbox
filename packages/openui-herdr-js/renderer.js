@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { theme } from "herdr";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
-import { setImageResolver } from "./render-shared.js";
+import { setImageClickHandler, setImageResolver } from "./render-shared.js";
 import { renderLayoutNode } from "./render-layout.js";
 import { renderContentNode } from "./render-content.js";
 import { renderCardNode } from "./render-cards.js";
@@ -110,11 +110,15 @@ export function renderOpenUI(page, opts = {}) {
   }
 
   setImageResolver(opts.resolveImageSrc ?? callbacks.resolveImageSrc ?? null);
+  setImageClickHandler(
+    interactive ? (opts.onImageClick ?? callbacks.onImageClick ?? null) : null
+  );
   let out;
   try {
     out = renderNode(root, null);
   } finally {
     setImageResolver(null);
+    setImageClickHandler(null);
   }
   const qErrors = Array.isArray(page.queryErrors) ? page.queryErrors : [];
   if (interactive && qErrors.length > 0) {

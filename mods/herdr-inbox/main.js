@@ -217,6 +217,7 @@ export default class HerdrInbox extends View {
     const mode = p.mode ?? (p.page ? "page" : "window");
     if (mode === "sidebar") return this.renderSidebar();
     if (mode === "menu") return this.renderContextMenu(p.page, p.overlay);
+    if (mode === "image") return this.renderImageLightbox(p.src, p.alt, p.overlay);
     if (mode === "page") {
       const resolvedPage = coordinator.resolvePageId(p.page, {
         popout: Boolean(p.popout),
@@ -229,6 +230,75 @@ export default class HerdrInbox extends View {
       });
     }
     return this.renderWindow();
+  }
+
+  renderImageLightbox(src, alt, overlayId) {
+    const t = theme();
+    const title = String(alt ?? "").trim() || "Image preview";
+    return div()
+      .w(960)
+      .h(680)
+      .bg(t.surface)
+      .border_1()
+      .border_color(t.border)
+      .rounded(RADIUS.lg)
+      .overflow_hidden()
+      .flex()
+      .flex_col()
+      .child(
+        div()
+          .h(38)
+          .px(14)
+          .flex_none()
+          .bg(t.chrome)
+          .border_b_1()
+          .border_color(t.border)
+          .flex()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .gap(10)
+          .child(
+            div()
+              .min_w(0)
+              .flex_1()
+              .text_size(TYPE.sm)
+              .font_semibold()
+              .text_color(t.foreground)
+              .truncate()
+              .child(title)
+          )
+          .child(
+            div()
+              .id("lightbox-close")
+              .px(8)
+              .py(3)
+              .rounded(RADIUS.md)
+              .text_size(TYPE.sm)
+              .text_color(t.muted)
+              .hover((s) => s.bg(t.hover).text_color(t.foreground))
+              .cursor_pointer()
+              .on_click(() => {
+                if (overlayId) closeOverlay(overlayId);
+              })
+              .child("✕")
+          )
+      )
+      .child(
+        div()
+          .flex_1()
+          .min_h(0)
+          .p(14)
+          .bg(t.canvas || t.background)
+          .flex()
+          .items_center()
+          .justify_center()
+          .child(
+            src
+              ? image(src).w_full().h_full()
+              : div().text_size(TYPE.sm).text_color(t.muted).child("Image unavailable.")
+          )
+      );
   }
 
   renderContextMenu(pageId, overlayId) {
@@ -609,6 +679,13 @@ export default class HerdrInbox extends View {
               compact: true,
               idPrefix: `preview-${page.pageId}`,
               resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src),
+        onImageClick: (src, alt) =>
+          openOverlay({
+            mod: "herdr-inbox",
+            kind: "dialog",
+            key: "herdr-inbox-image-lightbox",
+            props: { mode: "image", src, alt },
+          }),
             })
           )
       );
@@ -971,6 +1048,13 @@ export default class HerdrInbox extends View {
         compact: false,
         idPrefix: `full-${page.pageId}`,
         resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src),
+        onImageClick: (src, alt) =>
+          openOverlay({
+            mod: "herdr-inbox",
+            kind: "dialog",
+            key: "herdr-inbox-image-lightbox",
+            props: { mode: "image", src, alt },
+          }),
         getTextState: (formKey, fieldName, spec) =>
           this.getViewFieldState(page.pageId, formKey, fieldName, spec),
         callbacks: {
