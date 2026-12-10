@@ -22,14 +22,16 @@ Other agent-question inboxes give you a fixed notification feed or text prompt q
 
 ## Install
 
-1. Copy `mods/herdr-inbox/` into your Herdr app home (`~/.config/herdr-app/mods/herdr-inbox/`).
+1. Copy `mods/herdr-inbox/` into your Herdr app home (`~/.config/herdr-app/mods/herdr-inbox/`). It ships pre-built (`lang-core.js`, `openui-herdr-js/`, and `openui/PROMPT.md` + `reference/*.md`), so no `npm install` or build step is needed.
 2. Verify it loads cleanly:
    ```sh
    herdr-app check ~/.config/herdr-app/mods/herdr-inbox
    ```
 3. Open it from Herdr's command palette (`Ctrl+Shift+P` → **"Inbox: open this space's pages"**) on the default `main` layout, or add the optional sidebar block + pane hover button to `herdr-file-viewer`'s `dock-main` layout (see [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md)).
 4. Install the bundled agent skill [skills/herdr-inbox/SKILL.md](skills/herdr-inbox/SKILL.md) (via `npx skills add <owner/repo>` or `meridian mars add`) — a hand-written skill that teaches your agent the Herdr/standalone patch contract and points to the mod's generated progressive OpenUI Lang prompt (`mods/herdr-inbox/openui/PROMPT.md` + `reference/*.md`).
-5. *(Optional)* Customize which OpenUI components or live `Query` tools agents can use in [mods/herdr-inbox/config.json](mods/herdr-inbox/config.json), then run `npm run prompt` to regenerate `mods/herdr-inbox/openui/PROMPT.md` and `openui/reference/*.md`.
+5. *(Optional)* Customize your per-user components, arbitrary reference groups, or live `Query` tools in `~/.config/herdr-app/mods/herdr-inbox/config.json`, then regenerate your prompt with `npm run prompt -- --mod-dir ~/.config/herdr-app/mods/herdr-inbox` (or run `npm run config:reset` to restore defaults).
+
+> **Sandboxed agents:** Agents running in strict workspace-only sandboxes (e.g. Codex `workspace-write`) need read/write access to `~/.config/herdr-app` (Herdr mode) or `~/.herdr-inbox` (standalone mode). In standalone mode, you can also keep pages inside the repo with `HERDR_INBOX_DIR=./.herdr-inbox/pages` and `npm run serve -- --dir ./.herdr-inbox/pages`.
 
 ## Standalone fallback (no Herdr)
 

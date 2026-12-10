@@ -10,7 +10,11 @@ import {
 import { generateProgressivePrompt } from "../packages/openui-progressive-prompt/index.js";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
-const modDir = path.join(repoRoot, "mods", "herdr-inbox");
+const modDirFlagIdx = process.argv.indexOf("--mod-dir");
+const modDir =
+  modDirFlagIdx !== -1 && process.argv[modDirFlagIdx + 1]
+    ? path.resolve(process.argv[modDirFlagIdx + 1])
+    : path.join(repoRoot, "mods", "herdr-inbox");
 const outDir = path.join(modDir, "openui");
 const refDir = path.join(outDir, "reference");
 const configPath = path.join(modDir, "config.json");
