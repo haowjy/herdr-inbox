@@ -879,7 +879,15 @@ function renderNode(node, page, ctx = {}) {
     const b = el("button", cls, act.label || p.icon || "Action");
     b.type = "button";
     b.onclick = () => {
-      if (act.kind === "open_url") { if (/^https?:\\/\\//i.test(act.url)) window.open(act.url, "_blank", "noopener"); return; }
+      if (act.kind === "open_url") {
+        if (act.url?.startsWith("dashboard://")) {
+          const targetId = act.url.slice("dashboard://".length).replace(/^\\/+|\\/+$/g, "");
+          if (data.pages.some((p) => p.pageId === targetId)) { selectedId = targetId; render(); }
+          return;
+        }
+        if (/^https?:\\/\\//i.test(act.url)) window.open(act.url, "_blank", "noopener");
+        return;
+      }
       if (ctx.onFormSubmit) { ctx.onFormSubmit(act); return; }
       if (ctrlKey) stageAnswer(page.pageId, ctrlKey, act.label || p.icon || "Action", act.message);
     };

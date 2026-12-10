@@ -1200,7 +1200,27 @@ export default class OpenUIDashboard extends View {
         idPrefix: `full-${page.pageId}`,
         resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src, this.renderCx),
         onImageClick: openImageLightbox,
-        onOpenUrl: (url) => coordinator.openUrl(page, url),
+        onOpenUrl: (url) => {
+          if (typeof url === "string" && url.trim().startsWith("dashboard://")) {
+            const raw = url.trim().slice("dashboard://".length).replace(/^\/+|\/+$/g, "");
+            const targetId = coordinator.pages.has(raw)
+              ? raw
+              : page.machine && coordinator.pages.has(`${page.machine}/${raw}`)
+                ? `${page.machine}/${raw}`
+                : raw;
+            if (inWindow) {
+              this.selectedPageId = targetId;
+              const target = coordinator.pages.get(targetId);
+              const activeSpace = focused()?.space ?? (spaces() ?? []).find((s) => s.active)?.id ?? null;
+              if (target?.space && activeSpace && target.space !== activeSpace) this.scope = "all";
+              this.renderCx?.notify();
+            } else {
+              coordinator.openPageDefault(targetId, this.renderCx);
+            }
+            return;
+          }
+          coordinator.openUrl(page, url);
+        },
         getTextState: (formKey, fieldName, spec) =>
           this.getViewFieldState(page.pageId, formKey, fieldName, spec),
         callbacks: {
