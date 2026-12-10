@@ -69,6 +69,39 @@ export function isOpenUrlButton(node) {
   );
 }
 
+function hasPartialNode(node) {
+  if (!node || typeof node !== "object") return false;
+  if (node.partial === true) return true;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      if (hasPartialNode(item)) return true;
+    }
+    return false;
+  }
+  for (const val of Object.values(node)) {
+    if (val && typeof val === "object" && hasPartialNode(val)) return true;
+  }
+  return false;
+}
+
+const ACTION_BLOCK_TYPES = new Set([
+  "ListItem",
+  "OverviewCardBlock",
+  "SnippetCardBlock",
+  "ContextCardBlock",
+  "CompositeCardBlock",
+  "VisualCardBlock",
+]);
+
+function controlSignature(node, fallback) {
+  if (!node || typeof node !== "object") return fallback;
+  try {
+    return fnv1a(JSON.stringify(node, (k, v) => (k === "_ctrlKey" ? undefined : v)));
+  } catch {
+    return fallback;
+  }
+}
+
 // Walk the parsed AST to assign deterministic control keys (`stmt#place@hash`)
 // and collect Form metadata + default field values.
 export function analyzeControls(root, sourceText, { annotate = false } = {}) {
@@ -81,11 +114,12 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
   const formMeta = new Map(); // formKey -> { label, message, defaults: Map }
   const perStmtCount = new Map();
 
-  function nextKey(stmtId) {
+  function nextKey(stmtId, node) {
     const stmt = stmtId || "root";
     const place = perStmtCount.get(stmt) ?? 0;
     perStmtCount.set(stmt, place + 1);
-    const hash = stmtHashes.get(stmt) ?? fnv1a(sourceText || "");
+    const baseHash = stmtHashes.get(stmt) ?? fnv1a(sourceText || "");
+    const hash = node ? controlSignature(node, baseHash) : baseHash;
     return { key: `${stmt}#${place}@${hash}`, statement: stmt, place, hash };
   }
 
@@ -106,7 +140,9 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
       node.typeName === "Select"
     ) {
       const fieldName = String(p.name ?? "");
-      const defVal = p.defaultValue ?? p.value;
+      const defVal = node.typeName === "RadioGroup"
+        ? (p.value ?? p.defaultValue)
+        : (p.defaultValue ?? p.value);
       if (fieldName && defVal != null && defVal !== "") {
         defaults.set(fieldName, defVal);
       }
@@ -138,15 +174,28 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
     if (node.typeName === "CheckBoxGroup" || node.typeName === "SwitchGroup") {
       const fieldName = String(p.name ?? "");
-      if (fieldName && Array.isArray(p.items)) {
+      if (fieldName) {
         const obj = {};
         let any = false;
-        for (const it of p.items) {
-          const ip = it?.props ?? {};
-          const k = String(ip.name ?? ip.label ?? "");
-          if (k && ip.defaultChecked) {
-            obj[k] = true;
-            any = true;
+        const explicitVal = p.value && typeof p.value === "object" && !Array.isArray(p.value) ? p.value : null;
+        if (explicitVal) {
+          for (const [k, v] of Object.entries(explicitVal)) {
+            if (v) {
+              obj[k] = true;
+              any = true;
+            }
+          }
+        }
+        if (Array.isArray(p.items)) {
+          for (const it of p.items) {
+            const ip = it?.props ?? {};
+            const k = String(ip.name ?? ip.label ?? "");
+            if (!k) continue;
+            if (explicitVal && k in explicitVal) continue;
+            if (ip.defaultChecked) {
+              obj[k] = true;
+              any = true;
+            }
           }
         }
         if (any) defaults.set(fieldName, obj);
@@ -170,7 +219,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
       const btns = Array.isArray(node.props?.buttons) ? node.props.buttons : [];
       const interactive = btns.filter((b) => b && !isOpenUrlButton(b));
       if (interactive.length > 0) {
-        const ctrl = { ...nextKey(stmt), kind: "buttons" };
+        const ctrl = { ...nextKey(stmt, node), kind: "buttons" };
         controls.push(ctrl);
         nodeToControlKey.set(node, ctrl.key);
         if (annotate) node._ctrlKey = ctrl.key;
@@ -184,7 +233,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
 
     if ((node.typeName === "Button" || node.typeName === "IconButton") && !insideButtons) {
       if (!isOpenUrlButton(node)) {
-        const ctrl = { ...nextKey(stmt), kind: "button" };
+        const ctrl = { ...nextKey(stmt, node), kind: "button" };
         controls.push(ctrl);
         nodeToControlKey.set(node, ctrl.key);
         if (annotate) node._ctrlKey = ctrl.key;
@@ -193,7 +242,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
 
     if (node.typeName === "EditableTable") {
-      const ctrl = { ...nextKey(stmt), kind: "editable_table" };
+      const ctrl = { ...nextKey(stmt, node), kind: "editable_table" };
       controls.push(ctrl);
       nodeToControlKey.set(node, ctrl.key);
       if (annotate) node._ctrlKey = ctrl.key;
@@ -201,7 +250,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
 
     if (node.typeName === "Form") {
-      const ctrl = { ...nextKey(stmt), kind: "form" };
+      const ctrl = { ...nextKey(stmt, node), kind: "form" };
       controls.push(ctrl);
       nodeToControlKey.set(node, ctrl.key);
       if (annotate) node._ctrlKey = ctrl.key;
@@ -218,6 +267,16 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
         defaults,
       });
       return;
+    }
+
+    if (ACTION_BLOCK_TYPES.has(node.typeName)) {
+      const act = node.props?.action;
+      if (act && typeof act === "object" && act.type !== "open_url") {
+        const ctrl = { ...nextKey(stmt, node), kind: "action" };
+        controls.push(ctrl);
+        nodeToControlKey.set(node, ctrl.key);
+        if (annotate) node._ctrlKey = ctrl.key;
+      }
     }
 
     const props = node.props;
@@ -271,6 +330,9 @@ export function buildErrorReport(patchName, parsed, componentSignatures = {}) {
       "  Declare referenced names in the patch (parent before child), or remove them from their parent."
     );
   }
+  if (parsed?.meta?.incomplete || hasPartialNode(parsed?.root)) {
+    lines.push("- Incomplete or truncated OpenUI statement (unclosed string, bracket, or parenthesis).");
+  }
   return lines.join("\n") + "\n";
 }
 
@@ -282,7 +344,8 @@ export function tryMergeAndParse(ui, parser, currentSource, patchText) {
     const parsed = parser.parse(merged);
     const errs = parsed?.meta?.errors ?? [];
     const unresolved = parsed?.meta?.unresolved ?? [];
-    if (parsed?.root && errs.length === 0 && unresolved.length === 0) {
+    const partial = Boolean(parsed?.meta?.incomplete || hasPartialNode(parsed?.root));
+    if (parsed?.root && errs.length === 0 && unresolved.length === 0 && !partial) {
       return { ok: true, merged, parsed };
     }
     return { ok: false, merged, parsed };

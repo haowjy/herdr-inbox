@@ -1,10 +1,10 @@
 # Optional `herdr-file-viewer` integration (`dock-main` + `viewer-pane`)
 
-`openui-dashboard` works standalone on Herdr's default `main` layout (via the floating window and the command palette entry *"Inbox: open this space's pages"*).
+`openui-dashboard` works standalone on Herdr's default `main` layout (via the floating window and the command palette entry *"Dashboards: open this space's pages"*).
 
 If you use `herdr-file-viewer`'s `dock-main` layout, these two small edits add:
 
-1. **Optional Inbox sidebar block** in `dock-main.json` (right after `agents`, above `notes` if present). The block starts `"hidden": true`, while the layout switch defaults `"default": true`: when `openui-dashboard` is installed, Herdr applies the switch's `"on"` state and shows Inbox; when `openui-dashboard` is not installed, `dock-main` still loads cleanly with zero errors.
+1. **Optional Dashboards sidebar block** in `dock-main.json` (right after `agents`, above `notes` if present). The block keeps `"id": "inbox"` for compatibility and starts `"hidden": true`, while the layout switch defaults `"default": true`: when `openui-dashboard` is installed, Herdr applies the switch's `"on"` state and shows Dashboards; when `openui-dashboard` is not installed, `dock-main` still loads cleanly with zero errors.
 2. **"Open agent page beside" hover icon** in `viewer-pane/main.js` (right next to *"Open viewer beside"*), shown on any local or remote terminal pane.
 
 ## 1. `dock-main.json`
@@ -16,7 +16,7 @@ Add the `inbox` switch inside the root `"options"` object:
   "...existing options...": {},
   "inbox": {
     "kind": "switch",
-    "label": "Inbox",
+    "label": "Dashboards",
     "description": "Show agent pages in the sidebar (requires openui-dashboard mod).",
     "default": true,
     "set": {

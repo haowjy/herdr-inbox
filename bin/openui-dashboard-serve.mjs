@@ -70,7 +70,9 @@ const NODE_PATCH_IO = {
   readText: readTextSafe,
   async writeText(p, text) {
     await fsp.mkdir(path.dirname(p), { recursive: true });
-    await fsp.writeFile(p, text, "utf8");
+    const tmp = `${p}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    await fsp.writeFile(tmp, text, "utf8");
+    await fsp.rename(tmp, p);
   },
   async unlink(p) {
     await fsp.rm(p, { force: true });
@@ -186,8 +188,17 @@ class StandaloneStore {
       await fsp.writeFile(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
     }
 
+    const answersRaw = (await readTextSafe(path.join(dir, "answers.jsonl"))) ?? "";
+    const metaOut = metaDirty ? JSON.stringify(meta, null, 2) : (metaRaw ?? "");
     const prev = this.pages.get(pageId);
-    if (!changedFiles && prev && prev.source === currentSource && prev.errorText === errorText) {
+    if (
+      !changedFiles &&
+      prev &&
+      prev.source === currentSource &&
+      prev.errorText === errorText &&
+      prev.answersRaw === answersRaw &&
+      prev.metaRaw === metaOut
+    ) {
       return false;
     }
 
@@ -201,7 +212,7 @@ class StandaloneStore {
       formMeta = serializeFormMeta(analysis.formMeta);
     }
 
-    const sentMap = parseAnswersJsonl(await readTextSafe(path.join(dir, "answers.jsonl")));
+    const sentMap = parseAnswersJsonl(answersRaw);
     const sentKeys = [...sentMap.keys()];
     const waitingCount = controls.filter((c) => !sentMap.has(c.key)).length;
 
@@ -218,6 +229,8 @@ class StandaloneStore {
       sentKeys,
       waitingCount,
       errorText,
+      answersRaw,
+      metaRaw: metaOut,
     });
     return true;
   }
@@ -858,17 +871,17 @@ function renderNode(node, page, ctx = {}) {
     }
     return outer;
   }
-  if (t === "Button") {
+  if (t === "Button" || t === "IconButton") {
     const act = extractBtn(node);
     const ctrlKey = node._ctrlKey || ctx.ctrlKey;
     const isSel = !ctx.onFormSubmit && ctrlKey && staged.get(ctrlKey)?.message === act.message;
     const cls = "btn " + (isSel ? "selected" : p.type === "destructive" ? "destructive" : (p.variant || "primary"));
-    const b = el("button", cls, act.label);
+    const b = el("button", cls, act.label || p.icon || "Action");
     b.type = "button";
     b.onclick = () => {
       if (act.kind === "open_url") { if (/^https?:\\/\\//i.test(act.url)) window.open(act.url, "_blank", "noopener"); return; }
       if (ctx.onFormSubmit) { ctx.onFormSubmit(act); return; }
-      if (ctrlKey) stageAnswer(page.pageId, ctrlKey, act.label, act.message);
+      if (ctrlKey) stageAnswer(page.pageId, ctrlKey, act.label || p.icon || "Action", act.message);
     };
     if (!ctx.insideButtons && !ctx.onFormSubmit && ctrlKey && staged.has(ctrlKey)) {
       const wrap = el("div", "stack");
@@ -884,12 +897,18 @@ function renderNode(node, page, ctx = {}) {
     const fkey = node._ctrlKey;
     const fmap = getFormMap(page.pageId, fkey);
     const wrap = el("div", "stack");
-    const submit = (act) => {
+    const stageCurrentForm = (act, { rerender = true } = {}) => {
+      if (!fkey) return;
       const meta = page.formMeta?.[fkey];
-      const { label, message } = buildFormPayload(meta, fmap, act.label, act.message);
-      stageAnswer(page.pageId, fkey, label, message, { toggle: false });
+      const prev = staged.get(fkey);
+      const btnLabel = act?.label ?? prev?.buttonLabel;
+      const btnMsg = act?.message ?? prev?.buttonMessage;
+      const { label, message } = buildFormPayload(meta, fmap, btnLabel, btnMsg);
+      staged.set(fkey, { label, message, buttonLabel: btnLabel ?? null, buttonMessage: btnMsg ?? null });
+      if (rerender) render();
     };
-    for (const c of p.fields || []) wrap.appendChild(renderNode(c, page, { formKey: fkey, fmap }));
+    const submit = (act) => stageCurrentForm(act, { rerender: true });
+    for (const c of p.fields || []) wrap.appendChild(renderNode(c, page, { formKey: fkey, fmap, stageCurrentForm }));
     if (p.buttons) wrap.appendChild(renderNode(p.buttons, page, { ctrlKey: fkey, onFormSubmit: submit }));
     if (fkey && staged.has(fkey)) {
       wrap.appendChild(el("div", "staged-box", "Staged:\\n" + staged.get(fkey).message));
@@ -927,7 +946,8 @@ function renderNode(node, page, ctx = {}) {
           if (idx >= 0) arr.splice(idx, 1); else arr.push(val);
           fmap.set(name, arr);
         } else fmap.set(name, val);
-        render();
+        if (ctx.stageCurrentForm) ctx.stageCurrentForm(null, { rerender: true });
+        else render();
       };
       grid.appendChild(card);
     }
@@ -961,7 +981,8 @@ function renderNode(node, page, ctx = {}) {
           next[key] = inp.checked;
           fmap.set(name, next);
         }
-        render();
+        if (ctx.stageCurrentForm) ctx.stageCurrentForm(null, { rerender: true });
+        else render();
       };
       lbl.appendChild(inp);
       const txt = el("div");
@@ -984,7 +1005,10 @@ function renderNode(node, page, ctx = {}) {
       sel.appendChild(o);
     }
     sel.value = fmap?.get(name) ?? p.value ?? p.defaultValue ?? "";
-    sel.onchange = () => { fmap?.set(name, sel.value); };
+    sel.onchange = () => {
+      fmap?.set(name, sel.value);
+      ctx.stageCurrentForm?.(null, { rerender: true });
+    };
     return sel;
   }
   if (t === "Input" || t === "TextArea") {
@@ -995,7 +1019,14 @@ function renderNode(node, page, ctx = {}) {
     else inp.rows = p.rows || 3;
     inp.placeholder = p.placeholder || "";
     inp.value = fmap?.get(name) ?? p.value ?? "";
-    inp.oninput = () => { fmap?.set(name, inp.value); };
+    inp.oninput = () => {
+      fmap?.set(name, inp.value);
+      ctx.stageCurrentForm?.(null, { rerender: false });
+    };
+    inp.onchange = () => {
+      fmap?.set(name, inp.value);
+      ctx.stageCurrentForm?.(null, { rerender: true });
+    };
     return inp;
   }
   const unk = el("span", "", "[" + t + "]");
@@ -1109,6 +1140,15 @@ document.getElementById("btn-copy").onclick = async () => {
 async function refresh() {
   const res = await fetch("/api/pages");
   data = await res.json();
+  // Prune staged answers for controls that changed or were removed on refresh
+  for (const p of data.pages || []) {
+    const staged = stagedByPage.get(p.pageId);
+    if (!staged || staged.size === 0) continue;
+    const valid = new Set((p.controls || []).map((c) => c.key));
+    for (const k of [...staged.keys()]) {
+      if (!valid.has(k)) staged.delete(k);
+    }
+  }
   render();
 }
 
@@ -1154,7 +1194,19 @@ before writing patches, then exits.`);
 
   const coreSource = fs.readFileSync(path.join(MOD_DIR, "core.js"), "utf8");
   const actionsSource = fs.readFileSync(path.join(MOD_DIR, "openui-herdr-js", "actions.js"), "utf8");
+  const isLoopbackHost = opts.host === "127.0.0.1" || opts.host === "localhost" || opts.host === "::1";
   const server = http.createServer((req, res) => {
+    if (isLoopbackHost) {
+      const hostHeader = String(req.headers.host || "").toLowerCase();
+      const hostname = hostHeader.startsWith("[")
+        ? hostHeader.slice(0, hostHeader.indexOf("]") + 1)
+        : hostHeader.split(":")[0];
+      if (hostname && hostname !== "127.0.0.1" && hostname !== "localhost" && hostname !== "[::1]") {
+        res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Forbidden host");
+        return;
+      }
+    }
     const url = new URL(req.url || "/", `http://${opts.host}`);
     if (url.pathname === "/core.js") {
       res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" });
@@ -1197,6 +1249,11 @@ before writing patches, then exits.`);
   const shutdown = () => {
     clearInterval(poll);
     try { watcher?.close(); } catch {}
+    for (const client of store.clients) {
+      try { client.end(); } catch {}
+    }
+    store.clients.clear();
+    server.closeAllConnections?.();
     server.close(() => process.exit(0));
   };
   process.on("SIGINT", shutdown);

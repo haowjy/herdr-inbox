@@ -408,13 +408,14 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
               if (interactive && ip.action) {
                 const act = extractButtonAction({ props: { label: ip.actionLabel, action: ip.action } });
                 const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
+                const itemCtrlKey = page.analysis?.nodeToControlKey?.get(it) ?? `${keyId}-li-${idx}`;
                 actEl = actEl
                   .cursor_pointer()
                   .hover((s) => s.opacity(0.8))
                   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                   .on_click(() => {
                     if (act.kind === "open_url") openUrl?.();
-                    else onAction?.(`${keyId}-li-${idx}`, act.label, act.message);
+                    else onAction?.(itemCtrlKey, act.label, act.message);
                   });
               }
               row.child(actEl);

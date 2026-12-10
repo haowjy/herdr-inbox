@@ -149,6 +149,7 @@ export default class HerdrInbox extends View {
     const initialPage = coordinator.resolvePageId(initialProps.page, {
       popout: initialMode === "window",
     });
+    this.lastPropPage = initialMode === "window" ? initialPage ?? null : null;
     if (initialMode === "window" && initialPage) {
       this.selectedPageId = initialPage;
       const target = coordinator.pages.get(initialPage);
@@ -1197,21 +1198,6 @@ export default class HerdrInbox extends View {
           .text_color(t.blocked)
           .child("The agent is on a dialog. Send is paused — you can stage or copy answers.")
       );
-    } else if (longIdle) {
-      content.child(
-        div()
-          .px(10)
-          .py(6)
-          .rounded(RADIUS.md)
-          .bg(t.raised)
-          .border_1()
-          .border_color(t.working)
-          .text_size(TYPE.xs)
-          .text_color(t.working)
-          .child(
-            `Idle for ${formatDuration(idleMs)} — review before sending.`
-          )
-      );
     }
 
     if (page.lastSendError) {
@@ -1350,6 +1336,23 @@ export default class HerdrInbox extends View {
                 .child(`${idx + 1}. ${chipLabel}`)
                 .child(div().text_color(t.dim).child("×"));
             })
+          )
+      );
+    }
+
+    if (longIdle && !page.ended && page.status !== "blocked") {
+      composerDock.child(
+        div()
+          .px(10)
+          .py(6)
+          .rounded(RADIUS.md)
+          .bg(t.working + "14")
+          .border_1()
+          .border_color(t.working + "66")
+          .text_size(TYPE.xs)
+          .text_color(t.working)
+          .child(
+            `Idle for ${formatDuration(idleMs)} — prompt cache may have expired; check context size and consider clearing before sending.`
           )
       );
     }
@@ -1529,12 +1532,21 @@ export default class HerdrInbox extends View {
     const t = theme();
     const p = props() ?? {};
     const activeSpace = focused()?.space ?? (spaces() ?? []).find((s) => s.active)?.id ?? null;
+    const propPage = coordinator.resolvePageId(p.page, { popout: true });
+    if (propPage && propPage !== this.lastPropPage) {
+      this.lastPropPage = propPage;
+      this.selectedPageId = propPage;
+      const target = coordinator.pages.get(propPage);
+      if (target?.space && activeSpace && target.space !== activeSpace) {
+        this.scope = "all";
+      }
+    }
     const filterSpace = this.scope === "this" ? activeSpace : null;
     const groups = coordinator.getGroupedPages(filterSpace);
 
-    // Auto-select first page if none selected or selected no longer exists
+    // Auto-select first page if none selected or selected is outside current view
     const allPages = groups.flatMap((g) => [...g.active, ...g.ended]);
-    if (!this.selectedPageId || !coordinator.pages.has(this.selectedPageId)) {
+    if (!this.selectedPageId || !allPages.some((x) => x.pageId === this.selectedPageId)) {
       this.selectedPageId = allPages[0]?.pageId ?? null;
     }
 

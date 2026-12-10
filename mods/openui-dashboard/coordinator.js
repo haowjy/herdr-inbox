@@ -349,6 +349,8 @@ class InboxCoordinator {
     this.remotePagesRoots = new Map();
     // remote pageId -> last synced file-checksum fingerprint
     this.remoteFingerprints = new Map();
+    // pageId -> paneId of split dashboard pane created for this page
+    this.pageSplitPanes = new Map();
     this.hasSyncedRemotes = false;
     // "${pageId}:${machine|'local'}:${path}" -> { rel, stamp, loadingSince? }: the cached copy
     // (relative to appHome) and the page updated_at it was taken at
@@ -717,6 +719,7 @@ class InboxCoordinator {
           existing.ownPane = live?.ownPane ?? null;
           existing.cwd = live?.cwd ?? existing.cwd ?? null;
           existing.waitingCount = existing.ended ? 0 : existing.liveControls.length;
+          this.ensurePageRuntime(pageId, existing.source, existing.parsed, existing.ended);
           continue;
         }
       }
@@ -1065,7 +1068,7 @@ class InboxCoordinator {
         existingState && existingState.source === currentSource
           ? existingState.evaluatedRoot ?? null
           : null,
-      isQueryLoading: existingState?.isQueryLoading ?? false,
+      isQueryLoading: isEnded ? false : (existingState?.isQueryLoading ?? false),
       queryErrors: existingState?.queryErrors ?? [],
       analysis,
       sentMap,
@@ -1170,13 +1173,22 @@ class InboxCoordinator {
     // Runs synchronously before any await while `cx` is live.
     cx.write_to_clipboard(text);
     run("agent.focus", { terminal: page.terminal });
-    await new Promise((resolve) => {
+    const landed = await new Promise((resolve) => {
       cx.spawn(async (taskCx) => {
         await taskCx.sleep(140);
-        run("terminal.paste");
-        resolve();
+        const curFocus = focused();
+        const focusedAddr = curFocus?.terminal ?? curFocus?.agent ?? null;
+        const ok = focusedAddr === page.terminal;
+        if (ok) run("terminal.paste");
+        resolve(ok);
       });
     });
+    if (!landed) {
+      return {
+        ok: false,
+        error: "Target terminal did not take focus — answers were copied to your clipboard; paste manually.",
+      };
+    }
     return { ok: true };
   }
 
@@ -1205,7 +1217,12 @@ class InboxCoordinator {
       page.formValues.set(formKey, new Map());
     }
     page.formValues.get(formKey).set(fieldName, value);
-    this.stageForm(pageId, formKey);
+    const control = page.analysis?.controls?.find((c) => c.key === formKey);
+    if (control?.kind === "form") {
+      this.stageForm(pageId, formKey);
+    } else {
+      this.notifyAll();
+    }
   }
 
   // Forms always overwrite their staged entry (never toggle off): field edits
@@ -1283,45 +1300,55 @@ class InboxCoordinator {
 
   async sendStagedAnswers(pageId, cx) {
     const page = this.pages.get(pageId);
-    if (!page) return;
+    if (!page || page.sending) return;
     const items = [...page.staged.values()];
     const note = String(page.composerNote ?? "").trim();
     const pageDir = page.pageDir ?? `${this.pagesRoot()}/${page.pageId}`;
     const combinedText = formatAnswers(items, note, pageDir);
     if (!combinedText) return;
 
-    const res = await this.deliver(page, combinedText, cx);
-    const cur = this.pages.get(pageId) ?? page;
-    if (!res.ok) {
-      cur.lastSendError = res.error;
-      this.notifyAll();
-      return;
-    }
-
-    const now = Date.now();
-    if (items.length > 0) {
-      const entries = items.map(({ control, message }) => ({
-        statement: control.statement,
-        place: control.place,
-        hash: control.hash,
-        message,
-        at: now,
-      }));
-      await this.appendAnswers(pageId, entries);
-      const latest = this.pages.get(pageId) ?? cur;
-      for (const e of entries) {
-        const key = `${e.statement}#${e.place}@${e.hash}`;
-        latest.sentMap.set(key, e);
-        latest.staged.delete(key);
+    page.sending = true;
+    try {
+      const res = await this.deliver(page, combinedText, cx);
+      const cur = this.pages.get(pageId) ?? page;
+      if (!res.ok) {
+        cur.lastSendError = res.error;
+        return;
       }
-      latest.liveControls = latest.analysis.controls.filter((c) => !latest.sentMap.has(c.key));
-      latest.waitingCount = latest.ended ? 0 : latest.liveControls.length;
+
+      const now = Date.now();
+      let appendErr = null;
+      if (items.length > 0) {
+        const entries = items.map(({ control, message }) => ({
+          statement: control.statement,
+          place: control.place,
+          hash: control.hash,
+          message,
+          at: now,
+        }));
+        try {
+          await this.appendAnswers(pageId, entries);
+        } catch (err) {
+          appendErr = `Answers pasted, but failed to record history: ${String(err?.message ?? err)}`;
+        }
+        const latest = this.pages.get(pageId) ?? cur;
+        for (const e of entries) {
+          const key = `${e.statement}#${e.place}@${e.hash}`;
+          latest.sentMap.set(key, e);
+          latest.staged.delete(key);
+        }
+        latest.liveControls = latest.analysis.controls.filter((c) => !latest.sentMap.has(c.key));
+        latest.waitingCount = latest.ended ? 0 : latest.liveControls.length;
+      }
+      const latest = this.pages.get(pageId) ?? cur;
+      latest.composerNote = "";
+      latest.composerResetSeq = (latest.composerResetSeq ?? 0) + 1;
+      latest.lastSendError = appendErr;
+    } finally {
+      const latest = this.pages.get(pageId) ?? page;
+      latest.sending = false;
+      this.notifyAll();
     }
-    const latest = this.pages.get(pageId) ?? cur;
-    latest.composerNote = "";
-    latest.composerResetSeq = (latest.composerResetSeq ?? 0) + 1;
-    latest.lastSendError = null;
-    this.notifyAll();
   }
 
   // Resolve a `props.page` value to this window's coordinator pageId.
@@ -1354,6 +1381,18 @@ class InboxCoordinator {
     const allPanes = panes() ?? [];
     const agentPane = allPanes.find((p) => p.pane === page.ownPane);
     if (!agentPane) return null;
+    const trackedPaneId = this.pageSplitPanes.get(page.pageId);
+    if (trackedPaneId) {
+      const tracked = allPanes.find(
+        (p) => p.pane === trackedPaneId && p.tab === agentPane.tab && p.mod === "openui-dashboard"
+      );
+      if (tracked) return { pane: tracked.pane, tab: tracked.tab };
+      this.pageSplitPanes.delete(page.pageId);
+    }
+    // Only fall back to matching any openui-dashboard pane in the tab when this
+    // agent is the sole terminal in that tab (avoids clobbering sibling agents).
+    const tabTerminals = allPanes.filter((p) => p.tab === agentPane.tab && p.terminal);
+    if (tabTerminals.length > 1) return null;
     const splitPane = allPanes.find(
       (p) => p.tab === agentPane.tab && p.mod === "openui-dashboard"
     );
@@ -1413,17 +1452,13 @@ class InboxCoordinator {
     }
   }
 
-  // Pop out a page into the single floating Inbox window (optionally closing
+  // Pop out a page into the single floating Dashboards window (optionally closing
   // the split pane or standalone tab it came from so there's no duplicate).
   popOutPage(pageId, closeSource = true) {
     const page = this.pages.get(pageId);
     if (!page) return;
-    if (closeSource) {
-      const split = this.findSplitPane(page);
-      const standalone = this.findStandaloneTab(page);
-      if (split?.pane) run("pane.close", { pane: split.pane });
-      if (standalone?.tab) run("tab.close", { id: standalone.tab });
-    }
+    const split = closeSource ? this.findSplitPane(page) : null;
+    const standalone = closeSource ? this.findStandaloneTab(page) : null;
     openOverlay({
       mod: "openui-dashboard",
       kind: "window",
@@ -1431,6 +1466,11 @@ class InboxCoordinator {
       keep: true,
       props: { mode: "window", page: pageId },
     });
+    if (split?.pane) {
+      this.pageSplitPanes.delete(pageId);
+      run("pane.close", { pane: split.pane });
+    }
+    if (standalone?.tab) run("tab.close", { id: standalone.tab });
   }
 
   // Default sidebar click: focus already-open split/tab first; otherwise split
@@ -1496,17 +1536,15 @@ class InboxCoordinator {
   splitBesideAgent(pageId, cx) {
     const page = this.pages.get(pageId);
     if (!page?.ownPane) return;
+    const existingSplit = this.findSplitPane(page);
+    if (existingSplit) {
+      run("tab.select", { id: existingSplit.tab });
+      run("pane.focus", { pane: existingSplit.pane });
+      return;
+    }
     const allPanes = panes() ?? [];
     const agentPane = allPanes.find((p) => p.pane === page.ownPane);
     if (agentPane) {
-      const existingSplit = allPanes.find(
-        (p) => p.tab === agentPane.tab && p.mod === "openui-dashboard"
-      );
-      if (existingSplit) {
-        run("tab.select", { id: agentPane.tab });
-        run("pane.focus", { pane: existingSplit.pane });
-        return;
-      }
       run("tab.select", { id: agentPane.tab });
     }
     const { dirName } = parsePageId(pageId);
@@ -1524,6 +1562,7 @@ class InboxCoordinator {
           (p) => !before.has(p.pane) && p.mod === "openui-dashboard"
         );
         if (created) {
+          this.pageSplitPanes.set(pageId, created.pane);
           run("pane.focus", { pane: created.pane });
         }
       });

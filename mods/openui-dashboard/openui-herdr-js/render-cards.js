@@ -53,17 +53,18 @@ function renderTrendPill(trend, t, compact) {
     .child(formatted);
 }
 
-function attachCardBlockAction(cardEl, blockAction, itemLabel, keyId, ctx) {
+function attachCardBlockAction(cardEl, blockAction, itemLabel, keyId, ctx, blockNode = null) {
   if (!blockAction || !ctx.interactive) return cardEl;
   const act = extractButtonAction({ props: { label: itemLabel, action: blockAction } });
   const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
+  const ctrlKey = (blockNode && ctx.page?.analysis?.nodeToControlKey?.get(blockNode)) || keyId;
   return cardEl
     .cursor_pointer()
     .hover((s) => s.bg(ctx.t.hover).border_color(ctx.t.accent))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click(() => {
       if (act.kind === "open_url") openUrl?.();
-      else ctx.onAction?.(keyId, act.label, act.message);
+      else ctx.onAction?.(ctrlKey, act.label, act.message);
     });
 }
 
@@ -347,7 +348,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
           .border_color(t.border)
           .when(Boolean(lhs), (el) => el.child(div().flex_1().min_w(0).child(lhs)))
           .when(Boolean(rhs), (el) => el.child(div().flex_none().text_right().child(rhs)));
-        return attachCardBlockAction(card, p.action, label, `${keyId}-sb-${idx}`, ctx);
+        return attachCardBlockAction(card, p.action, label, `${keyId}-sb-${idx}`, ctx, node);
       });
       return renderCardGrid(cards, p, compact);
     }
@@ -394,7 +395,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
           .border_color(t.border)
           .when(Boolean(top), (el) => el.child(top))
           .when(Boolean(bottom), (el) => el.child(bottom));
-        return attachCardBlockAction(card, p.action, label, `${keyId}-ovb-${idx}`, ctx);
+        return attachCardBlockAction(card, p.action, label, `${keyId}-ovb-${idx}`, ctx, node);
       });
       return renderCardGrid(cards, p, compact);
     }
@@ -412,7 +413,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
             ? ip.title
             : String(ip.title?.props?.text ?? ip.id ?? `Card ${idx + 1}`);
         const card = renderSingleContextCard(ip, `${keyId}-cb-${idx}`, activeFormKey, ctx);
-        return attachCardBlockAction(card, p.action, label, `${keyId}-cb-${idx}`, ctx);
+        return attachCardBlockAction(card, p.action, label, `${keyId}-cb-${idx}`, ctx, node);
       });
       return renderCardGrid(cards, p, compact);
     }
@@ -427,7 +428,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
         const ip = item?.props ?? {};
         const label = String(ip.header?.props?.title ?? ip.header?.props?.value ?? ip.id ?? `Card ${idx + 1}`);
         const card = renderSingleCompositeCard(ip, `${keyId}-ccb-${idx}`, activeFormKey, ctx);
-        return attachCardBlockAction(card, p.action, label, `${keyId}-ccb-${idx}`, ctx);
+        return attachCardBlockAction(card, p.action, label, `${keyId}-ccb-${idx}`, ctx, node);
       });
       return renderCardGrid(cards, p, compact);
     }
@@ -442,7 +443,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
         const ip = item?.props ?? {};
         const label = String(ip.body?.props?.value ?? ip.id ?? `Card ${idx + 1}`);
         const card = renderSingleVisualCard(ip, `${keyId}-vcb-${idx}`, activeFormKey, ctx);
-        return attachCardBlockAction(card, p.action, label, `${keyId}-vcb-${idx}`, ctx);
+        return attachCardBlockAction(card, p.action, label, `${keyId}-vcb-${idx}`, ctx, node);
       });
       return renderCardGrid(cards, p, compact);
     }

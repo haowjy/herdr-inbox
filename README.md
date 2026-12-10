@@ -27,7 +27,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this piece:
 https://github.com/haowjy/openui-dashboard
 ```
 
-The agent reads [RECIPE.md](RECIPE.md), copies `mods/openui-dashboard/` into `~/.config/herdr-app/mods/openui-dashboard/` (it ships pre-built, so no `npm install` or build step is needed), verifies it with `herdr-app check`, and can optionally add the sidebar Inbox block and pane hover button if you use `herdr-file-viewer`'s `dock-main` layout (see [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md)).
+The agent reads [RECIPE.md](RECIPE.md), copies `mods/openui-dashboard/` into `~/.config/herdr-app/mods/openui-dashboard/` (it ships pre-built, so no `npm install` or build step is needed), verifies it with `herdr-app check`, and can optionally add the sidebar Dashboards block and pane hover button if you use `herdr-file-viewer`'s `dock-main` layout (see [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md)).
 
 Then install the bundled skill ([skills/dashboard/SKILL.md](skills/dashboard/SKILL.md), invoked as `/dashboard`) so your coding agents know where to write `.oui` patches (reading `references/herdr.md` in Herdr or `references/standalone.md` outside Herdr) and how to use the progressive OpenUI Lang prompt (`openui/PROMPT.md` + on-demand `openui/reference/*.md`):
 
@@ -43,7 +43,7 @@ mars add haowjy/openui-dashboard
    ```sh
    herdr-app check ~/.config/herdr-app/mods/openui-dashboard
    ```
-2. Open it from Herdr's command palette (`Ctrl+Shift+P` → **"Inbox: open this space's pages"**) on the default `main` layout, or apply [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md) for `dock-main`.
+2. Open it from Herdr's command palette (`Ctrl+Shift+P` → **"Dashboards: open this space's pages"**) on the default `main` layout, or apply [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md) for `dock-main`.
 3. *(Optional)* Edit `~/.config/herdr-app/mods/openui-dashboard/config.json` to change `coreComponents` (loaded up front in `PROMPT.md`), `groups` (each `{ name, summary, components }` becomes `openui/reference/<name>.md`), or `liveTools`, then regenerate:
    ```sh
    npm run prompt -- --mod-dir ~/.config/herdr-app/mods/openui-dashboard

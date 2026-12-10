@@ -405,10 +405,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
 
         wrap.child(div().flex().flex_row().items_center().gap(8).child(saveBtn));
 
-        if (sent) {
-          wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
-        } else if (staged) {
+        if (staged) {
           wrap.child(div().text_size(TYPE.xs).text_color(t.accent).child(`Staged:\n${staged.message}`));
+        } else if (sent) {
+          wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
         }
       }
 
@@ -456,20 +456,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         if (btnEl) box.child(btnEl);
       }
 
-      if (interactive && sent) {
-        box.child(
-          div()
-            .px(8)
-            .py(5)
-            .rounded(RADIUS.md)
-            .bg(canvasBg)
-            .border_1()
-            .border_color(t.done)
-            .text_size(TYPE.xs)
-            .text_color(t.done)
-            .child(`Submitted:\n${sent.message}`)
-        );
-      } else if (interactive && staged) {
+      if (interactive && staged) {
         box.child(
           div()
             .px(8)
@@ -481,6 +468,19 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .text_size(TYPE.xs)
             .text_color(t.accent)
             .child(`Staged:\n${staged.message}`)
+        );
+      } else if (interactive && sent) {
+        box.child(
+          div()
+            .px(8)
+            .py(5)
+            .rounded(RADIUS.md)
+            .bg(canvasBg)
+            .border_1()
+            .border_color(t.done)
+            .text_size(TYPE.xs)
+            .text_color(t.done)
+            .child(`Submitted:\n${sent.message}`)
         );
       }
       return box;
@@ -934,7 +934,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                     .cursor_pointer()
                     .hover((s) => s.bg(t.hover).text_color(t.foreground))
                     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                    .on_click(() => setFormField(formKey, fieldName, pr.val))
+                    .on_click(() => {
+                      state?.set_value?.(pr.val);
+                      setFormField(formKey, fieldName, pr.val);
+                    })
                     .child(pr.lbl)
                 )
               )
@@ -1208,15 +1211,15 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         );
       wrap.child(row);
 
-      if (interactive && sent) {
-        wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
-      } else if (interactive && staged) {
+      if (interactive && staged) {
         wrap.child(
           div()
             .text_size(TYPE.xs)
             .text_color(t.accent)
             .child(`Staged: ${staged.message} (click again to unstage)`)
         );
+      } else if (interactive && sent) {
+        wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
       }
       return wrap;
     }
@@ -1240,15 +1243,15 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           onAction,
         })
       );
-      if (interactive && sent) {
-        wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
-      } else if (interactive && staged) {
+      if (interactive && staged) {
         wrap.child(
           div()
             .text_size(TYPE.xs)
             .text_color(t.accent)
             .child(`Staged: ${staged.message} (click again to unstage)`)
         );
+      } else if (interactive && sent) {
+        wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
       }
       return wrap;
     }
