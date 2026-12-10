@@ -15,252 +15,27 @@ import {
   watchFolder,
   window as herdrWindow,
 } from "herdr";
-import { InputState, TextareaState } from "gpui-base";
 import * as fs from "fs/promises";
 import { createOpenUI } from "./lang-core.js";
 import { COMPONENT_SIGNATURES, createInboxLibrary } from "./library.js";
+import {
+  analyzeControls,
+  applyPatches,
+  buildFormPayload,
+  extractButtonAction,
+  formatAnswers,
+  formatDuration,
+  isSafeName,
+  parseAnswersJsonl,
+} from "./core.js";
 
-export const LONG_IDLE_MS = 30 * 60 * 1000; // 30 minutes
+export { extractButtonAction, formatDuration };
+
+const LONG_IDLE_MS = 30 * 60 * 1000; // 30 minutes
 const HIGHLIGHT_MS = 2500;
 const MIN_REFRESH_MS = 5000;
 const MAX_ENDED_PER_SPACE = 20;
 const GIT_READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
-
-function isSafeName(name) {
-  return (
-    typeof name === "string" &&
-    name.length > 0 &&
-    !name.includes("/") &&
-    !name.includes("\\") &&
-    !name.includes("..") &&
-    !name.startsWith(".") &&
-    !name.startsWith("_")
-  );
-}
-
-function fnv1a(str) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16).padStart(8, "0");
-}
-
-export function formatDuration(ms) {
-  if (ms == null || ms < 0) return "";
-  const s = Math.floor(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h`;
-  const d = Math.floor(h / 24);
-  return `${d}d`;
-}
-
-// Extract top-level `name = ...` statement source slices from merged page.oui
-// so we can hash each statement's source for control versioning.
-function splitStatementSources(source) {
-  const map = new Map();
-  if (!source) return map;
-  const lines = source.split("\n");
-  let curName = null;
-  let curLines = [];
-  const flush = () => {
-    if (curName) {
-      map.set(curName, curLines.join("\n").trim());
-    }
-  };
-  for (const line of lines) {
-    const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=/);
-    if (m) {
-      flush();
-      curName = m[1];
-      curLines = [line];
-    } else if (curName) {
-      curLines.push(line);
-    }
-  }
-  flush();
-  return map;
-}
-
-export function extractButtonAction(node) {
-  const label = String(node?.props?.label ?? "Click");
-  const action = node?.props?.action;
-  if (!action || typeof action !== "object") {
-    return { kind: "to_assistant", label, message: label };
-  }
-  const name = action.name ?? action.type ?? "";
-  if (name === "OpenUrl" || name === "open_url") {
-    const url = String(
-      action.mappedProps?.url?.v ??
-        action.params?.url ??
-        action.args?.[0]?.v ??
-        ""
-    );
-    return { kind: "open_url", label, url };
-  }
-  const message = String(
-    action.mappedProps?.message?.v ??
-      action.params?.message ??
-      action.args?.[0]?.v ??
-      label
-  );
-  return { kind: "to_assistant", label, message };
-}
-
-function isOpenUrlButton(node) {
-  if (!node || node.typeName !== "Button") return false;
-  return extractButtonAction(node).kind === "open_url";
-}
-
-// Walk the parsed AST to assign deterministic control keys to every interactive
-// control (Buttons group, standalone Button, Form).
-export function analyzeControls(root, sourceText) {
-  const stmtSources = splitStatementSources(sourceText);
-  const stmtHashes = new Map();
-  for (const [name, src] of stmtSources) {
-    stmtHashes.set(name, fnv1a(src));
-  }
-
-  const controls = [];
-  const nodeToControlKey = new WeakMap();
-  const textFields = []; // { formKey, fieldName, kind, placeholder, value, rows }
-  const formMeta = new Map(); // formKey -> { label, message, defaults: Map }
-  const perStmtCount = new Map();
-
-  function nextKey(stmtId) {
-    const stmt = stmtId || "root";
-    const place = perStmtCount.get(stmt) ?? 0;
-    perStmtCount.set(stmt, place + 1);
-    const hash = stmtHashes.get(stmt) ?? fnv1a(sourceText || "");
-    return {
-      key: `${stmt}#${place}@${hash}`,
-      statement: stmt,
-      place,
-      hash,
-    };
-  }
-
-  function collectFormFields(node, formKey, defaults) {
-    if (!node || typeof node !== "object") return;
-    const p = node.props ?? {};
-    if (node.typeName === "Input" || node.typeName === "TextArea") {
-      const fieldName = String(p.name ?? "");
-      if (fieldName) {
-        textFields.push({
-          formKey,
-          fieldName,
-          kind: node.typeName === "TextArea" ? "textarea" : "input",
-          placeholder: p.placeholder ?? "",
-          value: p.value ?? "",
-          rows: p.rows ?? 3,
-        });
-        if (p.value != null && String(p.value).trim()) {
-          defaults.set(fieldName, String(p.value));
-        }
-      }
-      return;
-    }
-    if (node.typeName === "OptionCards" || node.typeName === "RadioGroup" || node.typeName === "Select") {
-      const fieldName = String(p.name ?? "");
-      const defVal = p.defaultValue ?? p.value;
-      if (fieldName && defVal != null && defVal !== "") {
-        defaults.set(fieldName, defVal);
-      }
-      return;
-    }
-    if (node.typeName === "CheckBoxGroup" || node.typeName === "SwitchGroup") {
-      const fieldName = String(p.name ?? "");
-      if (fieldName && Array.isArray(p.items)) {
-        const obj = {};
-        let any = false;
-        for (const it of p.items) {
-          const ip = it?.props ?? {};
-          const k = String(ip.name ?? ip.label ?? "");
-          if (k && ip.defaultChecked) {
-            obj[k] = true;
-            any = true;
-          }
-        }
-        if (any) defaults.set(fieldName, obj);
-      }
-      return;
-    }
-    for (const val of Object.values(p)) {
-      if (Array.isArray(val)) {
-        for (const item of val) collectFormFields(item, formKey, defaults);
-      } else if (val && typeof val === "object" && val.type === "element") {
-        collectFormFields(val, formKey, defaults);
-      }
-    }
-  }
-
-  function walk(node, enclosingStmt, insideButtons) {
-    if (!node || typeof node !== "object") return;
-    const stmt = node.statementId || enclosingStmt;
-
-    if (node.typeName === "Buttons") {
-      const btns = Array.isArray(node.props?.buttons) ? node.props.buttons : [];
-      const interactive = btns.filter((b) => b && !isOpenUrlButton(b));
-      if (interactive.length > 0) {
-        const info = nextKey(stmt);
-        const ctrl = { ...info, kind: "buttons" };
-        controls.push(ctrl);
-        nodeToControlKey.set(node, ctrl.key);
-        for (const b of interactive) {
-          nodeToControlKey.set(b, ctrl.key);
-        }
-      }
-      return;
-    }
-
-    if (node.typeName === "Button" && !insideButtons) {
-      if (!isOpenUrlButton(node)) {
-        const info = nextKey(stmt);
-        const ctrl = { ...info, kind: "button" };
-        controls.push(ctrl);
-        nodeToControlKey.set(node, ctrl.key);
-      }
-      return;
-    }
-
-    if (node.typeName === "Form") {
-      const info = nextKey(stmt);
-      const ctrl = { ...info, kind: "form" };
-      controls.push(ctrl);
-      nodeToControlKey.set(node, ctrl.key);
-      const defaults = new Map();
-      collectFormFields(node, ctrl.key, defaults);
-      const firstBtn = Array.isArray(node.props?.buttons?.props?.buttons)
-        ? node.props.buttons.props.buttons[0]
-        : null;
-      const btnAct = firstBtn ? extractButtonAction(firstBtn) : null;
-      const formName = String(node.props?.name ?? stmt);
-      formMeta.set(ctrl.key, {
-        label: btnAct?.message || btnAct?.label || formName,
-        message: btnAct?.message || btnAct?.label || formName,
-        defaults,
-      });
-      return;
-    }
-
-    const props = node.props;
-    if (!props || typeof props !== "object") return;
-    for (const val of Object.values(props)) {
-      if (Array.isArray(val)) {
-        for (const item of val) walk(item, stmt, insideButtons);
-      } else if (val && typeof val === "object" && val.type === "element") {
-        walk(val, stmt, insideButtons);
-      }
-    }
-  }
-
-  if (root) walk(root, "root", false);
-  return { controls, nodeToControlKey, stmtHashes, textFields, formMeta };
-}
 
 // Safe file operations that work both inside $HOME and when HERDR_APP_HOME is
 // outside $HOME (e.g. /var/tmp sandboxes).
@@ -319,26 +94,12 @@ async function safeRename(fromPath, toPath) {
   }
 }
 
-function buildErrorReport(patchName, parsed) {
-  const lines = [`Patch "${patchName}" was rejected. Your previous page is unchanged.`, ""];
-  const errs = parsed?.meta?.errors ?? [];
-  const unresolved = parsed?.meta?.unresolved ?? [];
-  if (!parsed?.root) {
-    lines.push("- Missing `root` statement (every page must define `root = Stack([...])`).");
-  }
-  for (const e of errs) {
-    const loc = e.line != null ? ` (line ${e.line})` : "";
-    lines.push(`- ${e.code ?? "error"}${loc}: ${e.message ?? String(e)}`);
-    if (e.component && COMPONENT_SIGNATURES[e.component]) {
-      lines.push(`  Signature: ${COMPONENT_SIGNATURES[e.component]}`);
-    }
-  }
-  if (unresolved.length > 0) {
-    lines.push(`- Unresolved references: ${unresolved.join(", ")}`);
-    lines.push("  Declare referenced names in the patch (parent before child), or remove them from their parent.");
-  }
-  return lines.join("\n") + "\n";
-}
+const PATCH_IO = {
+  readText: safeReadText,
+  writeText: safeWriteText,
+  unlink: safeUnlink,
+  rename: safeRename,
+};
 
 function cleanTitle(s) {
   return String(s ?? "")
@@ -360,7 +121,7 @@ function resolveLiveTerminals() {
 
   const tabToSpace = new Map();
   for (const s of allSpaces) {
-    if (s.machine != null) continue; // local machine only
+    if (s.machine != null) continue;
     for (const t of s.tabs ?? []) {
       tabToSpace.set(t.id, {
         space: s.id,
@@ -409,7 +170,6 @@ function resolveLiveTerminals() {
       t.agent ||
       addr;
 
-    // Match Herdr's Agents list label resolution (tab name / pane name / cleaned title)
     const liveTitle = cleanTitle(ownPaneObj?.title ?? t.title);
     const isPath = /^[~/]|^[A-Za-z]:\\/.test(
       String(ownPaneObj?.title ?? t.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, "")
@@ -453,9 +213,10 @@ function resolveLiveTerminals() {
   return out;
 }
 
-// Fixed, read-only tool map confined to one page's terminal cwd.
-function buildPageTools(getPage) {
-  return Object.assign(Object.create(null), {
+// Fixed, read-only tool map confined to one page's terminal cwd and filtered by config.liveTools.
+function buildPageTools(getPage, config) {
+  const allowed = Array.isArray(config?.liveTools) ? new Set(config.liveTools) : null;
+  const all = {
     async git_status() {
       const p = getPage();
       const cwd = p?.cwd;
@@ -534,7 +295,12 @@ function buildPageTools(getPage) {
       }
       return { rows, count: rows.length };
     },
-  });
+  };
+  const out = Object.create(null);
+  for (const [name, fn] of Object.entries(all)) {
+    if (!allowed || allowed.has(name)) out[name] = fn;
+  }
+  return out;
 }
 
 class InboxCoordinator {
@@ -548,20 +314,35 @@ class InboxCoordinator {
     this.syncInFlight = false;
     this.syncQueued = false;
 
+    this.configLoaded = false;
+    this.config = null;
     this.ui = createOpenUI();
-    const { library } = createInboxLibrary(this.ui);
-    this.library = library;
-    this.schema = library.toJSONSchema();
-    this.parser = this.ui.createParser(this.schema, "Stack");
+    this.rebuildLibrary(null);
 
     // pageId -> PageState
     this.pages = new Map();
     // pageId -> { runtime, unsubscribe, source, close }
     this.runtimes = new Map();
-    // terminal -> created_ms cache
+    // terminal -> created_ms cache (evicted when terminal leaves liveTerms)
     this.createdMsCache = new Map();
-    // pageId -> tabId cache
-    this.pageTabs = new Map();
+  }
+
+  rebuildLibrary(config) {
+    this.config = config;
+    const { library } = createInboxLibrary(this.ui, config);
+    this.library = library;
+    this.schema = library.toJSONSchema();
+    this.parser = this.ui.createParser(this.schema, "Stack");
+  }
+
+  async ensureConfig() {
+    if (this.configLoaded) return;
+    this.configLoaded = true;
+    const raw = await safeReadText(`${appHome()}/mods/herdr-inbox/config.json`);
+    if (!raw) return;
+    try {
+      this.rebuildLibrary(JSON.parse(raw));
+    } catch {}
   }
 
   pagesRoot() {
@@ -659,11 +440,6 @@ class InboxCoordinator {
     for (const pageId of [...this.runtimes.keys()]) {
       this.disposeRuntime(pageId);
     }
-    // Clear ownerCx-bound InputState/TextareaState handles so a new ownerCx
-    // recreates fresh handles instead of rendering released entities.
-    for (const page of this.pages.values()) {
-      page.fieldStates?.clear();
-    }
   }
 
   disposeRuntime(pageId) {
@@ -706,8 +482,8 @@ class InboxCoordinator {
         } catch {}
       },
     });
-    const { library } = createInboxLibrary(rtUi);
-    const tools = buildPageTools(() => this.pages.get(pageId));
+    const { library } = createInboxLibrary(rtUi, this.config);
+    const tools = buildPageTools(() => this.pages.get(pageId), this.config);
     const runtime = rtUi.createRendererRuntime({
       library,
       toolProvider: () => tools,
@@ -800,12 +576,18 @@ class InboxCoordinator {
     }
     this.syncInFlight = true;
     try {
+      await this.ensureConfig();
       const root = this.pagesRoot();
       try {
         await fs.mkdir(root, { recursive: true });
       } catch {}
 
       const liveTerms = resolveLiveTerminals();
+      // Evict cached created_ms for terminals no longer live so the ID reuse
+      // guard detects a reused terminal ID during the same session.
+      for (const tid of [...this.createdMsCache.keys()]) {
+        if (!liveTerms.has(tid)) this.createdMsCache.delete(tid);
+      }
       const dirs = (await safeReaddir(root)).filter(isSafeName);
       const presentIds = new Set(dirs);
 
@@ -919,44 +701,24 @@ class InboxCoordinator {
     let currentSource = (await safeReadText(`${dir}/page.oui`)) ?? "";
     let errorText = (await safeReadText(`${dir}/error.txt`)) ?? null;
 
-    // Apply any waiting patches in filename order (even on ended pages, so a
-    // final patch landing just after exit still applies).
+    // Apply any waiting patches in filename order via shared core.js
     const patchDir = `${dir}/patches`;
     const patchFiles = (await safeReaddir(patchDir))
       .filter((f) => f.endsWith(".oui") && isSafeName(f))
       .sort();
 
-    let appliedAny = false;
-    for (const fname of patchFiles) {
-      const ppath = `${patchDir}/${fname}`;
-      let patchText = await safeReadText(ppath);
-      if (patchText == null || !patchText.trim()) continue;
-
-      let result = this.tryMergeAndParse(currentSource, patchText);
-      if (!result.ok && cx) {
-        // Half-written file guard: wait briefly and re-read once before rejecting
-        await cx.sleep(150);
-        const retryText = await safeReadText(ppath);
-        if (retryText != null && retryText !== patchText) {
-          patchText = retryText;
-          result = this.tryMergeAndParse(currentSource, patchText);
-        }
-      }
-
-      if (result.ok) {
-        currentSource = result.merged;
-        await safeWriteText(`${dir}/page.oui`, currentSource);
-        await safeUnlink(`${dir}/error.txt`);
-        await safeUnlink(ppath);
-        errorText = null;
-        appliedAny = true;
-        meta.updated_at = Date.now();
-        metaDirty = true;
-      } else {
-        errorText = buildErrorReport(fname, result.parsed);
-        await safeWriteText(`${dir}/error.txt`, errorText);
-        await safeRename(ppath, `${dir}/rejected/${fname}`);
-      }
+    const patchRes = await applyPatches(dir, currentSource, errorText, patchFiles, PATCH_IO, {
+      ui: this.ui,
+      parser: this.parser,
+      componentSignatures: COMPONENT_SIGNATURES,
+      sleep: cx ? (ms) => cx.sleep(ms) : null,
+    });
+    currentSource = patchRes.source;
+    errorText = patchRes.errorText;
+    const appliedAny = patchRes.appliedAny;
+    if (appliedAny) {
+      meta.updated_at = Date.now();
+      metaDirty = true;
     }
 
     if (metaDirty) {
@@ -1015,44 +777,6 @@ class InboxCoordinator {
         if (validKeys.has(k)) formValues.set(k, v);
       }
     }
-    const fieldStates = new Map();
-    if (existingState?.fieldStates) {
-      for (const [k, v] of existingState.fieldStates) {
-        const formKey = k.split("::")[0];
-        if (validKeys.has(formKey)) fieldStates.set(k, v);
-      }
-    }
-    // Pre-create InputState / TextareaState here (outside render!) so GPUI
-    // never throws "cannot run during render", and preserve state across redraws.
-    for (const tf of analysis.textFields ?? []) {
-      const stateKey = `${tf.formKey}::${tf.fieldName}`;
-      if (!fieldStates.has(stateKey)) {
-        const initial =
-          formValues.get(tf.formKey)?.get(tf.fieldName) ?? tf.value ?? "";
-        const state =
-          tf.kind === "textarea"
-            ? TextareaState.new({
-                placeholder: String(tf.placeholder ?? ""),
-                value: String(initial),
-                rows: tf.rows ?? 3,
-              })
-            : InputState.new({
-                placeholder: String(tf.placeholder ?? ""),
-                value: String(initial),
-              });
-        state.on("change", () => {
-          const curPage = this.pages.get(pageId);
-          if (!curPage) return;
-          if (!curPage.formValues.has(tf.formKey)) {
-            curPage.formValues.set(tf.formKey, new Map());
-          }
-          curPage.formValues.get(tf.formKey).set(tf.fieldName, state.value());
-          this.autoStageForm(pageId, tf.formKey);
-        });
-        fieldStates.set(stateKey, state);
-      }
-    }
-
     const composerNote = existingState?.composerNote ?? "";
     const composerResetSeq = existingState?.composerResetSeq ?? 0;
 
@@ -1089,7 +813,6 @@ class InboxCoordinator {
       sentMap,
       staged,
       formValues,
-      fieldStates,
       composerNote,
       composerResetSeq,
       uiState: existingState?.uiState ?? new Map(),
@@ -1103,40 +826,8 @@ class InboxCoordinator {
     this.ensurePageRuntime(pageId, currentSource, parsed, isEnded);
   }
 
-  tryMergeAndParse(currentSource, patchText) {
-    try {
-      const merged = currentSource
-        ? this.ui.mergeStatements(currentSource, patchText)
-        : patchText;
-      const parsed = this.parser.parse(merged);
-      const errs = parsed?.meta?.errors ?? [];
-      const unresolved = parsed?.meta?.unresolved ?? [];
-      if (parsed?.root && errs.length === 0 && unresolved.length === 0) {
-        return { ok: true, merged, parsed };
-      }
-      return { ok: false, merged, parsed };
-    } catch (e) {
-      return {
-        ok: false,
-        parsed: { root: null, meta: { errors: [{ code: "exception", message: String(e) }], unresolved: [] } },
-      };
-    }
-  }
-
   async readSentAnswers(filePath) {
-    const map = new Map();
-    const raw = await safeReadText(filePath);
-    if (!raw) return map;
-    for (const line of raw.split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const entry = JSON.parse(trimmed);
-        const key = `${entry.statement}#${entry.place}@${entry.hash}`;
-        map.set(key, entry);
-      } catch {}
-    }
-    return map;
+    return parseAnswersJsonl(await safeReadText(filePath));
   }
 
   async appendAnswers(pageId, entries) {
@@ -1216,26 +907,19 @@ class InboxCoordinator {
       payload = `(Note: this session was idle for ${formatDuration(idleMs)} before these answers arrived.)\n${text}`;
     }
 
-    if (cx && typeof cx.write_to_clipboard === "function") {
-      // Runs synchronously before any await while `cx` is live.
-      cx.write_to_clipboard(payload);
-      run("agent.focus", { terminal: page.terminal });
-      const waiter = cx;
-      await new Promise((resolve) => {
-        waiter.spawn(async (taskCx) => {
-          await taskCx.sleep(140);
-          run("terminal.paste");
-          resolve();
-        });
+    if (!cx || typeof cx.write_to_clipboard !== "function") {
+      return { ok: false, error: "No active window context to paste answers." };
+    }
+    // Runs synchronously before any await while `cx` is live.
+    cx.write_to_clipboard(payload);
+    run("agent.focus", { terminal: page.terminal });
+    await new Promise((resolve) => {
+      cx.spawn(async (taskCx) => {
+        await taskCx.sleep(140);
+        run("terminal.paste");
+        resolve();
       });
-      return { ok: true };
-    }
-
-    // Fallback if no view cx is available.
-    const res = await hc(["send", page.terminal, payload]);
-    if (res.code !== 0) {
-      return { ok: false, error: res.stderr?.trim() || `hc send exited ${res.code}` };
-    }
+    });
     return { ok: true };
   }
 
@@ -1264,89 +948,63 @@ class InboxCoordinator {
       page.formValues.set(formKey, new Map());
     }
     page.formValues.get(formKey).set(fieldName, value);
-    this.autoStageForm(pageId, formKey);
-    this.notifyAll();
+    this.stageForm(pageId, formKey);
   }
 
-  buildFormPayload(page, formKey, buttonLabel, buttonMessage) {
-    const meta = page.analysis?.formMeta?.get(formKey);
-    const merged = new Map(meta?.defaults ?? []);
-    const touched = page.formValues.get(formKey);
-    if (touched) {
-      for (const [k, v] of touched) merged.set(k, v);
-    }
-    const header = buttonMessage || buttonLabel || meta?.message || meta?.label || "Form";
-    const lines = [header];
-    for (const [name, val] of merged) {
-      if (val == null) continue;
-      if (Array.isArray(val)) {
-        if (val.length > 0) lines.push(`${name}: ${val.join(", ")}`);
-      } else if (typeof val === "object") {
-        const checked = Object.entries(val)
-          .filter(([, v]) => Boolean(v))
-          .map(([k]) => k);
-        if (checked.length > 0) lines.push(`${name}: ${checked.join(", ")}`);
-      } else {
-        const s = String(val).trim();
-        if (s.length > 0) lines.push(`${name}: ${s}`);
-      }
-    }
-    return { label: buttonLabel || meta?.label || header, message: lines.join("\n") };
-  }
-
-  autoStageForm(pageId, formKey) {
+  // Forms always overwrite their staged entry (never toggle off): field edits
+  // keep the current button header, and clicking a form button sets that header.
+  stageForm(pageId, formKey, buttonLabel, buttonMessage) {
     const page = this.pages.get(pageId);
     if (!page || page.sentMap.has(formKey)) return;
     const control = page.analysis.controls.find((c) => c.key === formKey);
     if (!control) return;
-    const { label, message } = this.buildFormPayload(page, formKey);
-    page.staged.set(formKey, { control, label, message });
+    const prev = page.staged.get(formKey);
+    const meta = page.analysis?.formMeta?.get(formKey);
+    const { label, message } = buildFormPayload(
+      meta,
+      page.formValues.get(formKey),
+      buttonLabel ?? prev?.buttonLabel,
+      buttonMessage ?? prev?.buttonMessage
+    );
+    page.staged.set(formKey, {
+      control,
+      label,
+      message,
+      buttonLabel: buttonLabel ?? prev?.buttonLabel ?? null,
+      buttonMessage: buttonMessage ?? prev?.buttonMessage ?? null,
+    });
     page.lastSendError = null;
+    this.notifyAll();
   }
 
-  getFieldState(page, formKey, fieldName) {
-    return page?.fieldStates?.get(`${formKey}::${fieldName}`) ?? null;
-  }
-
-  async submitForm(pageId, formKey, buttonLabel, buttonMessage, cx) {
-    const page = this.pages.get(pageId);
-    if (!page) return;
-    const { label, message } = this.buildFormPayload(page, formKey, buttonLabel, buttonMessage);
-    await this.handleControlAnswer(pageId, formKey, label, message, cx);
-  }
-
-  formatAnswers(items, note = "") {
-    const cleanNote = String(note ?? "").trim();
-    const hasItems = Array.isArray(items) && items.length > 0;
-    if (!hasItems && !cleanNote) return "";
-    const parts = ["[herdr-inbox dashboard]"];
-    if (hasItems) {
-      const body =
-        items.length === 1
-          ? items[0].message
-          : items.map((it, idx) => `${idx + 1}. ${it.message}`).join("\n");
-      parts.push(body);
-    }
-    if (cleanNote) {
-      if (hasItems) {
-        parts.push("", `Additional context / questions:\n${cleanNote}`);
-      } else {
-        parts.push(cleanNote);
-      }
-    }
-    return parts.join("\n");
+  submitForm(pageId, formKey, buttonLabel, buttonMessage) {
+    this.stageForm(pageId, formKey, buttonLabel, buttonMessage);
   }
 
   formatStagedAnswers(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return "";
-    return this.formatAnswers([...page.staged.values()], page.composerNote);
+    return formatAnswers([...page.staged.values()], page.composerNote);
   }
 
   setComposerNote(pageId, text) {
     const page = this.pages.get(pageId);
     if (!page) return;
     page.composerNote = String(text ?? "");
+    this.notifyAll();
+  }
+
+  unstage(pageId, controlKey) {
+    const page = this.pages.get(pageId);
+    if (!page || !page.staged.has(controlKey)) return;
+    page.staged.delete(controlKey);
+    this.notifyAll();
+  }
+
+  clearStaged(pageId) {
+    const page = this.pages.get(pageId);
+    if (!page) return;
+    page.staged.clear();
     this.notifyAll();
   }
 
@@ -1360,16 +1018,13 @@ class InboxCoordinator {
     this.notifyAll();
   }
 
-  async handleControlAnswer(pageId, controlKey, label, message) {
+  // Buttons toggle on repeat click of the same option.
+  handleControlAnswer(pageId, controlKey, label, message) {
     const page = this.pages.get(pageId);
-    if (!page) return;
-    if (page.sentMap.has(controlKey)) return;
-
+    if (!page || page.sentMap.has(controlKey)) return;
     const control = page.analysis.controls.find((c) => c.key === controlKey);
     if (!control) return;
 
-    // Always stage clicks so the user can combine answers with notes/questions
-    // in the bottom composer before clicking Send (or Copy).
     const existing = page.staged.get(controlKey);
     if (existing && existing.message === message) {
       page.staged.delete(controlKey);
@@ -1385,14 +1040,7 @@ class InboxCoordinator {
     if (!page) return;
     const items = [...page.staged.values()];
     const note = String(page.composerNote ?? "").trim();
-    if (items.length === 0 && !note) return;
-    await this.sendBatch(pageId, items, cx, note);
-  }
-
-  async sendBatch(pageId, items, cx, note = "") {
-    const page = this.pages.get(pageId);
-    if (!page) return;
-    const combinedText = this.formatAnswers(items, note);
+    const combinedText = formatAnswers(items, note);
     if (!combinedText) return;
 
     const res = await this.deliver(page, combinedText, cx);
@@ -1592,14 +1240,6 @@ class InboxCoordinator {
         }
       });
     }
-  }
-
-  isSplitBesideAgent(page) {
-    if (!page?.ownPane) return false;
-    const all = panes() ?? [];
-    const agentPane = all.find((p) => p.pane === page.ownPane);
-    if (!agentPane) return false;
-    return all.some((p) => p.tab === agentPane.tab && p.mod === "herdr-inbox");
   }
 
   // Return pages grouped by space, ordered: waiting (stopped before working) first.

@@ -1,6 +1,6 @@
 # herdr-inbox
 
-A Herdr mod that renders live, agent-designed OpenUI Lang dashboards inside Herdr and delivers the person's clicks and form submissions back to each agent via `hc send`. Every coding agent in a local Herdr terminal can maintain one page by dropping small patch files; an Inbox lists every page grouped by Herdr space with waiting pages marked first, and clicking a card opens the full page as a tab in that agent's space (or in a floating window on Herdr's default layout).
+A Herdr mod that renders live, agent-designed OpenUI Lang dashboards inside Herdr and delivers the person's staged clicks, form edits, and composer notes back to each agent by pasting into its terminal without pressing Enter and jumping to the agent. Every coding agent in a local Herdr terminal can maintain one page by dropping small patch files; an Inbox lists every page grouped by Herdr space with waiting pages marked first, and clicking a card focuses the open page or splits it beside the agent (with a right-click menu and header icons to swap between split, tab, and floating pop-out window).
 
 ![herdr-inbox](preview.png)
 
@@ -13,14 +13,14 @@ A Herdr mod that renders live, agent-designed OpenUI Lang dashboards inside Herd
 ## How it behaves
 
 - **Agent statuses:** `blocked` (controls disabled with `"The agent is on a dialog"` notice), `done` / `idle` (controls active; if idle ≥ 30m, shows an amber notice and prepends a one-line idle-gap note to the sent text), `working` (controls active; answers enter the agent's input queue), `ended` (controls and live queries off; page stays under `Earlier` up to 20 per space; revives automatically if an agent restarts in the same shell terminal).
-- **Waiting & answer state:** A `Buttons` group, standalone non-`OpenUrl` `Button`, or `Form` counts as one control, keyed by `(statementId, place, hash(statementSource))`. On a page with 1 live control, clicking/submitting sends immediately via `hc send`. On a page with >1 live controls, clicking/submitting stages the answer locally so the person can answer everything and send once. Answering marks the control `sent` (persisted in `answers.jsonl`) until the agent patches that statement.
+- **Waiting & answer state:** A `Buttons` group, standalone non-`OpenUrl` `Button`, or `Form` counts as one control, keyed by `(statementId, place, hash(statementSource))`. Clicking buttons or editing form fields stages the answer into the floating bottom composer (`X / Y answered` progress + removable chips), where the person can also type additional context or follow-up questions (`Enter` adds a newline). Clicking **Send** prefixes the bundle with `[herdr-inbox dashboard]`, pastes it into the agent's terminal without pressing Enter (`agent.focus` + `terminal.paste`), and marks the controls `sent` in `answers.jsonl` until the agent patches their statements.
 - **Patches & highlights:** `watchFolder` on `<appHome>/data/pages` merges new `.oui` files in filename order with `mergeStatements`, validates with `createParser` rejecting `meta.errors`, `meta.unresolved`, or missing `root` (retrying once after `150ms` for half-written files), writes `page.oui`, deletes the patch, and highlights added/modified statements with an accent border/tint for `2.5s`. Bad patches move to `rejected/` and write `error.txt` with parser errors and component signatures.
 - **Navigation:** Clicking a sidebar card opens or focuses a tab named `Page: <agent> (<terminal>)` in that agent's space (`tab.new` / `tab.select`). `Go to agent ↗` runs `agent.focus { terminal }`. Command palette entry `"Inbox: open this space's pages"` runs `mod.open { name: "herdr-inbox" }`.
 
 ## Built from
 
-- **Mod folder:** `mods/herdr-inbox/` (`mod.json`, `main.js`, `coordinator.js`, `renderer.js`, `library.js`, `lang-core.js`, `SKILL.md`, `icons/inbox.svg`). Ships no layout of its own.
-- **Props roles:** `{ mode: "sidebar" }`, `{ mode: "page", page: "<pageId>", split?: true }`, or no mode (floating window overlay).
+- **Mod folder:** `mods/herdr-inbox/` (`mod.json`, `main.js`, `coordinator.js`, `core.js`, `renderer.js`, `library.js`, `ui-tokens.js`, `lang-core.js`, `config.json`, `SKILL.md`, `reference/*.md`, `icons/*.svg`). Ships no layout of its own.
+- **Props roles:** `{ mode: "sidebar" }`, `{ mode: "page", page: "<pageId>", split?: true, popout?: true }`, `{ mode: "menu", page: "<pageId>" }`, or no mode (floating window overlay).
 - **Herdr APIs:** `appHome`, `checking`, `exec`, `hc`, `machines`, `panes`, `props`, `readTextFile`, `run`, `spaces`, `terminals`, `theme`, `watchFolder`, `window`, `closeOverlay`, `fs/promises`, plus `gpui-base` (`InputState`, `Input`, `TextareaState`, `Textarea`, `TextView`).
 - **Bundled runtime:** `@openuidev/lang-core@1.3.0` + `zod@4.4.3` bundled to `lang-core.js` with a per-view `setInterval`/`clearInterval` adapter bound to `cx.timer.every`.
 - **Read-only live tools:** `git_status` (`git --no-optional-locks status --porcelain=v2 --branch`), `git_diff_stat` (`git --no-optional-locks diff --numstat`), and `agents` (from `terminals()`).
@@ -28,7 +28,7 @@ A Herdr mod that renders live, agent-designed OpenUI Lang dashboards inside Herd
 
 ## Watch out
 
-- `InputState.new` and `TextareaState.new` throw if called inside `render()`; the coordinator pre-creates and caches them in `syncPageFolder()` outside `render()`.
+- `InputState.new` and `TextareaState.new` throw if called inside `render()` and are released when their owning view closes; each `HerdrInbox` view owns its own text-editor handles (`this.textStates`) created in `init()` / `cx.spawn()`, while `coordinator` owns only plain values.
 - When `HERDR_APP_HOME` lies outside `$HOME` (e.g. `/var/tmp` sandboxes), `fs.readFile`/`fs.readdir` are rejected by `read_roots`; always read via `herdr.readTextFile` and fall back to `exec("ls", ["-1", dir])` for directory listing.
 - Sub-agents have no pane and are omitted from `agents()`; always derive live agents and spaces from `terminals()` with a `parent` walk, skipping remote `<machine>/` addresses.
 - `lang-core`'s `runtime.render()` returns `{ tree, view }` (read `out.tree.root`, not `out.root`), and dangling references appear in `meta.unresolved`, not `meta.errors`.
@@ -38,6 +38,6 @@ A Herdr mod that renders live, agent-designed OpenUI Lang dashboards inside Herd
 
 - `WAYLAND_DISPLAY="" xvfb-run -a herdr-app check mods/herdr-inbox` exits 0.
 - Dropping a `.oui` patch file into `<appHome>/data/pages/<tid>/patches/` merges into `page.oui`, renders in the sidebar and page tab without reloading the mod, and highlights the changed statement.
-- Clicking a button or submitting a form delivers the formatted answer to a live agent terminal via `hc send`, marks the control `sent` in `answers.jsonl`, and stages answers when a page has >1 live controls.
+- Clicking buttons / editing forms stages answers into the floating composer, and clicking **Send** pastes the `[herdr-inbox dashboard]` bundle into the agent terminal without pressing Enter, focuses the agent, and records the answers in `answers.jsonl`.
 - A live `Query("git_diff_stat", {}, { files: [] }, 5)` populates a `Table` with real changed files from the terminal's git repo and pauses refresh when the window is hidden.
 - A bad patch (syntax error or dangling reference) leaves `page.oui` unchanged, moves the file to `rejected/`, and writes `error.txt`.

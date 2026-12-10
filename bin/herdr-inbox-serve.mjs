@@ -13,6 +13,13 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { createOpenUI } from "../mods/herdr-inbox/lang-core.js";
 import { COMPONENT_SIGNATURES, createInboxLibrary } from "../mods/herdr-inbox/library.js";
+import {
+  analyzeControls,
+  applyPatches,
+  isSafeName,
+  parseAnswersJsonl,
+  serializeFormMeta,
+} from "../mods/herdr-inbox/core.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -53,156 +60,6 @@ function defaultPagesDir() {
   return path.join(os.homedir(), ".herdr-inbox", "pages");
 }
 
-function isSafeName(name) {
-  return (
-    typeof name === "string" &&
-    name.length > 0 &&
-    !name.includes("/") &&
-    !name.includes("\\") &&
-    !name.includes("..") &&
-    !name.startsWith(".") &&
-    !name.startsWith("_")
-  );
-}
-
-function fnv1a(str) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16).padStart(8, "0");
-}
-
-function splitStatementSources(source) {
-  const map = new Map();
-  if (!source) return map;
-  let curName = null;
-  let curLines = [];
-  const flush = () => {
-    if (curName) map.set(curName, curLines.join("\n").trim());
-  };
-  for (const line of source.split("\n")) {
-    const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=/);
-    if (m) {
-      flush();
-      curName = m[1];
-      curLines = [line];
-    } else if (curName) {
-      curLines.push(line);
-    }
-  }
-  flush();
-  return map;
-}
-
-function extractButtonAction(node) {
-  const label = String(node?.props?.label ?? "Click");
-  const action = node?.props?.action;
-  if (!action || typeof action !== "object") {
-    return { kind: "to_assistant", label, message: label };
-  }
-  const name = action.name ?? action.type ?? "";
-  if (name === "OpenUrl" || name === "open_url") {
-    const url = String(
-      action.mappedProps?.url?.v ?? action.params?.url ?? action.args?.[0]?.v ?? ""
-    );
-    return { kind: "open_url", label, url };
-  }
-  const message = String(
-    action.mappedProps?.message?.v ??
-      action.params?.message ??
-      action.args?.[0]?.v ??
-      label
-  );
-  return { kind: "to_assistant", label, message };
-}
-
-function isOpenUrlButton(node) {
-  return node?.typeName === "Button" && extractButtonAction(node).kind === "open_url";
-}
-
-function annotateControls(root, sourceText) {
-  const stmtSources = splitStatementSources(sourceText);
-  const stmtHashes = new Map();
-  for (const [name, src] of stmtSources) stmtHashes.set(name, fnv1a(src));
-
-  const controls = [];
-  const perStmtCount = new Map();
-
-  function nextKey(stmtId) {
-    const stmt = stmtId || "root";
-    const place = perStmtCount.get(stmt) ?? 0;
-    perStmtCount.set(stmt, place + 1);
-    const hash = stmtHashes.get(stmt) ?? fnv1a(sourceText || "");
-    return { key: `${stmt}#${place}@${hash}`, statement: stmt, place, hash };
-  }
-
-  function walk(node, enclosingStmt, insideButtons) {
-    if (!node || typeof node !== "object") return;
-    const stmt = node.statementId || enclosingStmt;
-
-    if (node.typeName === "Buttons") {
-      const btns = Array.isArray(node.props?.buttons) ? node.props.buttons : [];
-      const interactive = btns.filter((b) => b && !isOpenUrlButton(b));
-      if (interactive.length > 0) {
-        const ctrl = { ...nextKey(stmt), kind: "buttons" };
-        controls.push(ctrl);
-        node._ctrlKey = ctrl.key;
-        for (const b of interactive) b._ctrlKey = ctrl.key;
-      }
-      return;
-    }
-    if (node.typeName === "Button" && !insideButtons) {
-      if (!isOpenUrlButton(node)) {
-        const ctrl = { ...nextKey(stmt), kind: "button" };
-        controls.push(ctrl);
-        node._ctrlKey = ctrl.key;
-      }
-      return;
-    }
-    if (node.typeName === "Form") {
-      const ctrl = { ...nextKey(stmt), kind: "form" };
-      controls.push(ctrl);
-      node._ctrlKey = ctrl.key;
-      return;
-    }
-    const props = node.props;
-    if (!props || typeof props !== "object") return;
-    for (const val of Object.values(props)) {
-      if (Array.isArray(val)) {
-        for (const item of val) walk(item, stmt, insideButtons);
-      } else if (val && typeof val === "object" && val.type === "element") {
-        walk(val, stmt, insideButtons);
-      }
-    }
-  }
-
-  if (root) walk(root, "root", false);
-  return controls;
-}
-
-function buildErrorReport(patchName, parsed) {
-  const lines = [`Patch "${patchName}" was rejected. Your previous page is unchanged.`, ""];
-  const errs = parsed?.meta?.errors ?? [];
-  const unresolved = parsed?.meta?.unresolved ?? [];
-  if (!parsed?.root) {
-    lines.push("- Missing `root` statement (every page must define `root = Stack([...])`).");
-  }
-  for (const e of errs) {
-    const loc = e.line != null ? ` (line ${e.line})` : "";
-    lines.push(`- ${e.code ?? "error"}${loc}: ${e.message ?? String(e)}`);
-    if (e.component && COMPONENT_SIGNATURES[e.component]) {
-      lines.push(`  Signature: ${COMPONENT_SIGNATURES[e.component]}`);
-    }
-  }
-  if (unresolved.length > 0) {
-    lines.push(`- Unresolved references: ${unresolved.join(", ")}`);
-    lines.push("  Declare referenced names in the patch (parent before child), or remove them from their parent.");
-  }
-  return lines.join("\n") + "\n";
-}
-
 async function readTextSafe(p) {
   try {
     return await fsp.readFile(p, "utf8");
@@ -210,6 +67,21 @@ async function readTextSafe(p) {
     return null;
   }
 }
+
+const NODE_PATCH_IO = {
+  readText: readTextSafe,
+  async writeText(p, text) {
+    await fsp.mkdir(path.dirname(p), { recursive: true });
+    await fsp.writeFile(p, text, "utf8");
+  },
+  async unlink(p) {
+    await fsp.rm(p, { force: true });
+  },
+  async rename(from, to) {
+    await fsp.mkdir(path.dirname(to), { recursive: true });
+    await fsp.rename(from, to);
+  },
+};
 
 class StandaloneStore {
   constructor(pagesDir) {
@@ -228,26 +100,6 @@ class StandaloneStore {
     this.parser = this.ui.createParser(library.toJSONSchema(), "Stack");
     this.syncing = false;
     this.queued = false;
-  }
-
-  tryMergeAndParse(currentSource, patchText) {
-    try {
-      const merged = currentSource
-        ? this.ui.mergeStatements(currentSource, patchText)
-        : patchText;
-      const parsed = this.parser.parse(merged);
-      const errs = parsed?.meta?.errors ?? [];
-      const unresolved = parsed?.meta?.unresolved ?? [];
-      if (parsed?.root && errs.length === 0 && unresolved.length === 0) {
-        return { ok: true, merged, parsed };
-      }
-      return { ok: false, merged, parsed };
-    } catch (e) {
-      return {
-        ok: false,
-        parsed: { root: null, meta: { errors: [{ code: "exception", message: String(e) }], unresolved: [] } },
-      };
-    }
   }
 
   async sync() {
@@ -315,29 +167,20 @@ class StandaloneStore {
         .sort();
     } catch {}
 
+    const patchRes = await applyPatches(dir, currentSource, errorText, patchFiles, NODE_PATCH_IO, {
+      ui: this.ui,
+      parser: this.parser,
+      componentSignatures: COMPONENT_SIGNATURES,
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    });
+    currentSource = patchRes.source;
+    errorText = patchRes.errorText;
+    const appliedAny = patchRes.appliedAny;
+    const changedFiles = appliedAny || patchRes.rejectedAny;
     let metaDirty = !metaRaw;
-    let appliedAny = false;
-    for (const fname of patchFiles) {
-      const ppath = path.join(patchDir, fname);
-      const patchText = await readTextSafe(ppath);
-      if (!patchText || !patchText.trim()) continue;
-      const res = this.tryMergeAndParse(currentSource, patchText);
-      if (res.ok) {
-        currentSource = res.merged;
-        await fsp.writeFile(path.join(dir, "page.oui"), currentSource, "utf8");
-        await fsp.rm(path.join(dir, "error.txt"), { force: true });
-        await fsp.rm(ppath, { force: true });
-        errorText = null;
-        appliedAny = true;
-        meta.updated_at = Date.now();
-        metaDirty = true;
-      } else {
-        errorText = buildErrorReport(fname, res.parsed);
-        await fsp.writeFile(path.join(dir, "error.txt"), errorText, "utf8");
-        await fsp.mkdir(path.join(dir, "rejected"), { recursive: true });
-        await fsp.rename(ppath, path.join(dir, "rejected", fname));
-        appliedAny = true;
-      }
+    if (appliedAny) {
+      meta.updated_at = Date.now();
+      metaDirty = true;
     }
 
     if (metaDirty) {
@@ -345,30 +188,23 @@ class StandaloneStore {
     }
 
     const prev = this.pages.get(pageId);
-    if (!appliedAny && prev && prev.source === currentSource && prev.errorText === errorText) {
+    if (!changedFiles && prev && prev.source === currentSource && prev.errorText === errorText) {
       return false;
     }
 
     let parsed = null;
     let controls = [];
+    let formMeta = {};
     if (currentSource) {
       parsed = this.parser.parse(currentSource);
-      controls = annotateControls(parsed.root, currentSource);
+      const analysis = analyzeControls(parsed.root, currentSource, { annotate: true });
+      controls = analysis.controls;
+      formMeta = serializeFormMeta(analysis.formMeta);
     }
 
-    const sentKeys = [];
-    const ansRaw = await readTextSafe(path.join(dir, "answers.jsonl"));
-    if (ansRaw) {
-      for (const line of ansRaw.split("\n")) {
-        if (!line.trim()) continue;
-        try {
-          const e = JSON.parse(line);
-          sentKeys.push(`${e.statement}#${e.place}@${e.hash}`);
-        } catch {}
-      }
-    }
-    const sentSet = new Set(sentKeys);
-    const waitingCount = controls.filter((c) => !sentSet.has(c.key)).length;
+    const sentMap = parseAnswersJsonl(await readTextSafe(path.join(dir, "answers.jsonl")));
+    const sentKeys = [...sentMap.keys()];
+    const waitingCount = controls.filter((c) => !sentMap.has(c.key)).length;
 
     this.pages.set(pageId, {
       pageId,
@@ -379,6 +215,7 @@ class StandaloneStore {
       source: currentSource,
       root: parsed?.root ?? null,
       controls,
+      formMeta,
       sentKeys,
       waitingCount,
       errorText,
@@ -611,7 +448,8 @@ const INDEX_HTML = `<!doctype html>
     </div>
   </main>
 </div>
-<script>
+<script type="module">
+import { buildFormPayload, extractButtonAction as extractBtn, formatAnswers, formatDuration } from "/core.js";
 const PALETTE = ["#2563eb","#16a34a","#d97706","#dc2626","#7c3aed","#0891b2"];
 let data = { pages: [], pagesDir: "", manualPath: "" };
 let selectedId = null;
@@ -621,12 +459,7 @@ const formState = new Map();    // pageId::formKey -> Map(name, val)
 const tabState = new Map();     // tabId -> index
 
 function ageStr(ms) {
-  if (!ms) return "";
-  const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-  if (s < 60) return "<1m";
-  if (s < 3600) return Math.floor(s / 60) + "m";
-  if (s < 86400) return Math.floor(s / 3600) + "h";
-  return Math.floor(s / 86400) + "d";
+  return ms ? formatDuration(Math.max(0, Date.now() - ms), { subMinute: "<1m" }) : "";
 }
 
 function getStaged(pageId) {
@@ -641,21 +474,7 @@ function getFormMap(pageId, formKey) {
 }
 
 function formatStaged(pageId) {
-  const items = [...getStaged(pageId).values()];
-  const note = String(noteByPage.get(pageId) || "").trim();
-  if (!items.length && !note) return "";
-  const parts = ["[herdr-inbox dashboard]"];
-  if (items.length) {
-    const body = items.length === 1
-      ? items[0].message
-      : items.map((it, i) => (i + 1) + ". " + it.message).join("\\n");
-    parts.push(body);
-  }
-  if (note) {
-    if (items.length) parts.push("", "Additional context / questions:\\n" + note);
-    else parts.push(note);
-  }
-  return parts.join("\\n");
+  return formatAnswers([...getStaged(pageId).values()], noteByPage.get(pageId) || "");
 }
 
 async function copyText(text) {
@@ -673,25 +492,12 @@ async function copyText(text) {
   }
 }
 
-function stageAnswer(pageId, ctrlKey, label, message) {
+function stageAnswer(pageId, ctrlKey, label, message, { toggle = true } = {}) {
   const m = getStaged(pageId);
   const cur = m.get(ctrlKey);
-  if (cur && cur.message === message) m.delete(ctrlKey);
+  if (toggle && cur && cur.message === message) m.delete(ctrlKey);
   else m.set(ctrlKey, { label, message });
   render();
-}
-
-function extractBtn(node) {
-  const label = String(node?.props?.label ?? "Click");
-  const act = node?.props?.action;
-  if (!act || typeof act !== "object") return { kind: "to_assistant", label, message: label };
-  const name = act.name ?? act.type ?? "";
-  if (name === "OpenUrl" || name === "open_url") {
-    const url = String(act.mappedProps?.url?.v ?? act.params?.url ?? act.args?.[0]?.v ?? "");
-    return { kind: "open_url", label, url };
-  }
-  const message = String(act.mappedProps?.message?.v ?? act.params?.message ?? act.args?.[0]?.v ?? label);
-  return { kind: "to_assistant", label, message };
 }
 
 function el(tag, cls, text) {
@@ -1000,15 +806,9 @@ function renderNode(node, page, ctx = {}) {
     const fmap = getFormMap(page.pageId, fkey);
     const wrap = el("div", "stack");
     const submit = (act) => {
-      const lines = [act.message || act.label];
-      for (const [k, v] of fmap) {
-        if (Array.isArray(v)) { if (v.length) lines.push(k + ": " + v.join(", ")); }
-        else if (v && typeof v === "object") {
-          const ks = Object.entries(v).filter(([, on]) => on).map(([kk]) => kk);
-          if (ks.length) lines.push(k + ": " + ks.join(", "));
-        } else if (String(v ?? "").trim()) lines.push(k + ": " + String(v).trim());
-      }
-      stageAnswer(page.pageId, fkey, act.label, lines.join("\\n"));
+      const meta = page.formMeta?.[fkey];
+      const { label, message } = buildFormPayload(meta, fmap, act.label, act.message);
+      stageAnswer(page.pageId, fkey, label, message, { toggle: false });
     };
     for (const c of p.fields || []) wrap.appendChild(renderNode(c, page, { formKey: fkey, fmap }));
     if (p.buttons) wrap.appendChild(renderNode(p.buttons, page, { ctrlKey: fkey, onFormSubmit: submit }));
@@ -1263,8 +1063,14 @@ schema as the Herdr mod, and serves a live browser dashboard with "Copy answers"
   } catch {}
   const poll = setInterval(() => store.sync(), 1500);
 
+  const coreSource = fs.readFileSync(path.join(MOD_DIR, "core.js"), "utf8");
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || "/", `http://${opts.host}`);
+    if (url.pathname === "/core.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(coreSource);
+      return;
+    }
     if (url.pathname === "/api/pages") {
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
       res.end(JSON.stringify(store.snapshot()));

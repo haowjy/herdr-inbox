@@ -1661,45 +1661,9 @@ export function renderOpenUIPage(page, opts = {}) {
         break;
       }
 
-      case "Input": {
-        const fieldName = String(p.name ?? keyId);
-        const formKey = activeFormKey || keyId;
-        if (!interactive) {
-          rendered = div()
-            .w_full()
-            .px(8)
-            .py(4)
-            .rounded(RADIUS.md)
-            .bg(canvasBg)
-            .border_1()
-            .border_color(inputBorder)
-            .text_size(COMPACT_TYPE.xs)
-            .text_color(t.dim)
-            .child(String(p.placeholder ?? ""));
-          break;
-        }
-        const state = coordinator.getFieldState(page, formKey, fieldName);
-        if (!state) {
-          rendered = div().text_size(TYPE.sm).text_color(t.muted).child(String(p.placeholder ?? ""));
-          break;
-        }
-        rendered = div()
-          .w_full()
-          .min_w(0)
-          .px(10)
-          .py(7)
-          .rounded(RADIUS.md)
-          .bg(canvasBg)
-          .border_1()
-          .border_color(inputBorder)
-          .text_size(TYPE.md)
-          .text_color(t.foreground)
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .child(Input.new(state).text_size(TYPE.md).text_color(t.foreground));
-        break;
-      }
-
+      case "Input":
       case "TextArea": {
+        const isArea = node.typeName === "TextArea";
         const fieldName = String(p.name ?? keyId);
         const formKey = activeFormKey || keyId;
         if (!interactive) {
@@ -1716,11 +1680,19 @@ export function renderOpenUIPage(page, opts = {}) {
             .child(String(p.placeholder ?? ""));
           break;
         }
-        const state = coordinator.getFieldState(page, formKey, fieldName);
+        const state = opts.getTextState?.(formKey, fieldName, {
+          kind: isArea ? "textarea" : "input",
+          placeholder: p.placeholder ?? "",
+          value: p.value ?? "",
+          rows: p.rows ?? 3,
+        });
         if (!state) {
           rendered = div().text_size(TYPE.sm).text_color(t.muted).child(String(p.placeholder ?? ""));
           break;
         }
+        const widget = isArea
+          ? Textarea.new(state).text_size(TYPE.sm).text_color(t.foreground)
+          : Input.new(state).text_size(TYPE.sm).text_color(t.foreground);
         rendered = div()
           .w_full()
           .min_w(0)
@@ -1730,10 +1702,10 @@ export function renderOpenUIPage(page, opts = {}) {
           .bg(canvasBg)
           .border_1()
           .border_color(inputBorder)
-          .text_size(TYPE.md)
+          .text_size(TYPE.sm)
           .text_color(t.foreground)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .child(Textarea.new(state).text_size(TYPE.md).text_color(t.foreground));
+          .child(widget);
         break;
       }
 
@@ -1871,13 +1843,12 @@ function renderFormButtons(buttonsNode, keyId, ctx) {
       btns.map((b, i) =>
         renderButton(b, `${keyId}-fb${i}`, {
           ...ctx,
-          onPress: (act, cx) => {
+          onPress: (act) => {
             coordinator.submitForm(
               ctx.page.pageId,
               ctx.ctrlKey,
               act.label,
-              act.message,
-              cx
+              act.message
             );
           },
         })
@@ -1985,7 +1956,7 @@ function renderButton(node, btnId, ctx) {
           return;
         }
         if (!ctrlKey) return;
-        coordinator.handleControlAnswer(page.pageId, ctrlKey, act.label, act.message, cx);
+        coordinator.handleControlAnswer(page.pageId, ctrlKey, act.label, act.message);
       });
   }
 

@@ -1,0 +1,397 @@
+// Pure-JS shared store core for herdr-inbox (zero Herdr or Node imports).
+// Used by the Herdr mod (coordinator.js), the standalone server
+// (bin/herdr-inbox-serve.mjs), and the standalone browser UI (/core.js).
+
+export function isSafeName(name) {
+  return (
+    typeof name === "string" &&
+    name.length > 0 &&
+    !name.includes("/") &&
+    !name.includes("\\") &&
+    !name.includes("..") &&
+    !name.startsWith(".") &&
+    !name.startsWith("_")
+  );
+}
+
+export function fnv1a(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+export function formatDuration(ms, { subMinute = "s" } = {}) {
+  if (ms == null || ms < 0) return "";
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return subMinute === "<1m" ? "<1m" : `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h`;
+  return `${Math.floor(h / 24)}d`;
+}
+
+// Extract top-level `name = ...` statement source slices from merged page.oui
+// so we can hash each statement's source for control versioning.
+export function splitStatementSources(source) {
+  const map = new Map();
+  if (!source) return map;
+  let curName = null;
+  let curLines = [];
+  const flush = () => {
+    if (curName) map.set(curName, curLines.join("\n").trim());
+  };
+  for (const line of source.split("\n")) {
+    const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+    if (m) {
+      flush();
+      curName = m[1];
+      curLines = [line];
+    } else if (curName) {
+      curLines.push(line);
+    }
+  }
+  flush();
+  return map;
+}
+
+export function extractButtonAction(node) {
+  const label = String(node?.props?.label ?? "Click");
+  const action = node?.props?.action;
+  if (!action || typeof action !== "object") {
+    return { kind: "to_assistant", label, message: label };
+  }
+  const name = action.name ?? action.type ?? "";
+  if (name === "OpenUrl" || name === "open_url") {
+    const url = String(
+      action.mappedProps?.url?.v ??
+        action.params?.url ??
+        action.args?.[0]?.v ??
+        ""
+    );
+    return { kind: "open_url", label, url };
+  }
+  const message = String(
+    action.mappedProps?.message?.v ??
+      action.params?.message ??
+      action.args?.[0]?.v ??
+      label
+  );
+  return { kind: "to_assistant", label, message };
+}
+
+export function isOpenUrlButton(node) {
+  return node?.typeName === "Button" && extractButtonAction(node).kind === "open_url";
+}
+
+// Walk the parsed AST to assign deterministic control keys (`stmt#place@hash`)
+// and collect Form metadata + default field values.
+export function analyzeControls(root, sourceText, { annotate = false } = {}) {
+  const stmtSources = splitStatementSources(sourceText);
+  const stmtHashes = new Map();
+  for (const [name, src] of stmtSources) stmtHashes.set(name, fnv1a(src));
+
+  const controls = [];
+  const nodeToControlKey = new WeakMap();
+  const formMeta = new Map(); // formKey -> { label, message, defaults: Map }
+  const perStmtCount = new Map();
+
+  function nextKey(stmtId) {
+    const stmt = stmtId || "root";
+    const place = perStmtCount.get(stmt) ?? 0;
+    perStmtCount.set(stmt, place + 1);
+    const hash = stmtHashes.get(stmt) ?? fnv1a(sourceText || "");
+    return { key: `${stmt}#${place}@${hash}`, statement: stmt, place, hash };
+  }
+
+  function collectDefaults(node, defaults) {
+    if (!node || typeof node !== "object") return;
+    const p = node.props ?? {};
+    if (node.typeName === "Input" || node.typeName === "TextArea") {
+      const fieldName = String(p.name ?? "");
+      if (fieldName && p.value != null && String(p.value).trim()) {
+        defaults.set(fieldName, String(p.value));
+      }
+      return;
+    }
+    if (
+      node.typeName === "OptionCards" ||
+      node.typeName === "RadioGroup" ||
+      node.typeName === "Select"
+    ) {
+      const fieldName = String(p.name ?? "");
+      const defVal = p.defaultValue ?? p.value;
+      if (fieldName && defVal != null && defVal !== "") {
+        defaults.set(fieldName, defVal);
+      }
+      return;
+    }
+    if (node.typeName === "CheckBoxGroup" || node.typeName === "SwitchGroup") {
+      const fieldName = String(p.name ?? "");
+      if (fieldName && Array.isArray(p.items)) {
+        const obj = {};
+        let any = false;
+        for (const it of p.items) {
+          const ip = it?.props ?? {};
+          const k = String(ip.name ?? ip.label ?? "");
+          if (k && ip.defaultChecked) {
+            obj[k] = true;
+            any = true;
+          }
+        }
+        if (any) defaults.set(fieldName, obj);
+      }
+      return;
+    }
+    for (const val of Object.values(p)) {
+      if (Array.isArray(val)) {
+        for (const item of val) collectDefaults(item, defaults);
+      } else if (val && typeof val === "object" && val.type === "element") {
+        collectDefaults(val, defaults);
+      }
+    }
+  }
+
+  function walk(node, enclosingStmt, insideButtons) {
+    if (!node || typeof node !== "object") return;
+    const stmt = node.statementId || enclosingStmt;
+
+    if (node.typeName === "Buttons") {
+      const btns = Array.isArray(node.props?.buttons) ? node.props.buttons : [];
+      const interactive = btns.filter((b) => b && !isOpenUrlButton(b));
+      if (interactive.length > 0) {
+        const ctrl = { ...nextKey(stmt), kind: "buttons" };
+        controls.push(ctrl);
+        nodeToControlKey.set(node, ctrl.key);
+        if (annotate) node._ctrlKey = ctrl.key;
+        for (const b of interactive) {
+          nodeToControlKey.set(b, ctrl.key);
+          if (annotate) b._ctrlKey = ctrl.key;
+        }
+      }
+      return;
+    }
+
+    if (node.typeName === "Button" && !insideButtons) {
+      if (!isOpenUrlButton(node)) {
+        const ctrl = { ...nextKey(stmt), kind: "button" };
+        controls.push(ctrl);
+        nodeToControlKey.set(node, ctrl.key);
+        if (annotate) node._ctrlKey = ctrl.key;
+      }
+      return;
+    }
+
+    if (node.typeName === "Form") {
+      const ctrl = { ...nextKey(stmt), kind: "form" };
+      controls.push(ctrl);
+      nodeToControlKey.set(node, ctrl.key);
+      if (annotate) node._ctrlKey = ctrl.key;
+      const defaults = new Map();
+      collectDefaults(node, defaults);
+      const firstBtn = Array.isArray(node.props?.buttons?.props?.buttons)
+        ? node.props.buttons.props.buttons[0]
+        : null;
+      const btnAct = firstBtn ? extractButtonAction(firstBtn) : null;
+      const formName = String(node.props?.name ?? stmt);
+      formMeta.set(ctrl.key, {
+        label: btnAct?.message || btnAct?.label || formName,
+        message: btnAct?.message || btnAct?.label || formName,
+        defaults,
+      });
+      return;
+    }
+
+    const props = node.props;
+    if (!props || typeof props !== "object") return;
+    for (const val of Object.values(props)) {
+      if (Array.isArray(val)) {
+        for (const item of val) walk(item, stmt, insideButtons);
+      } else if (val && typeof val === "object" && val.type === "element") {
+        walk(val, stmt, insideButtons);
+      }
+    }
+  }
+
+  if (root) walk(root, "root", false);
+  return { controls, nodeToControlKey, stmtHashes, formMeta };
+}
+
+export function serializeFormMeta(formMeta) {
+  const out = {};
+  if (!formMeta) return out;
+  for (const [k, v] of formMeta) {
+    out[k] = {
+      label: v.label,
+      message: v.message,
+      defaults: Object.fromEntries(v.defaults ?? []),
+    };
+  }
+  return out;
+}
+
+export function buildErrorReport(patchName, parsed, componentSignatures = {}) {
+  const lines = [`Patch "${patchName}" was rejected. Your previous page is unchanged.`, ""];
+  const errs = parsed?.meta?.errors ?? [];
+  const unresolved = parsed?.meta?.unresolved ?? [];
+  if (!parsed?.root) {
+    lines.push("- Missing `root` statement (every page must define `root = Stack([...])`).");
+  }
+  for (const e of errs) {
+    const loc = e.line != null ? ` (line ${e.line})` : "";
+    lines.push(`- ${e.code ?? "error"}${loc}: ${e.message ?? String(e)}`);
+    if (e.component && componentSignatures[e.component]) {
+      lines.push(`  Signature: ${componentSignatures[e.component]}`);
+    }
+  }
+  if (unresolved.length > 0) {
+    lines.push(`- Unresolved references: ${unresolved.join(", ")}`);
+    lines.push(
+      "  Declare referenced names in the patch (parent before child), or remove them from their parent."
+    );
+  }
+  return lines.join("\n") + "\n";
+}
+
+export function tryMergeAndParse(ui, parser, currentSource, patchText) {
+  try {
+    const merged = currentSource
+      ? ui.mergeStatements(currentSource, patchText)
+      : patchText;
+    const parsed = parser.parse(merged);
+    const errs = parsed?.meta?.errors ?? [];
+    const unresolved = parsed?.meta?.unresolved ?? [];
+    if (parsed?.root && errs.length === 0 && unresolved.length === 0) {
+      return { ok: true, merged, parsed };
+    }
+    return { ok: false, merged, parsed };
+  } catch (e) {
+    return {
+      ok: false,
+      parsed: {
+        root: null,
+        meta: {
+          errors: [{ code: "exception", message: String(e) }],
+          unresolved: [],
+        },
+      },
+    };
+  }
+}
+
+export function parseAnswersJsonl(raw) {
+  const map = new Map();
+  if (!raw) return map;
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const entry = JSON.parse(trimmed);
+      const key = `${entry.statement}#${entry.place}@${entry.hash}`;
+      map.set(key, entry);
+    } catch {}
+  }
+  return map;
+}
+
+export function buildFormPayload(meta, touchedMap, buttonLabel, buttonMessage) {
+  const defaults =
+    meta?.defaults instanceof Map
+      ? meta.defaults
+      : new Map(Object.entries(meta?.defaults ?? {}));
+  const merged = new Map(defaults);
+  if (touchedMap) {
+    const entries =
+      touchedMap instanceof Map ? touchedMap.entries() : Object.entries(touchedMap);
+    for (const [k, v] of entries) merged.set(k, v);
+  }
+  const header = buttonMessage || buttonLabel || meta?.message || meta?.label || "Form";
+  const lines = [header];
+  for (const [name, val] of merged) {
+    if (val == null) continue;
+    if (Array.isArray(val)) {
+      if (val.length > 0) lines.push(`${name}: ${val.join(", ")}`);
+    } else if (typeof val === "object") {
+      const checked = Object.entries(val)
+        .filter(([, v]) => Boolean(v))
+        .map(([k]) => k);
+      if (checked.length > 0) lines.push(`${name}: ${checked.join(", ")}`);
+    } else {
+      const s = String(val).trim();
+      if (s.length > 0) lines.push(`${name}: ${s}`);
+    }
+  }
+  return { label: buttonLabel || meta?.label || header, message: lines.join("\n") };
+}
+
+export function formatAnswers(items, note = "") {
+  const cleanNote = String(note ?? "").trim();
+  const hasItems = Array.isArray(items) && items.length > 0;
+  if (!hasItems && !cleanNote) return "";
+  const parts = ["[herdr-inbox dashboard]"];
+  if (hasItems) {
+    const body =
+      items.length === 1
+        ? items[0].message
+        : items.map((it, idx) => `${idx + 1}. ${it.message}`).join("\n");
+    parts.push(body);
+  }
+  if (cleanNote) {
+    if (hasItems) {
+      parts.push("", `Additional context / questions:\n${cleanNote}`);
+    } else {
+      parts.push(cleanNote);
+    }
+  }
+  return parts.join("\n");
+}
+
+// Shared patch-application loop with injected file I/O.
+export async function applyPatches(
+  dir,
+  currentSource,
+  errorText,
+  patchFiles,
+  io,
+  { ui, parser, componentSignatures, sleep }
+) {
+  let source = currentSource;
+  let err = errorText;
+  let appliedAny = false;
+  let rejectedAny = false;
+
+  for (const fname of patchFiles) {
+    const ppath = `${dir}/patches/${fname}`;
+    let patchText = await io.readText(ppath);
+    if (patchText == null || !patchText.trim()) continue;
+
+    let result = tryMergeAndParse(ui, parser, source, patchText);
+    if (!result.ok && sleep) {
+      await sleep(150);
+      const retryText = await io.readText(ppath);
+      if (retryText != null && retryText !== patchText) {
+        patchText = retryText;
+        result = tryMergeAndParse(ui, parser, source, patchText);
+      }
+    }
+
+    if (result.ok) {
+      source = result.merged;
+      await io.writeText(`${dir}/page.oui`, source);
+      await io.unlink(`${dir}/error.txt`);
+      await io.unlink(ppath);
+      err = null;
+      appliedAny = true;
+    } else {
+      err = buildErrorReport(fname, result.parsed, componentSignatures);
+      await io.writeText(`${dir}/error.txt`, err);
+      await io.rename(ppath, `${dir}/rejected/${fname}`);
+      rejectedAny = true;
+    }
+  }
+
+  return { source, errorText: err, appliedAny, rejectedAny };
+}
