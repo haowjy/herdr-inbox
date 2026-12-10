@@ -1,9 +1,9 @@
 {
-  "name": "herdr-inbox",
+  "name": "openui-dashboard",
   "private": true,
   "type": "module",
   "bin": {
-    "herdr-inbox": "./bin/herdr-inbox-serve.mjs"
+    "openui-dashboard": "./bin/openui-dashboard-serve.mjs"
   },
   "scripts": {
     "bundle": "node scripts/bundle-lang-core.mjs",
@@ -12,7 +12,7 @@
     "config:reset": "node scripts/generate-prompt.mjs --reset-config",
     "build": "npm run bundle && npm run sync:renderer && npm run prompt",
     "test": "node scripts/test-openui-herdr.mjs",
-    "serve": "node bin/herdr-inbox-serve.mjs"
+    "serve": "node bin/openui-dashboard-serve.mjs"
   },
   "dependencies": {
     "@openuidev/lang-core": "1.3.0",

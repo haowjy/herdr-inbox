@@ -375,7 +375,7 @@ class InboxCoordinator {
     } catch {
       this.hasViewerMod = false;
     }
-    const raw = await LOCAL_IO.readText(`${appHome()}/mods/herdr-inbox/config.json`);
+    const raw = await LOCAL_IO.readText(`${appHome()}/mods/openui-dashboard/config.json`);
     if (!raw) return;
     try {
       this.rebuildLibrary(JSON.parse(raw));
@@ -1351,7 +1351,7 @@ class InboxCoordinator {
     const agentPane = allPanes.find((p) => p.pane === page.ownPane);
     if (!agentPane) return null;
     const splitPane = allPanes.find(
-      (p) => p.tab === agentPane.tab && p.mod === "herdr-inbox"
+      (p) => p.tab === agentPane.tab && p.mod === "openui-dashboard"
     );
     return splitPane ? { pane: splitPane.pane, tab: splitPane.tab } : null;
   }
@@ -1363,7 +1363,7 @@ class InboxCoordinator {
     const localTabName = `Page: ${page.agent} (${dirName})`;
     const qualifiedTabName = `Page: ${page.agent} (${page.terminal})`;
     const modTabIds = new Set(
-      allPanes.filter((p) => p.mod === "herdr-inbox").map((p) => p.tab)
+      allPanes.filter((p) => p.mod === "openui-dashboard").map((p) => p.tab)
     );
     for (const s of spaces() ?? []) {
       const sameMachine = (s.machine ?? null) === (page.machine ?? null);
@@ -1373,14 +1373,14 @@ class InboxCoordinator {
           (t.name === qualifiedTabName || (sameMachine && t.name === localTabName))
       );
       if (existing) {
-        const p = allPanes.find((x) => x.tab === existing.id && x.mod === "herdr-inbox");
+        const p = allPanes.find((x) => x.tab === existing.id && x.mod === "openui-dashboard");
         return { pane: p?.pane ?? null, tab: existing.id };
       }
     }
     return null;
   }
 
-  // Find an already-open herdr-inbox pane for this page (split beside agent or standalone tab).
+  // Find an already-open openui-dashboard pane for this page (split beside agent or standalone tab).
   findOpenPagePane(page) {
     return this.findSplitPane(page) ?? this.findStandaloneTab(page);
   }
@@ -1421,9 +1421,9 @@ class InboxCoordinator {
       if (standalone?.tab) run("tab.close", { id: standalone.tab });
     }
     openOverlay({
-      mod: "herdr-inbox",
+      mod: "openui-dashboard",
       kind: "window",
-      key: "herdr-inbox",
+      key: "openui-dashboard",
       keep: true,
       props: { mode: "window", page: pageId },
     });
@@ -1462,7 +1462,7 @@ class InboxCoordinator {
     const qualifiedTabName = `Page: ${page.agent} (${page.terminal})`;
     const tabName = sameMachine ? localTabName : qualifiedTabName;
     const modTabIds = new Set(
-      (panes() ?? []).filter((p) => p.mod === "herdr-inbox").map((p) => p.tab)
+      (panes() ?? []).filter((p) => p.mod === "openui-dashboard").map((p) => p.tab)
     );
     const existing =
       sp?.tabs?.find(
@@ -1477,7 +1477,7 @@ class InboxCoordinator {
     run("tab.new", {
       space: targetSpace,
       name: tabName,
-      mod: "herdr-inbox",
+      mod: "openui-dashboard",
       props: { mode: "page", page: sameMachine ? dirName : pageId },
     });
   }
@@ -1496,7 +1496,7 @@ class InboxCoordinator {
     const agentPane = allPanes.find((p) => p.pane === page.ownPane);
     if (agentPane) {
       const existingSplit = allPanes.find(
-        (p) => p.tab === agentPane.tab && p.mod === "herdr-inbox"
+        (p) => p.tab === agentPane.tab && p.mod === "openui-dashboard"
       );
       if (existingSplit) {
         run("tab.select", { id: agentPane.tab });
@@ -1510,14 +1510,14 @@ class InboxCoordinator {
     run("pane.split", {
       pane: page.ownPane,
       direction: "right",
-      mod: "herdr-inbox",
+      mod: "openui-dashboard",
       props: { mode: "page", page: dirName, split: true },
     });
     if (cx) {
       cx.spawn(async (taskCx) => {
         await taskCx.sleep(200);
         const created = (panes() ?? []).find(
-          (p) => !before.has(p.pane) && p.mod === "herdr-inbox"
+          (p) => !before.has(p.pane) && p.mod === "openui-dashboard"
         );
         if (created) {
           run("pane.focus", { pane: created.pane });

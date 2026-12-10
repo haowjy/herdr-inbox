@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Standalone web fallback for herdr-inbox (no Herdr required).
+// Standalone web fallback for openui-dashboard (no Herdr required).
 // Watches a pages directory, merges/validates .oui OpenUI Lang patches with the
 // exact same @openuidev/lang-core + library.js schema as the Herdr mod, serves a
 // live browser dashboard over SSE, and lets you copy formatted answers back to
@@ -11,7 +11,7 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { createOpenUI } from "../mods/herdr-inbox/lang-core.js";
+import { createOpenUI } from "../mods/openui-dashboard/lang-core.js";
 import { createOpenUIHerdrLibrary } from "../packages/openui-herdr-js/library.js";
 import {
   analyzeControls,
@@ -19,11 +19,11 @@ import {
   isSafeName,
   parseAnswersJsonl,
   serializeFormMeta,
-} from "../mods/herdr-inbox/core.js";
+} from "../mods/openui-dashboard/core.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
-const MOD_DIR = path.join(REPO_ROOT, "mods", "herdr-inbox");
+const MOD_DIR = path.join(REPO_ROOT, "mods", "openui-dashboard");
 const PROMPT_PATH = path.join(MOD_DIR, "openui", "PROMPT.md");
 
 function parseArgs(argv) {
@@ -52,10 +52,10 @@ function parseArgs(argv) {
 }
 
 function defaultPagesDir() {
-  if (process.env.HERDR_INBOX_DIR) {
-    return path.resolve(process.env.HERDR_INBOX_DIR);
+  if (process.env.OPENUI_DASHBOARD_DIR) {
+    return path.resolve(process.env.OPENUI_DASHBOARD_DIR);
   }
-  return path.join(os.homedir(), ".herdr-inbox", "pages");
+  return path.join(os.homedir(), ".openui-dashboard", "pages");
 }
 
 async function readTextSafe(p) {
@@ -259,7 +259,7 @@ const INDEX_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>herdr-inbox — Standalone Dashboard</title>
+<title>openui-dashboard — Standalone Dashboard</title>
 <style>
   :root {
     --bg: #ffffff;
@@ -432,7 +432,7 @@ const INDEX_HTML = `<!doctype html>
 <div class="app">
   <aside class="sidebar">
     <div class="side-hdr">
-      <span>herdr-inbox</span>
+      <span>openui-dashboard</span>
       <span class="badge" id="total-waiting">0</span>
     </div>
     <div class="side-list" id="side-list"></div>
@@ -451,7 +451,7 @@ const INDEX_HTML = `<!doctype html>
       <div class="composer-card">
         <textarea class="composer-ta" id="composer-ta" rows="2" placeholder="Add context, follow-up questions, or a note for this agent…"></textarea>
         <div class="composer-foot">
-          <span class="composer-hint">Enter adds a new line · Copy pastes with [herdr-inbox dashboard]</span>
+          <span class="composer-hint">Enter adds a new line · Copy pastes with [openui-dashboard]</span>
           <div class="btns">
             <button class="btn ghost" id="btn-clear" type="button" style="display:none">Clear</button>
             <button class="btn accent" id="btn-copy" type="button">Copy</button>
@@ -1033,7 +1033,7 @@ function render() {
 
   const page = data.pages.find((p) => p.pageId === selectedId);
   if (!page) {
-    hdr.textContent = "Watching " + (data.pagesDir || "~/.herdr-inbox/pages");
+    hdr.textContent = "Watching " + (data.pagesDir || "~/.openui-dashboard/pages");
     dock.style.display = "none";
     const empty = el("div", "empty");
     empty.appendChild(el("div", "card-hdr-title", "No agent pages yet"));
@@ -1120,10 +1120,10 @@ es.onmessage = () => refresh();
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
-    console.log(`herdr-inbox — standalone web dashboard fallback (no Herdr required)
+    console.log(`openui-dashboard — standalone web dashboard fallback (no Herdr required)
 
-Usage: herdr-inbox [--dir <pages-dir>] [--port <4173>] [--host <127.0.0.1>]
-       herdr-inbox --prompt-path
+Usage: openui-dashboard [--dir <pages-dir>] [--port <4173>] [--host <127.0.0.1>]
+       openui-dashboard --prompt-path
 
 Watches <pages-dir>/<session>/patches/*.oui, parses OpenUI Lang with the same
 schema as the Herdr mod, and serves a live browser dashboard with "Copy answers".
@@ -1187,7 +1187,7 @@ before writing patches, then exits.`);
   server.listen(opts.port, opts.host, () => {
     const addr = server.address();
     const port = typeof addr === "object" && addr ? addr.port : opts.port;
-    console.log(`herdr-inbox standalone server listening on http://${opts.host}:${port}`);
+    console.log(`openui-dashboard standalone server listening on http://${opts.host}:${port}`);
     console.log(`Watching pages: ${pagesDir}`);
     console.log(`Agent prompt: ${PROMPT_PATH}`);
   });

@@ -23,10 +23,10 @@ fi
 
 "$SB" up
 
-# Install current mods/herdr-inbox
-rm -rf "$ROOT/home/mods/herdr-inbox"
+# Install current mods/openui-dashboard
+rm -rf "$ROOT/home/mods/openui-dashboard"
 mkdir -p "$ROOT/home/mods"
-cp -r "$repo/mods/herdr-inbox" "$ROOT/home/mods/herdr-inbox"
+cp -r "$repo/mods/openui-dashboard" "$ROOT/home/mods/openui-dashboard"
 
 # Layout with optional Inbox block in sidebar
 python3 -c '
@@ -49,7 +49,7 @@ def insert(n):
             "id": "inbox",
             "type": "block",
             "hidden": True,
-            "content": { "mod": "herdr-inbox", "props": { "mode": "sidebar" } }
+            "content": { "mod": "openui-dashboard", "props": { "mode": "sidebar" } }
         })
         return True
     return any(insert(c) for c in n.get("children", []))
@@ -82,7 +82,7 @@ sys.stdout.write(f"\x1b]7501;state={state}:app={app}\x1b\\")
 sys.stdout.write(f"\x1b[1;36m{app}\x1b[0m ({tid}) — {role}\n")
 sys.stdout.flush()
 for line in sys.stdin:
-    sys.stdout.write(f"\x1b[1;32m[herdr-inbox] received:\x1b[0m {line}")
+    sys.stdout.write(f"\x1b[1;32m[openui-dashboard] received:\x1b[0m {line}")
     sys.stdout.flush()
 EOF
 
@@ -153,6 +153,6 @@ d_tbl = Table([Col("File", diff.files.file), Col("+", diff.files.added, "number"
 EOF
 
 sleep 1.5
-"$SB" do tab.new "{\"name\":\"Page: halo-training ($T1)\",\"mod\":\"herdr-inbox\",\"props\":{\"mode\":\"page\",\"page\":\"$T1\"}}"
+"$SB" do tab.new "{\"name\":\"Page: halo-training ($T1)\",\"mod\":\"openui-dashboard\",\"props\":{\"mode\":\"page\",\"page\":\"$T1\"}}"
 sleep 1.0
 echo "Demo ready! T1=$T1 (halo-training/tech-lead), T2=$T2 (halo-training/eval-runner), T3=$T3 (api-service/auth-refactor)"

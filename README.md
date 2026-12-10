@@ -1,22 +1,22 @@
-# herdr-inbox
+# openui-dashboard
 
 **Agent-designed dashboards inside [Herdr](https://herdr.dev) (a GPU-accelerated terminal workspace), built with [OpenUI Lang](https://openui.com) (a declarative UI language rendered from plain-text statements).**
 
-![herdr-inbox preview](preview.png)
+![openui-dashboard preview](preview.png)
 
-> If you also use Meridian: `meridian inbox` is for messages waiting on an agent session; `herdr-inbox` is for you — a living dashboard of what your agents are doing and what they need you to answer.
+> If you also use Meridian: `meridian inbox` is for messages waiting on an agent session; `openui-dashboard` is for you — a living dashboard of what your agents are doing and what they need you to answer.
 
 ## Why
 
 When you run several coding agents in terminals, status and open decisions get buried in chat prose — *"Still waiting on X, plus your yes on Y and Z"* tacked onto the end of a long reply, forcing you to scroll back or ask *"wait, did we enable X?"*
 
-**herdr-inbox** gives each coding agent a **living native UI page** that the agent itself designs and updates in place:
+**openui-dashboard** gives each coding agent a **living native UI page** that the agent itself designs and updates in place:
 
 - **Free-form, agent-designed dashboards:** The mod sets no fixed layout and no content rules. Each agent renders whatever its own skills call for — current state, live git diffs, progress steps, decision cards, or multi-field forms — as native GPUI inside Herdr.
 - **Small live patches, not full rewrites:** Built on `@openuidev/lang-core` Edit Mode. Agents drop small `.oui` patch files (1–10 lines) containing only changed statements; each patch merges into `page.oui` and redraws immediately with changed sections highlighted.
-- **Answers back to the agent:** Clicking buttons or editing form fields stages your answers in the floating bottom composer alongside any extra context or questions you type. Clicking **Send** pastes the combined `[herdr-inbox dashboard: <pageDir>]` bundle into that agent's terminal **without pressing Enter** and jumps you to the agent, so you can review or add a note before submitting (with a **Copy** fallback and an idle-gap notice on long-idle sessions).
+- **Answers back to the agent:** Clicking buttons or editing form fields stages your answers in the floating bottom composer alongside any extra context or questions you type. Clicking **Send** pastes the combined `[openui-dashboard: <pageDir>]` bundle into that agent's terminal **without pressing Enter** and jumps you to the agent, so you can review or add a note before submitting (with a **Copy** fallback and an idle-gap notice on long-idle sessions).
 - **Live read-only data:** Pages can include OpenUI `Query` statements (`git_status` for branch/dirty files, `git_diff_stat` for changed line counts, and `agents` for live Herdr agents) that refresh automatically on a timer (at least every 5s, paused when hidden, stopped when the agent ends).
-- **Standalone web fallback (no Herdr):** Run `npm run serve` (`node bin/herdr-inbox-serve.mjs`) to watch the same `.oui` patch format under `~/.herdr-inbox/pages`, render a core subset of dashboards in your browser, and copy `[herdr-inbox dashboard: <pageDir>]` answers into any terminal agent.
+- **Standalone web fallback (no Herdr):** Run `npm run serve` (`node bin/openui-dashboard-serve.mjs`) to watch the same `.oui` patch format under `~/.openui-dashboard/pages`, render a core subset of dashboards in your browser, and copy `[openui-dashboard: <pageDir>]` answers into any terminal agent.
 
 ## Install
 
@@ -24,37 +24,37 @@ Ask the agent running in Herdr:
 
 ```text
 Read ~/.config/herdr-app/AGENTS.md, then add this piece:
-https://github.com/haowjy/herdr-inbox
+https://github.com/haowjy/openui-dashboard
 ```
 
-The agent reads [RECIPE.md](RECIPE.md), copies `mods/herdr-inbox/` into `~/.config/herdr-app/mods/herdr-inbox/` (it ships pre-built, so no `npm install` or build step is needed), verifies it with `herdr-app check`, and can optionally add the sidebar Inbox block and pane hover button if you use `herdr-file-viewer`'s `dock-main` layout (see [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md)).
+The agent reads [RECIPE.md](RECIPE.md), copies `mods/openui-dashboard/` into `~/.config/herdr-app/mods/openui-dashboard/` (it ships pre-built, so no `npm install` or build step is needed), verifies it with `herdr-app check`, and can optionally add the sidebar Inbox block and pane hover button if you use `herdr-file-viewer`'s `dock-main` layout (see [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md)).
 
 Then install the bundled skill ([skills/dashboard/SKILL.md](skills/dashboard/SKILL.md), invoked as `/dashboard`) so your coding agents know where to write `.oui` patches (reading `references/herdr.md` in Herdr or `references/standalone.md` outside Herdr) and how to use the progressive OpenUI Lang prompt (`openui/PROMPT.md` + on-demand `openui/reference/*.md`):
 
 ```sh
-npx skills add haowjy/herdr-inbox
+npx skills add haowjy/openui-dashboard
 # or
-mars add haowjy/herdr-inbox
+mars add haowjy/openui-dashboard
 ```
 
 **By hand:**
 
-1. Copy `mods/herdr-inbox/` into `~/.config/herdr-app/mods/herdr-inbox/` and verify:
+1. Copy `mods/openui-dashboard/` into `~/.config/herdr-app/mods/openui-dashboard/` and verify:
    ```sh
-   herdr-app check ~/.config/herdr-app/mods/herdr-inbox
+   herdr-app check ~/.config/herdr-app/mods/openui-dashboard
    ```
 2. Open it from Herdr's command palette (`Ctrl+Shift+P` → **"Inbox: open this space's pages"**) on the default `main` layout, or apply [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md) for `dock-main`.
-3. *(Optional)* Edit `~/.config/herdr-app/mods/herdr-inbox/config.json` to change `coreComponents` (loaded up front in `PROMPT.md`), `groups` (each `{ name, summary, components }` becomes `openui/reference/<name>.md`), or `liveTools`, then regenerate:
+3. *(Optional)* Edit `~/.config/herdr-app/mods/openui-dashboard/config.json` to change `coreComponents` (loaded up front in `PROMPT.md`), `groups` (each `{ name, summary, components }` becomes `openui/reference/<name>.md`), or `liveTools`, then regenerate:
    ```sh
-   npm run prompt -- --mod-dir ~/.config/herdr-app/mods/herdr-inbox
+   npm run prompt -- --mod-dir ~/.config/herdr-app/mods/openui-dashboard
    ```
    Run `npm run config:reset` (or `-- --preset dashboard|minimal|full`) to switch presets or restore the default `config.json`.
 
-> **Sandboxed agents:** Agents in workspace-only sandboxes (such as Codex `workspace-write`) need read/write access to `~/.config/herdr-app` (Herdr mode) or `~/.herdr-inbox` (standalone mode). In standalone mode, you can also keep pages inside your repo with `HERDR_INBOX_DIR=./.herdr-inbox/pages` and `npm run serve -- --dir ./.herdr-inbox/pages`.
+> **Sandboxed agents:** Agents in workspace-only sandboxes (such as Codex `workspace-write`) need read/write access to `~/.config/herdr-app` (Herdr mode) or `~/.openui-dashboard` (standalone mode). In standalone mode, you can also keep pages inside your repo with `OPENUI_DASHBOARD_DIR=./.openui-dashboard/pages` and `npm run serve -- --dir ./.openui-dashboard/pages`.
 
 ## Standalone fallback (no Herdr)
 
-You don't need Herdr to use this: just install the skill (`npx skills add haowjy/herdr-inbox` or `mars add haowjy/herdr-inbox`). When `HC_TERMINAL_ID` isn't set, the skill tells your coding agent to write the same `.oui` patches under `~/.herdr-inbox/pages` and launch the included zero-dependency local web server (`npm run serve` / `herdr-inbox`, default `http://127.0.0.1:4173`) to render live dashboards in your browser and copy `[herdr-inbox dashboard: <pageDir>]` answers back into your terminal.
+You don't need Herdr to use this: just install the skill (`npx skills add haowjy/openui-dashboard` or `mars add haowjy/openui-dashboard`). When `HC_TERMINAL_ID` isn't set, the skill tells your coding agent to write the same `.oui` patches under `~/.openui-dashboard/pages` and launch the included zero-dependency local web server (`npm run serve` / `openui-dashboard`, default `http://127.0.0.1:4173`) to render live dashboards in your browser and copy `[openui-dashboard: <pageDir>]` answers back into your terminal.
 
 ## How it works
 
@@ -71,7 +71,7 @@ flowchart LR
 
 ### Store layout
 
-Under `${HERDR_APP_HOME:-~/.config/herdr-app}/data/pages/<HC_TERMINAL_ID>/` (or `${HERDR_INBOX_DIR:-~/.herdr-inbox/pages}/<session>/` in standalone mode):
+Under `${HERDR_APP_HOME:-~/.config/herdr-app}/data/pages/<HC_TERMINAL_ID>/` (or `${OPENUI_DASHBOARD_DIR:-~/.openui-dashboard/pages}/<session>/` in standalone mode):
 
 | File | Owner | Purpose |
 |---|---|---|
@@ -94,11 +94,11 @@ As one concrete example (not a multi-task benchmark suite), we ran a single 2-tu
 | **HTML + DaisyUI 5 / Tailwind CDN**<br>Browser only, no custom CSS | 0 | 8,431 tok<br>1m 06s | 13,760 / 10,414 tok<br>1m 17s | **18,845 tok**<br>2m 23s · **$1.03** | <img src="docs/benchmarks/daisyui.png" alt="HTML + DaisyUI 5 / Tailwind CDN" width="260"> |
 | **Plain Markdown**<br>Static `.md`, no UI | 0 | 2,339 tok<br>23s | 5,448 / 2,197 tok<br>19s | **4,536 tok**<br>42s · **$0.46** | <img src="docs/benchmarks/plain-md.png" alt="Plain Markdown" width="260"> |
 | **OpenUI (flat 82)**<br>Native GPUI | 4,620 tok* | 5,278 tok<br>42s | 5,538 / 1,611 tok<br>6-line patch · 15s | **6,889 tok**<br>57s · **$0.73** | <img src="docs/benchmarks/openui-flat.png" alt="OpenUI flat prompt" width="260"> |
-| **`herdr-inbox` (dashboard preset)**<br>Native GPUI + terminal paste | 2,576 tok* | **4,525 tok**<br>40s | **5,464 / 1,658 tok**<br>6-line patch · 15s | **6,183 tok**<br>55s · **$0.65** | <img src="docs/benchmarks/openui-progressive.png" alt="herdr-inbox dashboard preset" width="260"> |
+| **`openui-dashboard` (dashboard preset)**<br>Native GPUI + terminal paste | 2,576 tok* | **4,525 tok**<br>40s | **5,464 / 1,658 tok**<br>6-line patch · 15s | **6,183 tok**<br>55s · **$0.65** | <img src="docs/benchmarks/openui-progressive.png" alt="openui-dashboard preset" width="260"> |
 
 *\*Prompt size measured with `deepseek-ai/DeepSeek-V3` tokenizer (`PROMPT.md` is 2,576 tok for the default 30-component `dashboard` preset — 44% smaller than flat `library.prompt({ editMode: true })` at 4,620 tok; the `minimal` preset drops it further to 1,795 tok). `skills/dashboard/SKILL.md` loads once per session (+149 tok for `references/herdr.md` or +202 tok for `references/standalone.md`). Both OpenUI runs parsed and rendered cleanly on the first try with zero errors.*
 
-Across two turns on this task, `herdr-inbox` used **80% fewer output tokens** and **71% lower total API cost** than Raw HTML (`$0.65` in `55s` vs `$2.21` in `4m 10s`), and **67% fewer output tokens** (**37% lower cost**) than HTML with DaisyUI 5 + Tailwind CDN (`$1.03` in `2m 23s`). On Turn 2, Raw HTML and DaisyUI had to re-read `22–25 KB` HTML files across multi-step edit loops (`18,903` and `13,760` new input tokens, plus `436k` and `111k` cache-read tokens). `herdr-inbox` wrote a single 6-line patch (`5,464` new input / `1,658` output tokens, `65k` cache-read tokens) — matching Plain Markdown on Turn 2 reads (`5,448`) and beating it on Turn 2 output (`2,197`).
+Across two turns on this task, `openui-dashboard` used **80% fewer output tokens** and **71% lower total API cost** than Raw HTML (`$0.65` in `55s` vs `$2.21` in `4m 10s`), and **67% fewer output tokens** (**37% lower cost**) than HTML with DaisyUI 5 + Tailwind CDN (`$1.03` in `2m 23s`). On Turn 2, Raw HTML and DaisyUI had to re-read `22–25 KB` HTML files across multi-step edit loops (`18,903` and `13,760` new input tokens, plus `436k` and `111k` cache-read tokens). `openui-dashboard` wrote a single 6-line patch (`5,464` new input / `1,658` output tokens, `65k` cache-read tokens) — matching Plain Markdown on Turn 2 reads (`5,448`) and beating it on Turn 2 output (`2,197`).
 
 ## Packages
 
@@ -111,13 +111,13 @@ Across two turns on this task, `herdr-inbox` used **80% fewer output tokens** an
 npm install
 npm run build         # bundles lang-core.js, syncs openui-herdr-js, and generates openui/PROMPT.md + reference/*.md
 npm test              # exercises all 82 OpenUI components, patch merging, controls, and progressive prompt generation
-npm run config:reset  # resets mods/herdr-inbox/config.json to defaults and regenerates prompts
+npm run config:reset  # resets mods/openui-dashboard/config.json to defaults and regenerates prompts
 ```
 
 Run headless checks and private sandbox tests (never touches `~/.config/herdr-app`):
 
 ```sh
-WAYLAND_DISPLAY="" xvfb-run -a herdr-app check mods/herdr-inbox
+WAYLAND_DISPLAY="" xvfb-run -a herdr-app check mods/openui-dashboard
 ./scripts/sandbox up
 ```
 

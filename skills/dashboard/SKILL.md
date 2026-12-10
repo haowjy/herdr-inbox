@@ -12,7 +12,7 @@ If `HC_TERMINAL_ID` is set, you run inside Herdr: read `references/herdr.md`. Ot
 - **Patch:** write each update as a new file `$PAGE_DIR/patches/<unix-ms>-<word>.oui`. It is deleted once applied.
 - **Rejected:** if your patch is gone and `$PAGE_DIR/error.txt` exists, the patch was moved to `rejected/` and the page is unchanged. Fix it and send a new patch.
 - **Current page:** `$PAGE_DIR/page.oui` holds the merged page. Read it after a compaction or restart; never write it.
-- **Answers:** what the user picks or types on the dashboard reaches your terminal prefixed `[herdr-inbox dashboard: $PAGE_DIR]`.
+- **Answers:** what the user picks or types on the dashboard reaches your terminal prefixed `[openui-dashboard: $PAGE_DIR]`.
 - **Keep it about now:** drop answered decisions and stale items in your next patch.
 
 ## What makes a good dashboard

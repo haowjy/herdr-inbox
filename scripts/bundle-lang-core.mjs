@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const outDir = path.join(root, "mods", "herdr-inbox");
+const outDir = path.join(root, "mods", "openui-dashboard");
 await mkdir(outDir, { recursive: true });
 
 const entrySource = `

@@ -1,11 +1,11 @@
 # Optional `herdr-file-viewer` integration (`dock-main` + `viewer-pane`)
 
-`herdr-inbox` works standalone on Herdr's default `main` layout (via the floating window and the command palette entry *"Inbox: open this space's pages"*).
+`openui-dashboard` works standalone on Herdr's default `main` layout (via the floating window and the command palette entry *"Inbox: open this space's pages"*).
 
 If you use `herdr-file-viewer`'s `dock-main` layout, these two small edits add:
 
-1. **Optional Inbox sidebar block** in `dock-main.json` (between Spaces and Agents). The block starts `"hidden": true`, while the layout switch defaults `"default": true`: when `herdr-inbox` is installed, Herdr applies the switch's `"on"` state and shows Inbox; when `herdr-inbox` is not installed, `dock-main` still loads cleanly with zero errors.
-2. **"Open agent page beside" hover icon** in `viewer-pane/main.js` (right next to *"Open viewer beside"*), shown on local terminal panes that don't already have a `herdr-inbox` pane in the same tab.
+1. **Optional Inbox sidebar block** in `dock-main.json` (between Spaces and Agents). The block starts `"hidden": true`, while the layout switch defaults `"default": true`: when `openui-dashboard` is installed, Herdr applies the switch's `"on"` state and shows Inbox; when `openui-dashboard` is not installed, `dock-main` still loads cleanly with zero errors.
+2. **"Open agent page beside" hover icon** in `viewer-pane/main.js` (right next to *"Open viewer beside"*), shown on local terminal panes that don't already have a `openui-dashboard` pane in the same tab.
 
 ## 1. `dock-main.json`
 
@@ -17,7 +17,7 @@ Add the `inbox` switch inside the root `"options"` object:
   "inbox": {
     "kind": "switch",
     "label": "Inbox",
-    "description": "Show agent pages in the sidebar (requires herdr-inbox mod).",
+    "description": "Show agent pages in the sidebar (requires openui-dashboard mod).",
     "default": true,
     "set": {
       "on": { "inbox": { "hidden": false } },
@@ -35,7 +35,7 @@ Insert the `inbox` block in `sidebar-lists`'s `"children"` array between `spaces
   "id": "inbox",
   "type": "block",
   "hidden": true,
-  "content": { "mod": "herdr-inbox", "props": { "mode": "sidebar" } }
+  "content": { "mod": "openui-dashboard", "props": { "mode": "sidebar" } }
 },
 { "id": "agents", "...": "..." }
 ```
@@ -50,7 +50,7 @@ Add this method on the `Pane` class (`run` is already imported from `"herdr"`; `
     run("pane.split", {
       direction: "right",
       pane,
-      mod: "herdr-inbox",
+      mod: "openui-dashboard",
       props: { mode: "page", page: p.terminal, split: true },
     });
   }
@@ -63,7 +63,7 @@ Inside `Pane.render()`'s `.when(this.hovered, ...)` chain, right before the exis
           Boolean(
             p.terminal &&
             !p.terminal.includes("/") &&
-            !all.some(o => o.tab === p.tab && o.mod === "herdr-inbox")
+            !all.some(o => o.tab === p.tab && o.mod === "openui-dashboard")
           ),
           el => el.child(
             div()
@@ -74,7 +74,7 @@ Inside `Pane.render()`'s `.when(this.hovered, ...)` chain, right before the exis
               .tooltip("Open agent page beside")
               .hover(s => s.bg(t.hover).text_color(t.foreground))
               .on_click((_e, cx) => { cx.stop_propagation(); this.inboxBeside(pane, p); })
-              .child(svg("mods/herdr-inbox/icons/inbox.svg").size(14))
+              .child(svg("mods/openui-dashboard/icons/inbox.svg").size(14))
           )
         )
 ```

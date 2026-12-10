@@ -2,9 +2,9 @@ import { extractButtonAction } from "./openui-herdr-js/actions.js";
 
 export { extractButtonAction };
 
-// Pure-JS shared store core for herdr-inbox (zero Herdr or Node imports).
+// Pure-JS shared store core for openui-dashboard (zero Herdr or Node imports).
 // Used by the Herdr mod (coordinator.js), the standalone server
-// (bin/herdr-inbox-serve.mjs), and the standalone browser UI (/core.js).
+// (bin/openui-dashboard-serve.mjs), and the standalone browser UI (/core.js).
 
 export function isSafeName(name) {
   return (
@@ -350,8 +350,8 @@ export function formatAnswers(items, note = "", pageDir = "") {
   const hasItems = Array.isArray(items) && items.length > 0;
   if (!hasItems && !cleanNote) return "";
   const header = pageDir
-    ? `[herdr-inbox dashboard: ${pageDir}]`
-    : "[herdr-inbox dashboard]";
+    ? `[openui-dashboard: ${pageDir}]`
+    : "[openui-dashboard]";
   const parts = [header];
   if (hasItems) {
     const body =

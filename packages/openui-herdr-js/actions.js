@@ -1,5 +1,5 @@
 // Pure OpenUI button action extraction (no GPUI or Herdr dependency).
-// Shared by openui-herdr-js renderers, mods/herdr-inbox/core.js, and the standalone web fallback.
+// Shared by openui-herdr-js renderers, mods/openui-dashboard/core.js, and the standalone web fallback.
 
 export function extractButtonAction(node) {
   const label = String(node?.props?.label ?? node?.props?.name ?? "Click");

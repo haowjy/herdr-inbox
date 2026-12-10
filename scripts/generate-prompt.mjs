@@ -15,7 +15,7 @@ const modDirFlagIdx = process.argv.indexOf("--mod-dir");
 const modDir =
   modDirFlagIdx !== -1 && process.argv[modDirFlagIdx + 1]
     ? path.resolve(process.argv[modDirFlagIdx + 1])
-    : path.join(repoRoot, "mods", "herdr-inbox");
+    : path.join(repoRoot, "mods", "openui-dashboard");
 const outDir = path.join(modDir, "openui");
 const refDir = path.join(outDir, "reference");
 const configPath = path.join(modDir, "config.json");

@@ -13,7 +13,7 @@ function appIcon(program, size, t) {
 }
 
 function modIcon(name, size, color) {
-  return svg(`mods/herdr-inbox/icons/${name}.svg`).size(size).flex_none().text_color(color);
+  return svg(`mods/openui-dashboard/icons/${name}.svg`).size(size).flex_none().text_color(color);
 }
 
 function statusMark(status, ended, t) {
@@ -82,11 +82,11 @@ function statusLabel(page) {
 // A rendered image's click: pop it out to fit, zoom and pan (render's "image" mode).
 function openImageLightbox(src, alt) {
   openOverlay({
-    mod: "herdr-inbox",
+    mod: "openui-dashboard",
     kind: "dialog",
     width: 0.88,
     height: 0.88,
-    key: "herdr-inbox-image-lightbox",
+    key: "openui-dashboard-image-lightbox",
     props: { mode: "image", src, alt },
   });
 }
@@ -766,7 +766,7 @@ export default class HerdrInbox extends View {
           36 +
           10;
         openOverlay({
-          mod: "herdr-inbox",
+          mod: "openui-dashboard",
           kind: "popup",
           width: 184,
           height: menuHeight,
@@ -817,8 +817,8 @@ export default class HerdrInbox extends View {
     const overlayId = viewOpts.overlay ?? null;
 
     if (!page) {
-      const promptPath = `${appHome()}/mods/herdr-inbox/openui/PROMPT.md`;
-      const promptText = `Use the herdr-inbox skill (and read ${promptPath} for OpenUI Lang syntax) to keep a herdr-inbox page up to date with the current state, pending/open decisions, and your recommendations.`;
+      const promptPath = `${appHome()}/mods/openui-dashboard/openui/PROMPT.md`;
+      const promptText = `Use the openui-dashboard skill (and read ${promptPath} for OpenUI Lang syntax) to keep a openui-dashboard page up to date with the current state, pending/open decisions, and your recommendations.`;
       return div()
         .flex()
         .flex_col()
@@ -1510,7 +1510,7 @@ export default class HerdrInbox extends View {
           .bg(t.chrome)
           .border_b_1()
           .border_color(t.border)
-          .child(div().text_size(TYPE.lg).font_semibold().child("Herdr Inbox"))
+          .child(div().text_size(TYPE.lg).font_semibold().child("OpenUI Dashboard"))
           .child(
             div()
               .flex()

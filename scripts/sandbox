@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Private headless sandbox for testing herdr-inbox without touching ~/.config/herdr-app
+# Private headless sandbox for testing openui-dashboard without touching ~/.config/herdr-app
 # or Jimmy's live desktop/herdr-core.
 set -euo pipefail
 
-name=${HERDR_APP_SANDBOX:-herdr-inbox}
+name=${HERDR_APP_SANDBOX:-openui-dashboard}
 root=${HERDR_APP_SANDBOX_ROOT:-/var/tmp/herdr-app-$name}
 if [[ -e $root/.git ]]; then
   echo "sandbox directory is a git checkout: $root" >&2

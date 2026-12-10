@@ -1,4 +1,4 @@
-// Shared UI scale tokens for herdr-inbox (Herdr mod).
+// Shared UI scale tokens for openui-dashboard (Herdr mod).
 // Keeps typography and border radii consistent across the sidebar, page header,
 // rendered OpenUI components, and the bottom composer dock.
 

@@ -1,10 +1,10 @@
-// Fixture test suite for packages/openui-herdr-js + mods/herdr-inbox/core.js.
+// Fixture test suite for packages/openui-herdr-js + mods/openui-dashboard/core.js.
 // Exercises all 82 OpenUI components, incremental Edit Mode patches, form defaults,
 // Action([...]) unwrapping, IconButton/EditableTable controls, dangling-ref rejection,
 // and config.json filtering.
 
 import assert from "node:assert/strict";
-import { createOpenUI } from "../mods/herdr-inbox/lang-core.js";
+import { createOpenUI } from "../mods/openui-dashboard/lang-core.js";
 import { createOpenUIHerdrLibrary } from "../packages/openui-herdr-js/library.js";
 import { generateProgressivePrompt } from "../packages/openui-progressive-prompt/index.js";
 import {
@@ -13,7 +13,7 @@ import {
   extractButtonAction,
   formatAnswers,
   tryMergeAndParse,
-} from "../mods/herdr-inbox/core.js";
+} from "../mods/openui-dashboard/core.js";
 
 const ui = createOpenUI();
 const { library, componentSignatures } = createOpenUIHerdrLibrary(ui);
@@ -158,9 +158,9 @@ const badRes = tryMergeAndParse(ui, parser, res1.merged, `root = Stack([hdr, non
 assert.equal(badRes.ok, false);
 assert.ok(badRes.parsed.meta.unresolved.includes("nonexistent_card"));
 
-// 5. Answer formatting includes [herdr-inbox dashboard] + additional context
+// 5. Answer formatting includes [openui-dashboard] + additional context
 const formatted = formatAnswers([defaultPayload], "Also check dark mode");
-assert.ok(formatted.startsWith("[herdr-inbox dashboard]\n"));
+assert.ok(formatted.startsWith("[openui-dashboard]\n"));
 assert.match(formatted, /Additional context \/ questions:\nAlso check dark mode/);
 
 // 6. Config filtering omits components removed from config.groups
