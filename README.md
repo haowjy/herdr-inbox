@@ -88,17 +88,17 @@ OpenUI's upstream benchmarks compare OpenUI Lang against JSON UI formats (45% to
 
 As one concrete example (not a multi-task benchmark suite), we ran a single 2-turn pre-deploy audit on the same `auth-service` repo (Turn 1: 4 KPI cards, changed-files table, and 2 interactive deployment decisions; Turn 2: lock both decisions, remove the forms, and update KPIs) using Claude Code (`claude-opus-5-5`, exact API `output_tokens` and wall-clock time across both turns):
 
-| Approach | Prompt | Turn 1 | Turn 2 | Total output | Preview (after Turn 2) |
+| Approach | Prompt | Turn 1 | Turn 2 (read / out) | Total output & cost | Preview (after Turn 2) |
 |---|---:|---:|---:|---:|---|
-| **Raw HTML**<br>Browser only | 0 | 21,754 tok<br>2m 52s | 9,463 tok<br>1m 18s | **31,217 tok**<br>4m 10s | <img src="docs/benchmarks/raw-html.png" alt="Raw HTML" width="260"> |
-| **HTML + DaisyUI 5 / Tailwind CDN**<br>Browser only, no custom CSS | 0 | 8,431 tok<br>1m 06s | 10,414 tok<br>1m 17s | **18,845 tok**<br>2m 23s | <img src="docs/benchmarks/daisyui.png" alt="HTML + DaisyUI 5 / Tailwind CDN" width="260"> |
-| **Plain Markdown**<br>Static `.md`, no UI | 0 | 2,339 tok<br>23s | 2,197 tok<br>19s | **4,536 tok**<br>42s | <img src="docs/benchmarks/plain-md.png" alt="Plain Markdown" width="260"> |
-| **OpenUI (flat 82)**<br>Native GPUI | 4,620 tok* | 5,278 tok<br>42s | 1,611 tok<br>6-line patch · 15s | **6,889 tok**<br>57s | <img src="docs/benchmarks/openui-flat.png" alt="OpenUI flat prompt" width="260"> |
-| **`herdr-inbox` (dashboard preset)**<br>Native GPUI + terminal paste | 2,576 tok* | **4,525 tok**<br>40s | **1,658 tok**<br>6-line patch · 15s | **6,183 tok**<br>55s | <img src="docs/benchmarks/openui-progressive.png" alt="herdr-inbox dashboard preset" width="260"> |
+| **Raw HTML**<br>Browser only | 0 | 21,754 tok<br>2m 52s | 18,903 / 9,463 tok<br>1m 18s | **31,217 tok**<br>4m 10s · **$2.21** | <img src="docs/benchmarks/raw-html.png" alt="Raw HTML" width="260"> |
+| **HTML + DaisyUI 5 / Tailwind CDN**<br>Browser only, no custom CSS | 0 | 8,431 tok<br>1m 06s | 13,760 / 10,414 tok<br>1m 17s | **18,845 tok**<br>2m 23s · **$1.03** | <img src="docs/benchmarks/daisyui.png" alt="HTML + DaisyUI 5 / Tailwind CDN" width="260"> |
+| **Plain Markdown**<br>Static `.md`, no UI | 0 | 2,339 tok<br>23s | 5,448 / 2,197 tok<br>19s | **4,536 tok**<br>42s · **$0.46** | <img src="docs/benchmarks/plain-md.png" alt="Plain Markdown" width="260"> |
+| **OpenUI (flat 82)**<br>Native GPUI | 4,620 tok* | 5,278 tok<br>42s | 5,538 / 1,611 tok<br>6-line patch · 15s | **6,889 tok**<br>57s · **$0.73** | <img src="docs/benchmarks/openui-flat.png" alt="OpenUI flat prompt" width="260"> |
+| **`herdr-inbox` (dashboard preset)**<br>Native GPUI + terminal paste | 2,576 tok* | **4,525 tok**<br>40s | **5,464 / 1,658 tok**<br>6-line patch · 15s | **6,183 tok**<br>55s · **$0.65** | <img src="docs/benchmarks/openui-progressive.png" alt="herdr-inbox dashboard preset" width="260"> |
 
 *\*Prompt size measured with `deepseek-ai/DeepSeek-V3` tokenizer (`PROMPT.md` is 2,576 tok for the default 30-component `dashboard` preset — 44% smaller than flat `library.prompt({ editMode: true })` at 4,620 tok; the `minimal` preset drops it further to 1,795 tok). `skills/agent-dashboard/SKILL.md` adds 318 tok once per session (+149 tok for `references/herdr.md` or +202 tok for `references/standalone.md`). Both OpenUI runs parsed and rendered cleanly on the first try with zero errors.*
 
-Across two turns on this task, `herdr-inbox` used **80% fewer output tokens** and ran **4.5× faster** than Raw HTML (`6,183` tok in `55s` vs `31,217` tok in `4m 10s`), and **67% fewer output tokens** (**2.6× faster**) than HTML with DaisyUI 5 + Tailwind CDN (`18,845` tok in `2m 23s`, where Turn 2 DOM/JS edits alone took `10,414` tok). On Turn 2, the 6-line Edit Mode `.oui` patch (`1,658` tok, `15s`) beat even Plain Markdown (`2,197` tok, `19s`), while rendering a native GPUI dashboard wired back to the agent's terminal.
+Across two turns on this task, `herdr-inbox` used **80% fewer output tokens** and **71% lower total API cost** than Raw HTML (`$0.65` in `55s` vs `$2.21` in `4m 10s`), and **67% fewer output tokens** (**37% lower cost**) than HTML with DaisyUI 5 + Tailwind CDN (`$1.03` in `2m 23s`). On Turn 2, Raw HTML and DaisyUI had to re-read `22–25 KB` HTML files across multi-step edit loops (`18,903` and `13,760` new input tokens, plus `436k` and `111k` cache-read tokens). `herdr-inbox` wrote a single 6-line patch (`5,464` new input / `1,658` output tokens, `65k` cache-read tokens) — matching Plain Markdown on Turn 2 reads (`5,448`) and beating it on Turn 2 output (`2,197`).
 
 ## Packages
 
