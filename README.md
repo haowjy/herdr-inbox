@@ -26,7 +26,7 @@ When you run several coding agents in terminals, status and open decisions get b
    herdr-app check ~/.config/herdr-app/mods/herdr-inbox
    ```
 3. Open it from Herdr's command palette (`Ctrl+Shift+P` → **"Inbox: open this space's pages"**) on the default `main` layout, or add the optional sidebar block and pane hover button to `herdr-file-viewer`'s `dock-main` layout (see [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md)).
-4. Install the bundled agent skill [skills/herdr-inbox/SKILL.md](skills/herdr-inbox/SKILL.md) (via `npx skills add <owner/repo>` or `meridian mars add`). It teaches your agent where to write new `.oui` patch files (never editing `page.oui` directly) and points to the mod's progressive OpenUI Lang prompt (`openui/PROMPT.md` for core components, plus on-demand `openui/reference/*.md` files).
+4. Install the bundled agent skill [skills/herdr-inbox/SKILL.md](skills/herdr-inbox/SKILL.md) (via `npx skills add haowjy/herdr-inbox` or `meridian mars add`). It teaches your agent where to write new `.oui` patch files (never editing `page.oui` directly) and points to the mod's progressive OpenUI Lang prompt (`openui/PROMPT.md` for core components, plus on-demand `openui/reference/*.md` files).
 5. *(Optional)* Edit `~/.config/herdr-app/mods/herdr-inbox/config.json` to change `coreComponents` (loaded up front in `PROMPT.md`), `groups` (each `{ name, summary, components }` becomes `openui/reference/<name>.md`), or `liveTools`, then regenerate:
    ```sh
    npm run prompt -- --mod-dir ~/.config/herdr-app/mods/herdr-inbox
