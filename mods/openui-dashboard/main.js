@@ -17,6 +17,40 @@ function modIcon(name, size, color) {
   return color ? el.text_color(color) : el;
 }
 
+function iconBtn(id, icon, tip, onClick, t, { iconSize = 14, color = t.muted, hoverBg = t.hover } = {}) {
+  return div()
+    .id(id)
+    .w(22)
+    .h(22)
+    .flex_none()
+    .rounded(RADIUS.sm)
+    .flex()
+    .items_center()
+    .justify_center()
+    .cursor_pointer()
+    .hover((s) => s.bg(hoverBg))
+    .tooltip(tip)
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_click((e, cx) => {
+      cx.stop_propagation();
+      onClick(e, cx);
+    })
+    .child(modIcon(icon, iconSize, color));
+}
+
+function noticeBanner(text, { bg, border, color }) {
+  return div()
+    .px(10)
+    .py(6)
+    .rounded(RADIUS.md)
+    .bg(bg)
+    .border_1()
+    .border_color(border)
+    .text_size(TYPE.xs)
+    .text_color(color)
+    .child(text);
+}
+
 function statusMark(status, ended, t) {
   if (ended) {
     return div().w(14).flex_none().flex().items_center().justify_center().child(
@@ -815,24 +849,14 @@ export default class HerdrInbox extends View {
           )
           .when(!page.ended && page.isLiveAgent, (el) =>
             el.child(
-              div()
-                .id(`inbox-jump-${page.pageId}`)
-                .w(22)
-                .h(22)
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(RADIUS.sm)
-                .tooltip("Go to agent")
-                .hover((s) => s.bg(t.raised))
-                .cursor_pointer()
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click((_e, cx) => {
-                  cx.stop_propagation();
-                  coordinator.focusAgent(page.pageId);
-                })
-                .child(modIcon("agent", 13, t.muted))
+              iconBtn(
+                `inbox-jump-${page.pageId}`,
+                "agent",
+                "Go to agent",
+                () => coordinator.focusAgent(page.pageId),
+                t,
+                { iconSize: 13, hoverBg: t.raised }
+              )
             )
           )
           .child(statusMark(page.status, page.ended, t))
@@ -908,7 +932,6 @@ export default class HerdrInbox extends View {
     const page = pageId ? coordinator.pages.get(pageId) : null;
     const isSplit = Boolean(viewOpts.split);
     const inWindow = Boolean(viewOpts.inWindow);
-    const overlayId = viewOpts.overlay ?? null;
 
     if (!page) {
       const promptPath = `${appHome()}/mods/openui-dashboard/openui/PROMPT.md`;
@@ -1055,76 +1078,47 @@ export default class HerdrInbox extends View {
           )
           .when(!inWindow && !isSplit && !page.ended && Boolean(page.ownPane), (el) =>
             el.child(
-              div()
-                .id(`attach-agent-${page.pageId}`)
-                .w(22)
-                .h(22)
-                .rounded(RADIUS.sm)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover))
-                .tooltip("Attach beside agent")
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click((_e, cx) =>
-                  coordinator.attachBesideAgent(page.pageId, cx, overlayId)
-                )
-                .child(modIcon("split", 14, t.muted))
+              iconBtn(
+                `attach-agent-${page.pageId}`,
+                "split",
+                "Attach beside agent",
+                (_e, cx) => coordinator.attachBesideAgent(page.pageId, cx),
+                t
+              )
             )
           )
           .when(!inWindow && isSplit, (el) =>
             el.child(
-              div()
-                .id(`move-tab-${page.pageId}`)
-                .w(22)
-                .h(22)
-                .rounded(RADIUS.sm)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover))
-                .tooltip("Move to tab")
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click(() => coordinator.moveToTab(page.pageId, overlayId))
-                .child(modIcon("tab", 14, t.muted))
+              iconBtn(
+                `move-tab-${page.pageId}`,
+                "tab",
+                "Move to tab",
+                () => coordinator.moveToTab(page.pageId),
+                t
+              )
             )
           )
           .when(!inWindow, (el) =>
             el.child(
-              div()
-                .id(`popout-page-${page.pageId}`)
-                .w(22)
-                .h(22)
-                .rounded(RADIUS.sm)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover))
-                .tooltip("Pop out into floating window")
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click(() => coordinator.popOutPage(page.pageId, true))
-                .child(modIcon("popout", 14, t.muted))
+              iconBtn(
+                `popout-page-${page.pageId}`,
+                "popout",
+                "Pop out into floating window",
+                () => coordinator.popOutPage(page.pageId, true),
+                t
+              )
             )
           )
           .when(!page.ended && page.isLiveAgent, (el) =>
             el.child(
-              div()
-                .id(`jump-agent-${page.pageId}`)
-                .w(22)
-                .h(22)
-                .rounded(RADIUS.sm)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover))
-                .tooltip("Go to agent")
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click(() => coordinator.focusAgent(page.pageId))
-                .child(modIcon("agent", 14, t.accent))
+              iconBtn(
+                `jump-agent-${page.pageId}`,
+                "agent",
+                "Go to agent",
+                () => coordinator.focusAgent(page.pageId),
+                t,
+                { color: t.accent }
+              )
             )
           )
           .when(Boolean(page.errorText), (el) =>
@@ -1174,44 +1168,27 @@ export default class HerdrInbox extends View {
     // Status notices
     if (page.ended) {
       content.child(
-        div()
-          .px(10)
-          .py(6)
-          .rounded(RADIUS.md)
-          .bg(t.raised)
-          .border_1()
-          .border_color(t.border)
-          .text_size(TYPE.xs)
-          .text_color(t.muted)
-          .child("This agent has ended. Send is off — you can still pick answers and copy them.")
+        noticeBanner(
+          "This agent has ended. Send is off — you can still pick answers and copy them.",
+          { bg: t.raised, border: t.border, color: t.muted }
+        )
       );
     } else if (page.status === "blocked") {
       content.child(
-        div()
-          .px(10)
-          .py(6)
-          .rounded(RADIUS.md)
-          .bg(t.raised)
-          .border_1()
-          .border_color(t.blocked)
-          .text_size(TYPE.xs)
-          .text_color(t.blocked)
-          .child("The agent is on a dialog. Send is paused — you can stage or copy answers.")
+        noticeBanner(
+          "The agent is on a dialog. Send is paused — you can stage or copy answers.",
+          { bg: t.raised, border: t.blocked, color: t.blocked }
+        )
       );
     }
 
     if (page.lastSendError) {
       content.child(
-        div()
-          .px(10)
-          .py(6)
-          .rounded(RADIUS.md)
-          .bg(t.raised)
-          .border_1()
-          .border_color(t.blocked)
-          .text_size(TYPE.xs)
-          .text_color(t.blocked)
-          .child(`Send failed: ${page.lastSendError}`)
+        noticeBanner(`Send failed: ${page.lastSendError}`, {
+          bg: t.raised,
+          border: t.blocked,
+          color: t.blocked,
+        })
       );
     }
 
@@ -1342,18 +1319,10 @@ export default class HerdrInbox extends View {
 
     if (longIdle && !page.ended && page.status !== "blocked") {
       composerDock.child(
-        div()
-          .px(10)
-          .py(6)
-          .rounded(RADIUS.md)
-          .bg(t.working + "14")
-          .border_1()
-          .border_color(t.working + "66")
-          .text_size(TYPE.xs)
-          .text_color(t.working)
-          .child(
-            `Idle for ${formatDuration(idleMs)} — prompt cache may have expired; check context size and consider clearing before sending.`
-          )
+        noticeBanner(
+          `Idle for ${formatDuration(idleMs)} — prompt cache may have expired; check context size and consider clearing before sending.`,
+          { bg: t.working + "14", border: t.working + "66", color: t.working }
+        )
       );
     }
 

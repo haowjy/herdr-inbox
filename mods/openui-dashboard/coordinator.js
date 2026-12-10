@@ -2,7 +2,6 @@ import {
   agents,
   appHome,
   checking,
-  closeOverlay,
   exec,
   focused,
   hc,
@@ -1428,26 +1427,25 @@ class InboxCoordinator {
     return this.findSplitPane(page) ?? this.findStandaloneTab(page);
   }
 
-  // Swap from standalone tab or popout -> attached split beside agent.
-  attachBesideAgent(pageId, cx, overlayId = null) {
+  // Swap from standalone tab -> attached split beside agent.
+  attachBesideAgent(pageId, cx) {
     const page = this.pages.get(pageId);
     if (!page?.ownPane) return;
     const standalone = this.findStandaloneTab(page);
-    if (overlayId) closeOverlay(overlayId);
     this.splitBesideAgent(pageId, cx);
     if (standalone?.tab) {
       run("tab.close", { id: standalone.tab });
     }
   }
 
-  // Swap from attached split or popout -> standalone tab.
-  moveToTab(pageId, overlayId = null) {
+  // Swap from attached split -> standalone tab.
+  moveToTab(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return;
     const split = this.findSplitPane(page);
-    if (overlayId) closeOverlay(overlayId);
     this.openPageTab(pageId);
     if (split?.pane) {
+      this.pageSplitPanes.delete(pageId);
       run("pane.close", { pane: split.pane });
     }
   }
