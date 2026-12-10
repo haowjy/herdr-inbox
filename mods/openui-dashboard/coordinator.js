@@ -812,6 +812,7 @@ class InboxCoordinator {
           remoteMachines.map(async (m) => [m, await this.syncRemoteMachine(m, liveTerms, cx)])
         );
         this.hasSyncedRemotes = true;
+        const presentByMachine = new Map();
         for (const r of results) {
           if (r.status === "fulfilled" && r.value[1] != null) {
             presentByMachine.set(r.value[0], r.value[1]);
@@ -1211,7 +1212,7 @@ class InboxCoordinator {
   // keep the current button header, and clicking a form button sets that header.
   stageForm(pageId, formKey, buttonLabel, buttonMessage) {
     const page = this.pages.get(pageId);
-    if (!page || page.sentMap.has(formKey)) return;
+    if (!page) return;
     const control = page.analysis.controls.find((c) => c.key === formKey);
     if (!control) return;
     const prev = page.staged.get(formKey);
@@ -1236,8 +1237,7 @@ class InboxCoordinator {
   formatStagedAnswers(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return "";
-    const pageDir = page.pageDir ?? `${this.pagesRoot()}/${page.pageId}`;
-    return formatAnswers([...page.staged.values()], page.composerNote, pageDir);
+    return formatAnswers([...page.staged.values()], page.composerNote, page.pageDir);
   }
 
   setComposerNote(pageId, text) {
@@ -1267,7 +1267,7 @@ class InboxCoordinator {
   // Buttons toggle on repeat click of the same option.
   handleControlAnswer(pageId, controlKey, label, message) {
     const page = this.pages.get(pageId);
-    if (!page || page.sentMap.has(controlKey)) return;
+    if (!page) return;
     const control = page.analysis.controls.find((c) => c.key === controlKey);
     if (!control) return;
 

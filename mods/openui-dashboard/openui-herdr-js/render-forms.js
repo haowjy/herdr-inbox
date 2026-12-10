@@ -512,7 +512,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const multi = p.type === "multiple";
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
       const disabled = controlsDisabled;
 
       const fallback = multi
@@ -623,7 +622,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const multi = p.type !== "single";
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
       const disabled = controlsDisabled;
 
       const fallback = multi
@@ -699,7 +697,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
     case "Slider": {
       const fieldName = String(p.name ?? keyId);
       const formKey = activeFormKey || keyId;
-      const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
       const disabled = controlsDisabled;
       const min = Number.isFinite(Number(p.min)) ? Number(p.min) : 0;
       const max = Number.isFinite(Number(p.max)) && Number(p.max) > min ? Number(p.max) : min + 100;
@@ -831,7 +828,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
     case "DatePicker": {
       const fieldName = String(p.name ?? keyId);
       const formKey = activeFormKey || keyId;
-      const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
       const disabled = controlsDisabled;
       const isRange = p.mode === "range";
       const initVal =
@@ -1057,7 +1053,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const fieldName = String(p.name ?? keyId);
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
       const disabled = controlsDisabled;
       const current = getFormField(formKey, fieldName, p.value ?? null);
       const selectedItem = items.find((it) => String(it?.props?.value) === String(current));

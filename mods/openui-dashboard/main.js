@@ -713,7 +713,12 @@ export default class HerdrInbox extends View {
             else this.expandedEarlier.add(key);
             cx.notify();
           })
-          .child(`${open ? "▾" : "▸"} Earlier (${group.ended.length})`)
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(4)
+          .child(modIcon(open ? "chevron-down" : "chevron-right", 12, t.muted))
+          .child(`Earlier (${group.ended.length})`)
       );
       if (open) {
         for (const page of group.ended) {
@@ -1066,7 +1071,7 @@ export default class HerdrInbox extends View {
                 .child(modIcon("split", 14, t.muted))
             )
           )
-          .when(!inWindow && (isSplit || isPopout), (el) =>
+          .when(!inWindow && isSplit, (el) =>
             el.child(
               div()
                 .id(`move-tab-${page.pageId}`)

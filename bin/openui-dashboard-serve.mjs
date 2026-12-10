@@ -998,7 +998,9 @@ function renderNode(node, page, ctx = {}) {
     inp.oninput = () => { fmap?.set(name, inp.value); };
     return inp;
   }
-  return el("span", { style: "color:var(--dim);font-size:11px;font-family:ui-monospace,monospace" }, "[" + t + "]");
+  const unk = el("span", "", "[" + t + "]");
+  unk.style.cssText = "color:var(--dim);font-size:11px;font-family:ui-monospace,monospace";
+  return unk;
 }
 
 function render() {
