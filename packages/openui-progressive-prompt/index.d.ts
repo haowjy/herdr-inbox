@@ -1,14 +1,14 @@
 import type { createLibrary, defineComponent } from "@openuidev/lang-core";
 
 export interface PromptComponentGroup {
-  /** Group name (also usable for `enabledGroups` filtering). */
-  name?: string;
-  /** Output filename inside `referenceDir`, e.g. `"forms.md"`. */
-  file: string;
+  /** Group name (auto-slugified into `<name>.md` when `file` is omitted). */
+  name: string;
+  /** Optional output filename override inside `referenceDir`, e.g. `"forms.md"`. */
+  file?: string;
   /** Human-readable section heading for the reference doc. */
   title?: string;
   /** Short "When to read" summary shown in the core prompt's index table. */
-  summary: string;
+  summary?: string;
   /** Component names assigned to this reference file. */
   components?: string[];
   /** Alias for `components`. */

@@ -4,6 +4,14 @@
 //
 // Zero renderer / framework dependency — works with React, GPUI, Herdr, CLI, or web.
 
+function slugifyGroupFile(name) {
+  const slug = String(name || "group")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${slug || "group"}.md`;
+}
+
 function formatSignatureLines(specComponents, names) {
   return names
     .map((name) => {
@@ -77,16 +85,19 @@ export function generateProgressivePrompt(ui, components, options = {}) {
 
   // Assign remaining components into reference groups (plus auto-bucketed custom.md)
   const assigned = new Set(coreSet);
-  const allGroups = groups.map((g) => ({
-    file: g.file,
-    title: g.title || g.name || g.file.replace(/\.md$/, ""),
-    summary: g.summary || g.title || g.name || "",
-    names: Array.isArray(g.components)
-      ? g.components
-      : Array.isArray(g.names)
-        ? g.names
-        : [],
-  }));
+  const allGroups = groups.map((g) => {
+    const file = g.file || slugifyGroupFile(g.name || g.title);
+    return {
+      file,
+      title: g.title || g.name || file.replace(/\.md$/, ""),
+      summary: g.summary || g.title || g.name || "",
+      names: Array.isArray(g.components)
+        ? g.components
+        : Array.isArray(g.names)
+          ? g.names
+          : [],
+    };
+  });
 
   if (includeCustomGroup) {
     const groupedNames = new Set(allGroups.flatMap((g) => g.names));

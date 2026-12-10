@@ -1106,7 +1106,6 @@ export const DEFAULT_CORE_COMPONENTS = [
 export const COMPONENT_GROUPS = [
   {
     name: "Forms",
-    file: "forms.md",
     title: "Forms & Interactive Controls",
     summary:
       "Forms, option cards, chips, radio/checkbox/switch groups, selects, sliders, date pickers, inputs, icon buttons",
@@ -1135,7 +1134,6 @@ export const COMPONENT_GROUPS = [
   },
   {
     name: "Data",
-    file: "data.md",
     title: "Data, Tables, Media, Steps & Code",
     summary:
       "Editable tables, entity lists, lists, steps, rich tags, icons, images, code blocks, separators, inline callouts",
@@ -1158,7 +1156,6 @@ export const COMPONENT_GROUPS = [
   },
   {
     name: "Cards",
-    file: "cards.md",
     title: "KPI & Rich Card Blocks",
     summary:
       "Metric indicators, icon/image text blocks, and snippet/overview/context/composite/visual card grids",
@@ -1184,7 +1181,6 @@ export const COMPONENT_GROUPS = [
   },
   {
     name: "Charts",
-    file: "charts.md",
     title: "Charts",
     summary:
       "Stacked/grouped/horizontal bars, line, area, radar, pie, radial, and scatter charts",
@@ -1206,7 +1202,6 @@ export const COMPONENT_GROUPS = [
   },
   {
     name: "Layout",
-    file: "layout.md",
     title: "Layout Containers & Overlays",
     summary: "Inline headers, tabbed dashboards, accordions, carousels, modals",
     components: [
