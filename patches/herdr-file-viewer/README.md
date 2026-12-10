@@ -4,7 +4,7 @@
 
 If you use `herdr-file-viewer`'s `dock-main` layout, these two small edits add:
 
-1. **Optional Inbox sidebar block** in `dock-main.json` (at the top of the sidebar, above Spaces and Agents). The block starts `"hidden": true`, while the layout switch defaults `"default": true`: when `openui-dashboard` is installed, Herdr applies the switch's `"on"` state and shows Inbox; when `openui-dashboard` is not installed, `dock-main` still loads cleanly with zero errors.
+1. **Optional Inbox sidebar block** in `dock-main.json` (right after `agents`, above `notes` if present). The block starts `"hidden": true`, while the layout switch defaults `"default": true`: when `openui-dashboard` is installed, Herdr applies the switch's `"on"` state and shows Inbox; when `openui-dashboard` is not installed, `dock-main` still loads cleanly with zero errors.
 2. **"Open agent page beside" hover icon** in `viewer-pane/main.js` (right next to *"Open viewer beside"*), shown on any local or remote terminal pane.
 
 ## 1. `dock-main.json`
@@ -27,18 +27,18 @@ Add the `inbox` switch inside the root `"options"` object:
 }
 ```
 
-Insert the `inbox` block at the start of `sidebar-lists`'s `"children"` array (above `spaces` and `agents`):
+Insert the `inbox` block in `sidebar-lists`'s `"children"` array right after `agents` (and above `notes`, if present):
 
 ```json
+{ "id": "spaces", "...": "..." },
+{ "id": "agents", "...": "..." },
 {
   "id": "inbox",
   "type": "block",
   "min": 32,
   "hidden": true,
   "content": { "mod": "openui-dashboard", "props": { "mode": "sidebar" } }
-},
-{ "id": "spaces", "...": "..." },
-{ "id": "agents", "...": "..." }
+}
 ```
 
 ## 2. `viewer-pane/main.js`
