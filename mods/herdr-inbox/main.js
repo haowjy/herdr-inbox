@@ -81,14 +81,13 @@ function statusLabel(page) {
 
 // A rendered image's click: pop it out to fit, zoom and pan (render's "image" mode).
 function openImageLightbox(src, alt) {
-  const dims = coordinator.getImageDimensions(src);
   openOverlay({
     mod: "herdr-inbox",
     kind: "dialog",
     width: 0.88,
     height: 0.88,
     key: "herdr-inbox-image-lightbox",
-    props: { mode: "image", src, alt, w: dims?.w ?? null, h: dims?.h ?? null },
+    props: { mode: "image", src, alt },
   });
 }
 
@@ -232,7 +231,7 @@ export default class HerdrInbox extends View {
     if (mode === "sidebar") return this.renderSidebar();
     if (mode === "menu") return this.renderContextMenu(p.page, p.overlay);
     if (mode === "image") {
-      return this.renderImageLightbox(p.src, p.alt, p.overlay, p.w ?? null, p.h ?? null);
+      return this.renderImageLightbox(p.src, p.alt, p.overlay);
     }
     if (mode === "page") {
       const resolvedPage = coordinator.resolvePageId(p.page, {
@@ -248,10 +247,10 @@ export default class HerdrInbox extends View {
     return this.renderWindow();
   }
 
-  renderImageLightbox(src, alt, overlayId, imgW = null, imgH = null) {
+  renderImageLightbox(src, alt, overlayId) {
     const t = theme();
     const title = String(alt ?? "").trim() || "Image preview";
-    const dims = (imgW && imgH ? { w: imgW, h: imgH } : coordinator.getImageDimensions(src)) ?? null;
+    const dims = coordinator.getImageDimensions(src);
     const size = this.lbSize ?? null;
     const fitScale = () => {
       if (!size || !dims) return 1;

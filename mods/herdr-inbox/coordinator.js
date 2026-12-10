@@ -40,89 +40,6 @@ const IMAGE_READ_SCRIPT =
   'base64 < "$1"';
 const GIT_READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 
-// Safe file operations that work both inside $HOME and when HERDR_APP_HOME is
-// outside $HOME (e.g. /var/tmp sandboxes).
-async function safeReadText(filePath) {
-  try {
-    return await readTextFile(filePath);
-  } catch {
-    return null;
-  }
-}
-
-async function safeReaddir(dirPath) {
-  try {
-    return await fs.readdir(dirPath);
-  } catch {
-    try {
-      const res = await exec("ls", ["-1", dirPath]);
-      if (res.code === 0) {
-        return res.stdout
-          .split("\n")
-          .map((s) => s.trim())
-          .filter(Boolean);
-      }
-    } catch {}
-    return [];
-  }
-}
-
-async function safeWriteText(filePath, text) {
-  const lastSlash = filePath.lastIndexOf("/");
-  if (lastSlash > 0) {
-    await fs.mkdir(filePath.slice(0, lastSlash), { recursive: true });
-  }
-  await fs.writeFile(filePath, text);
-}
-
-async function safeAppendText(filePath, text) {
-  const lastSlash = filePath.lastIndexOf("/");
-  if (lastSlash > 0) {
-    await fs.mkdir(filePath.slice(0, lastSlash), { recursive: true });
-  }
-  await fs.appendFile(filePath, text);
-}
-
-async function safeUnlink(filePath) {
-  try {
-    await fs.unlink(filePath);
-  } catch {
-    try {
-      await exec("rm", ["-f", filePath]);
-    } catch {}
-  }
-}
-
-async function safeRename(fromPath, toPath) {
-  const lastSlash = toPath.lastIndexOf("/");
-  if (lastSlash > 0) {
-    await fs.mkdir(toPath.slice(0, lastSlash), { recursive: true });
-  }
-  try {
-    await fs.rename(fromPath, toPath);
-  } catch {
-    await exec("mv", [fromPath, toPath]);
-  }
-}
-
-const PATCH_IO = {
-  readText: safeReadText,
-  writeText: safeWriteText,
-  appendText: safeAppendText,
-  unlink: safeUnlink,
-  rename: safeRename,
-  readdir: safeReaddir,
-  rmDir: async (dirPath) => {
-    try {
-      await fs.rm(dirPath, { recursive: true, force: true });
-    } catch {
-      try {
-        await exec("rm", ["-rf", "--", dirPath]);
-      } catch {}
-    }
-  },
-};
-
 function parsePageId(pageId) {
   const s = String(pageId ?? "");
   const slash = s.indexOf("/");
@@ -130,19 +47,16 @@ function parsePageId(pageId) {
   return { machine: s.slice(0, slash), dirName: s.slice(slash + 1) };
 }
 
-function isSafePageId(pageId) {
-  const { machine, dirName } = parsePageId(pageId);
-  if (!isSafeName(dirName)) return false;
-  return machine == null || isSafeName(machine);
-}
-
-function makeIo(machine) {
-  if (!machine) return PATCH_IO;
-  const opts = { on: machine, timeout: 8000 };
+// Unified local + remote file IO via Herdr's host APIs (`on: null` runs locally).
+// Avoids Node-only `fs/promises` methods (`appendFile`, `rename`, `rm`) that
+// Herdr's runtime does not expose, and makes writes atomic on both local and remote.
+function makeIo(machine = null) {
+  const opts = { on: machine ?? null, timeout: 8000 };
+  const label = machine ?? "local";
   return {
     async readText(filePath) {
       try {
-        return await readTextFile(filePath, { on: machine });
+        return await readTextFile(filePath, machine ? { on: machine } : undefined);
       } catch {
         return null;
       }
@@ -157,25 +71,23 @@ function makeIo(machine) {
             .filter(Boolean);
         }
       } catch {}
-      return null; // null distinguishes unreachable/missing vs empty
+      return null;
     },
     async writeText(filePath, text) {
-      // Atomic write via sibling temp file + mv so concurrent local readers
-      // on the remote machine never observe a truncated file.
       const script =
         'dir=$(dirname -- "$1") && mkdir -p -- "$dir" || exit 1; ' +
         'tmp="$dir/.tmp.$$.$(basename -- "$1")"; ' +
         'printf "%s" "$2" > "$tmp" && mv -f -- "$tmp" "$1" || { rm -f -- "$tmp"; exit 1; }';
       const res = await exec("sh", ["-c", script, "sh", filePath, String(text ?? "")], opts);
       if (res.code !== 0) {
-        throw new Error(res.stderr?.trim() || `remote write failed on ${machine}`);
+        throw new Error(res.stderr?.trim() || `write failed (${label})`);
       }
     },
     async appendText(filePath, text) {
       const script = 'mkdir -p -- "$(dirname -- "$1")" && printf "%s" "$2" >> "$1"';
       const res = await exec("sh", ["-c", script, "sh", filePath, String(text ?? "")], opts);
       if (res.code !== 0) {
-        throw new Error(res.stderr?.trim() || `remote append failed on ${machine}`);
+        throw new Error(res.stderr?.trim() || `append failed (${label})`);
       }
     },
     async unlink(filePath) {
@@ -190,7 +102,7 @@ function makeIo(machine) {
         opts
       );
       if (res.code !== 0) {
-        throw new Error(res.stderr?.trim() || `remote rename failed on ${machine}`);
+        throw new Error(res.stderr?.trim() || `rename failed (${label})`);
       }
     },
     async rmDir(dirPath) {
@@ -200,6 +112,8 @@ function makeIo(machine) {
     },
   };
 }
+
+const LOCAL_IO = makeIo(null);
 
 function cleanTitle(s) {
   return String(s ?? "")
@@ -461,7 +375,7 @@ class InboxCoordinator {
     } catch {
       this.hasViewerMod = false;
     }
-    const raw = await safeReadText(`${appHome()}/mods/herdr-inbox/config.json`);
+    const raw = await LOCAL_IO.readText(`${appHome()}/mods/herdr-inbox/config.json`);
     if (!raw) return;
     try {
       this.rebuildLibrary(JSON.parse(raw));
@@ -470,26 +384,6 @@ class InboxCoordinator {
 
   pagesRoot() {
     return `${appHome()}/data/pages`;
-  }
-
-  async resolvePagesRoot(machine) {
-    if (!machine) return this.pagesRoot();
-    if (this.remotePagesRoots.has(machine)) {
-      return this.remotePagesRoots.get(machine);
-    }
-    try {
-      const res = await exec(
-        "sh",
-        ["-c", 'printf "%s" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/pages"'],
-        { on: machine, timeout: 8000 }
-      );
-      if (res.code === 0 && res.stdout.trim()) {
-        const root = res.stdout.trim();
-        this.remotePagesRoots.set(machine, root);
-        return root;
-      }
-    } catch {}
-    return null;
   }
 
   subscribe(cx) {
@@ -870,20 +764,18 @@ class InboxCoordinator {
 
       // Scan local machine first so local watchFolder updates are never blocked
       // by slow or timing-out remote machines.
-      const localDirs = (await safeReaddir(root)).filter(isSafeName);
-      const presentByMachine = new Map();
-      presentByMachine.set(null, new Set(localDirs));
+      const localDirs = ((await LOCAL_IO.readdir(root)) ?? []).filter(isSafeName);
+      const presentLocal = new Set(localDirs);
 
       for (const dirName of localDirs) {
         try {
-          await this.syncPageFolder(dirName, liveTerms, cx, null, root, PATCH_IO);
+          await this.syncPageFolder(dirName, liveTerms, cx, null, root, LOCAL_IO);
         } catch {}
       }
 
       // Remove deleted local folders right away
       for (const [id, page] of [...this.pages.entries()]) {
-        const m = page.machine ?? parsePageId(id).machine;
-        if (m == null && !presentByMachine.get(null).has(id)) {
+        if (page.machine == null && !presentLocal.has(id)) {
           this.disposeRuntime(id);
           this.pages.delete(id);
         }
@@ -952,7 +844,7 @@ class InboxCoordinator {
     cx,
     machine = null,
     root = null,
-    io = PATCH_IO,
+    io = LOCAL_IO,
     probeInfo = null
   ) {
     const { dirName } = parsePageId(pageId);
@@ -1190,15 +1082,10 @@ class InboxCoordinator {
 
   async appendAnswers(pageId, entries) {
     const page = this.pages.get(pageId);
-    const { machine, dirName } = parsePageId(pageId);
-    const m = page?.machine ?? machine;
-    const io = makeIo(m);
-    const baseRoot = page?.pageDir ? null : await this.resolvePagesRoot(m);
-    const dir = page?.pageDir ?? (baseRoot ? `${baseRoot}/${dirName}` : null);
-    if (!dir) return;
-    const filePath = `${dir}/answers.jsonl`;
+    if (!page?.pageDir) return;
+    const io = makeIo(page.machine);
     const lines = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
-    await io.appendText(filePath, lines);
+    await io.appendText(`${page.pageDir}/answers.jsonl`, lines);
     this.remoteFingerprints.delete(pageId);
   }
 
@@ -1216,8 +1103,7 @@ class InboxCoordinator {
     );
     // Remove pages belonging to deleted spaces (only on ready machines)
     for (const page of [...this.pages.values()]) {
-      const m = page.machine ?? parsePageId(page.pageId).machine;
-      if (!readyMachines.has(m)) continue;
+      if (!readyMachines.has(page.machine)) continue;
       if (page.space && !validSpaceIds.has(page.space)) {
         await this.dismissPage(page.pageId);
       }
@@ -1226,9 +1112,8 @@ class InboxCoordinator {
     const endedBySpace = new Map();
     for (const page of this.pages.values()) {
       if (!page.ended) continue;
-      const m = page.machine ?? parsePageId(page.pageId).machine;
-      if (!readyMachines.has(m)) continue;
-      const key = `${m ?? ""}:${page.space || "_none"}`;
+      if (!readyMachines.has(page.machine)) continue;
+      const key = `${page.machine ?? ""}:${page.space || "_none"}`;
       if (!endedBySpace.has(key)) endedBySpace.set(key, []);
       endedBySpace.get(key).push(page);
     }
@@ -1242,19 +1127,13 @@ class InboxCoordinator {
   }
 
   async dismissPage(pageId) {
-    if (!isSafePageId(pageId)) return;
     const page = this.pages.get(pageId);
-    const { machine, dirName } = parsePageId(pageId);
-    const m = page?.machine ?? machine;
-    const io = makeIo(m);
-    const baseRoot = page?.pageDir ? null : await this.resolvePagesRoot(m);
-    const dir = page?.pageDir ?? (baseRoot ? `${baseRoot}/${dirName}` : null);
+    if (!page?.pageDir) return;
+    const io = makeIo(page.machine);
     this.disposeRuntime(pageId);
     this.pages.delete(pageId);
     this.remoteFingerprints.delete(pageId);
-    if (dir) {
-      await io.rmDir(dir);
-    }
+    await io.rmDir(page.pageDir);
     this.notifyAll();
   }
 
@@ -1778,17 +1657,15 @@ class InboxCoordinator {
           const bytes = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
           // Copies are named per run (imageCache starts empty): clear the last run's first.
-          this.imageCacheCleared ??= PATCH_IO.rmDir(`${appHome()}/data/image-cache`);
+          this.imageCacheCleared ??= LOCAL_IO.rmDir(`${appHome()}/data/image-cache`);
           await this.imageCacheCleared;
           await fs.mkdir(`${appHome()}/data/image-cache`, { recursive: true });
-          const tmp = `${dest}.tmp-${Date.now()}`;
-          await fs.writeFile(tmp, bytes);
-          await safeRename(tmp, dest);
+          await fs.writeFile(dest, bytes);
           const dims = parseImageDimensions(bytes);
           if (dims) this.imageDims.set(rel, dims);
           if (prev?.rel && prev.rel !== rel) {
             this.imageDims.delete(prev.rel);
-            await safeUnlink(`${appHome()}/${prev.rel}`);
+            await LOCAL_IO.unlink(`${appHome()}/${prev.rel}`);
           }
           next = { rel, stamp };
         }
