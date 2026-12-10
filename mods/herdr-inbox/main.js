@@ -1055,6 +1055,7 @@ export default class HerdrInbox extends View {
             key: "herdr-inbox-image-lightbox",
             props: { mode: "image", src, alt },
           }),
+        onOpenUrl: (url) => coordinator.openUrl(page, url),
         getTextState: (formKey, fieldName, spec) =>
           this.getViewFieldState(page.pageId, formKey, fieldName, spec),
         callbacks: {

@@ -346,7 +346,7 @@ export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []
       size: z.enum(["extra-small", "small", "medium", "large"]).optional(),
     }),
     description:
-      'Clickable button. action: @ToAssistant("message") sends text back to your terminal (omitting action sends label), or @OpenUrl("https://...") opens a link. variant: "primary"|"secondary"|"tertiary". type: "normal"|"destructive".',
+      'Clickable button. action: @ToAssistant("message") sends text back to your terminal (omitting action sends label), or @OpenUrl("https://..." or "/path/to/page.html") opens a URL, localhost server, or local/remote HTML file. variant: "primary"|"secondary"|"tertiary". type: "normal"|"destructive".',
   });
 
   const Buttons = defineComponent({

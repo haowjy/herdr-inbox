@@ -73,9 +73,25 @@ export function setImageClickHandler(fn) {
   activeImageClickHandler = typeof fn === "function" ? fn : null;
 }
 
+let activeUrlHandler = null;
+export function setUrlHandler(fn) {
+  activeUrlHandler = typeof fn === "function" ? fn : null;
+}
+
+export function isSafeOpenTarget(url) {
+  if (typeof url !== "string") return false;
+  const s = url.trim();
+  return /^https?:\/\//i.test(s) || s.startsWith("/") || s.startsWith("file://");
+}
+
 export function openExternalUrl(url) {
-  if (!isSafeHttpUrl(url)) return;
+  if (!isSafeOpenTarget(url)) return;
   const u = url.trim();
+  if (activeUrlHandler) {
+    activeUrlHandler(u);
+    return;
+  }
+  if (!isSafeHttpUrl(u)) return;
   exec("xdg-open", [u]).catch(() => {
     exec("open", [u]).catch(() => {});
   });

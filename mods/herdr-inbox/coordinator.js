@@ -430,6 +430,8 @@ class InboxCoordinator {
     this.hasSyncedRemotes = false;
     // "${machine|'local'}:${src}" -> relative appHome asset path | "loading" | "error"
     this.imageCache = new Map();
+    // Whether the optional `viewer` mod is installed locally (for remote HTML / localhost tunneling)
+    this.hasViewerMod = false;
   }
 
   rebuildLibrary(config) {
@@ -444,6 +446,11 @@ class InboxCoordinator {
   async ensureConfig() {
     if (this.configLoaded) return;
     this.configLoaded = true;
+    try {
+      this.hasViewerMod = await fs.exists(`${appHome()}/mods/viewer/mod.json`);
+    } catch {
+      this.hasViewerMod = false;
+    }
     const raw = await safeReadText(`${appHome()}/mods/herdr-inbox/config.json`);
     if (!raw) return;
     try {
@@ -1795,6 +1802,42 @@ class InboxCoordinator {
     });
 
     return null;
+  }
+
+  // Open an @OpenUrl target: delegate local/remote HTML files, file paths, and
+  // localhost URLs to the optional `viewer` mod (which serves & SSH-tunnels
+  // remote pages automatically), and open external http(s) URLs in the browser.
+  openUrl(page, rawTarget) {
+    if (typeof rawTarget !== "string") return;
+    let target = rawTarget.trim();
+    if (!target) return;
+    if (target.startsWith("file://")) {
+      try {
+        target = decodeURIComponent(target.slice("file://".length));
+      } catch {
+        target = target.slice("file://".length);
+      }
+    }
+    const isHttp = /^https?:\/\//i.test(target);
+    const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(\/|$)/i.test(target);
+    const isFilePath = target.startsWith("/");
+
+    if (this.hasViewerMod && (isFilePath || isLocalhost)) {
+      openOverlay({
+        kind: "popup",
+        at: "pointer",
+        width: 230,
+        height: 38,
+        mod: "viewer",
+        props: { open: { path: target, on: page?.machine ?? null } },
+      });
+      return;
+    }
+    if (isHttp || (isFilePath && !page?.machine)) {
+      exec("xdg-open", [target]).catch(() => {
+        exec("open", [target]).catch(() => {});
+      });
+    }
   }
 }
 
