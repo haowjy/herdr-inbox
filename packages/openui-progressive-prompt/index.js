@@ -1,137 +1,8 @@
 // Progressive OpenUI Lang system-prompt generator.
-// Splits any OpenUI component library into:
-//   1. A compact core prompt (syntax rules + core components + reference index table)
-//   2. Per-category reference docs containing pure component signatures derived
-//      directly from `library.toSpec()` (zero string slicing, zero duplicated rules).
+// Pure function: takes any @openuidev/lang-core component list + group definitions
+// and returns a JSON-serializable { core, references, stats } object (writes no files).
 //
-// Zero Herdr / GPUI dependency — safe to import in Node, browsers, or any JS/TS app.
-
-export const DEFAULT_CORE_COMPONENTS = [
-  "Stack",
-  "Card",
-  "CardHeader",
-  "TextContent",
-  "MarkDownRenderer",
-  "Callout",
-  "Buttons",
-  "Button",
-];
-
-export const DEFAULT_COMPONENT_GROUPS = [
-  {
-    file: "forms.md",
-    title: "Forms & Interactive Controls",
-    summary:
-      "Forms, option cards, chips, radio/checkbox/switch groups, selects, sliders, date pickers, inputs, icon buttons",
-    names: [
-      "Form",
-      "FormControl",
-      "RadioGroup",
-      "RadioItem",
-      "CheckBoxGroup",
-      "CheckBoxItem",
-      "SwitchGroup",
-      "SwitchItem",
-      "Select",
-      "SelectItem",
-      "Input",
-      "TextArea",
-      "DatePicker",
-      "Slider",
-      "Label",
-      "Chips",
-      "ChipItem",
-      "OptionCards",
-      "OptionCard",
-      "IconButton",
-    ],
-  },
-  {
-    file: "data.md",
-    title: "Data, Tables, Media, Steps & Code",
-    summary:
-      "Tables, editable tables, entity lists, lists, steps, tags, icons, images, code blocks, separators, inline callouts",
-    names: [
-      "Table",
-      "Col",
-      "EditableTable",
-      "EntityList",
-      "ListBlock",
-      "ListItem",
-      "Steps",
-      "StepsItem",
-      "TagBlock",
-      "Tag",
-      "Icon",
-      "Image",
-      "ImageBlock",
-      "ImageGallery",
-      "CodeBlock",
-      "Separator",
-      "TextCallout",
-    ],
-  },
-  {
-    file: "cards.md",
-    title: "KPI & Rich Card Blocks",
-    summary:
-      "Metric indicators, icon/image text blocks, and snippet/overview/context/composite/visual card grids",
-    names: [
-      "Text",
-      "BoldText",
-      "IconText",
-      "ImageText",
-      "ImageTextLarge",
-      "MetricIndicatorInline",
-      "MetricIndicatorWithStrikethrough",
-      "SnippetCardBlock",
-      "SnippetCardItem",
-      "OverviewCardBlock",
-      "OverviewCardItem",
-      "ContextCardBlock",
-      "ContextCardItem",
-      "CompositeCardBlock",
-      "CompositeCardItem",
-      "VisualCardBlock",
-      "VisualCardItem",
-    ],
-  },
-  {
-    file: "charts.md",
-    title: "Charts",
-    summary:
-      "Stacked/grouped/horizontal bars, line, area, radar, pie, radial, and scatter charts",
-    names: [
-      "SingleStackedBarChart",
-      "BarChart",
-      "HorizontalBarChart",
-      "LineChart",
-      "AreaChart",
-      "RadarChart",
-      "PieChart",
-      "RadialChart",
-      "Series",
-      "Slice",
-      "Point",
-      "ScatterSeries",
-      "ScatterChart",
-    ],
-  },
-  {
-    file: "layout.md",
-    title: "Layout Containers & Overlays",
-    summary: "Inline headers, tabbed dashboards, accordions, carousels, modals",
-    names: [
-      "InlineHeader",
-      "Tabs",
-      "TabItem",
-      "Accordion",
-      "AccordionItem",
-      "Carousel",
-      "Modal",
-    ],
-  },
-];
+// Zero renderer / framework dependency — works with React, GPUI, Herdr, CLI, or web.
 
 function formatSignatureLines(specComponents, names) {
   return names
@@ -147,7 +18,19 @@ function formatSignatureLines(specComponents, names) {
 
 /**
  * Generate a progressively disclosed OpenUI Lang prompt set from any OpenUI
- * component list. Pure function: returns a JSON-serializable object and writes no files.
+ * component list.
+ *
+ * @param {{ createLibrary: Function }} ui - `@openuidev/lang-core` module
+ * @param {Array<{ name: string }>} components - defined OpenUI components
+ * @param {object} [options]
+ * @param {string} [options.root="Stack"] - root component name (always in core)
+ * @param {string[]} [options.coreComponents] - component names included in the core prompt
+ * @param {Array<{ name?: string, file: string, title?: string, summary: string, components?: string[], names?: string[] }>} [options.groups=[]]
+ * @param {string} [options.referenceDir="reference"] - relative folder for index links
+ * @param {boolean} [options.includeCustomGroup=true] - auto-bucket uncategorized components into `custom.md`
+ * @param {Array<{ file: string, title: string, summary: string, markdown: string }>} [options.extraReferences=[]]
+ * @param {object} [options.promptOptions] - forwarded to `library.prompt(...)` (e.g. `editMode`, `preamble`)
+ * @param {string} [options.headerPrefix="OpenUI Lang Reference"]
  */
 export function generateProgressivePrompt(ui, components, options = {}) {
   if (!ui || typeof ui.createLibrary !== "function") {
@@ -159,12 +42,13 @@ export function generateProgressivePrompt(ui, components, options = {}) {
   const root = options.root || "Stack";
   const coreNames = Array.isArray(options.coreComponents)
     ? options.coreComponents
-    : DEFAULT_CORE_COMPONENTS;
-  const groups = Array.isArray(options.groups)
-    ? options.groups
-    : DEFAULT_COMPONENT_GROUPS;
+    : [root];
+  const groups = Array.isArray(options.groups) ? options.groups : [];
   const referenceDir = options.referenceDir ?? "reference";
   const includeCustomGroup = options.includeCustomGroup !== false;
+  const extraReferences = Array.isArray(options.extraReferences)
+    ? options.extraReferences
+    : [];
   const promptOptions = { editMode: false, ...(options.promptOptions || {}) };
   const headerPrefix = options.headerPrefix || "OpenUI Lang Reference";
 
@@ -193,7 +77,16 @@ export function generateProgressivePrompt(ui, components, options = {}) {
 
   // Assign remaining components into reference groups (plus auto-bucketed custom.md)
   const assigned = new Set(coreSet);
-  const allGroups = groups.map((g) => ({ ...g }));
+  const allGroups = groups.map((g) => ({
+    file: g.file,
+    title: g.title || g.name || g.file.replace(/\.md$/, ""),
+    summary: g.summary || g.title || g.name || "",
+    names: Array.isArray(g.components)
+      ? g.components
+      : Array.isArray(g.names)
+        ? g.names
+        : [],
+  }));
 
   if (includeCustomGroup) {
     const groupedNames = new Set(allGroups.flatMap((g) => g.names));
@@ -244,15 +137,27 @@ export function generateProgressivePrompt(ui, components, options = {}) {
     });
   }
 
+  for (const extra of extraReferences) {
+    references.push({
+      file: extra.file,
+      title: extra.title,
+      summary: extra.summary,
+      components: [],
+      signatures: "",
+      markdown: extra.markdown,
+    });
+  }
+
   const refPath = (file) => (referenceDir ? `${referenceDir}/${file}` : file);
-  const indexRows = references.map(
-    (ref) =>
-      `| \`${refPath(ref.file)}\` | ${ref.summary} (${ref.components.length} components) |`
-  );
+  const indexRows = references.map((ref) => {
+    const suffix =
+      ref.components.length > 0 ? ` (${ref.components.length} components)` : "";
+    return `| \`${refPath(ref.file)}\` | ${ref.summary}${suffix} |`;
+  });
   const indexTable =
     indexRows.length > 0
       ? [
-          "## Additional components (read only when needed)",
+          "## Additional components & references (read only when needed)",
           "",
           "| Reference file | When to read |",
           "|---|---|",

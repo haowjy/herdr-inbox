@@ -1033,105 +1033,9 @@ export function createOpenUIHerdrLibrary(ui, config = null) {
     VisualCardBlock,
   ];
 
-  const allGroups = [
-    {
-      name: "Layout",
-      components: [
-        "Stack",
-        "Card",
-        "CardHeader",
-        "InlineHeader",
-        "Tabs",
-        "TabItem",
-        "Accordion",
-        "AccordionItem",
-        "Carousel",
-        "Modal",
-        "Separator",
-      ],
-    },
-    {
-      name: "Content & Data",
-      components: [
-        "TextContent",
-        "MarkDownRenderer",
-        "Callout",
-        "TextCallout",
-        "Steps",
-        "StepsItem",
-        "TagBlock",
-        "Tag",
-        "Icon",
-        "Image",
-        "ImageBlock",
-        "ImageGallery",
-        "Table",
-        "Col",
-        "EditableTable",
-        "EntityList",
-        "ListBlock",
-        "ListItem",
-        "CodeBlock",
-        "SingleStackedBarChart",
-        "BarChart",
-        "HorizontalBarChart",
-        "LineChart",
-        "AreaChart",
-        "RadarChart",
-        "PieChart",
-        "RadialChart",
-        "Slice",
-        "ScatterChart",
-        "ScatterSeries",
-        "Point",
-        "Series",
-        "Text",
-        "BoldText",
-        "IconText",
-        "ImageText",
-        "ImageTextLarge",
-        "MetricIndicatorInline",
-        "MetricIndicatorWithStrikethrough",
-        "SnippetCardBlock",
-        "SnippetCardItem",
-        "OverviewCardBlock",
-        "OverviewCardItem",
-        "ContextCardBlock",
-        "ContextCardItem",
-        "CompositeCardBlock",
-        "CompositeCardItem",
-        "VisualCardBlock",
-        "VisualCardItem",
-      ],
-    },
-    {
-      name: "Forms & Actions",
-      components: [
-        "Form",
-        "FormControl",
-        "Label",
-        "OptionCards",
-        "OptionCard",
-        "Chips",
-        "ChipItem",
-        "RadioGroup",
-        "RadioItem",
-        "CheckBoxGroup",
-        "CheckBoxItem",
-        "SwitchGroup",
-        "SwitchItem",
-        "Select",
-        "SelectItem",
-        "Slider",
-        "DatePicker",
-        "Input",
-        "TextArea",
-        "Buttons",
-        "Button",
-        "IconButton",
-      ],
-    },
-  ];
+  const coreComponents = Array.isArray(config?.coreComponents)
+    ? config.coreComponents
+    : DEFAULT_CORE_COMPONENTS;
 
   const enabledGroupSet = Array.isArray(config?.enabledGroups)
     ? new Set(config.enabledGroups)
@@ -1141,15 +1045,18 @@ export function createOpenUIHerdrLibrary(ui, config = null) {
   );
   disabledSet.delete("Stack"); // Stack is always required as root
 
-  const componentGroups = allGroups
+  const componentGroups = COMPONENT_GROUPS
     .filter((g) => !enabledGroupSet || enabledGroupSet.has(g.name))
     .map((g) => ({
-      name: g.name,
+      ...g,
       components: g.components.filter((n) => !disabledSet.has(n)),
     }))
     .filter((g) => g.components.length > 0);
 
   const allowedNames = new Set(["Stack"]);
+  for (const n of coreComponents) {
+    if (!disabledSet.has(n)) allowedNames.add(n);
+  }
   for (const g of componentGroups) {
     for (const n of g.components) allowedNames.add(n);
   }
@@ -1158,7 +1065,10 @@ export function createOpenUIHerdrLibrary(ui, config = null) {
   const library = createLibrary({
     root: "Stack",
     components,
-    componentGroups,
+    componentGroups: componentGroups.map(({ name, components: comps }) => ({
+      name,
+      components: comps,
+    })),
   });
 
   const specComponents = library.toSpec()?.components ?? {};
@@ -1166,6 +1076,144 @@ export function createOpenUIHerdrLibrary(ui, config = null) {
     Object.entries(specComponents).map(([name, spec]) => [name, spec.signature])
   );
 
-  return { library, components, componentGroups, componentSignatures };
+  return {
+    library,
+    components,
+    componentGroups,
+    componentSignatures,
+    coreComponents: coreComponents.filter((n) => allowedNames.has(n)),
+  };
 }
+
+export const DEFAULT_CORE_COMPONENTS = [
+  "Stack",
+  "Card",
+  "CardHeader",
+  "TextContent",
+  "MarkDownRenderer",
+  "Callout",
+  "TagBlock",
+  "Table",
+  "Col",
+  "Buttons",
+  "Button",
+];
+
+export const COMPONENT_GROUPS = [
+  {
+    name: "Forms",
+    file: "forms.md",
+    title: "Forms & Interactive Controls",
+    summary:
+      "Forms, option cards, chips, radio/checkbox/switch groups, selects, sliders, date pickers, inputs, icon buttons",
+    components: [
+      "Form",
+      "FormControl",
+      "Label",
+      "OptionCards",
+      "OptionCard",
+      "Chips",
+      "ChipItem",
+      "RadioGroup",
+      "RadioItem",
+      "CheckBoxGroup",
+      "CheckBoxItem",
+      "SwitchGroup",
+      "SwitchItem",
+      "Select",
+      "SelectItem",
+      "Slider",
+      "DatePicker",
+      "Input",
+      "TextArea",
+      "IconButton",
+    ],
+  },
+  {
+    name: "Data",
+    file: "data.md",
+    title: "Data, Tables, Media, Steps & Code",
+    summary:
+      "Editable tables, entity lists, lists, steps, rich tags, icons, images, code blocks, separators, inline callouts",
+    components: [
+      "EditableTable",
+      "EntityList",
+      "ListBlock",
+      "ListItem",
+      "Steps",
+      "StepsItem",
+      "Tag",
+      "Icon",
+      "Image",
+      "ImageBlock",
+      "ImageGallery",
+      "CodeBlock",
+      "Separator",
+      "TextCallout",
+    ],
+  },
+  {
+    name: "Cards",
+    file: "cards.md",
+    title: "KPI & Rich Card Blocks",
+    summary:
+      "Metric indicators, icon/image text blocks, and snippet/overview/context/composite/visual card grids",
+    components: [
+      "Text",
+      "BoldText",
+      "IconText",
+      "ImageText",
+      "ImageTextLarge",
+      "MetricIndicatorInline",
+      "MetricIndicatorWithStrikethrough",
+      "SnippetCardBlock",
+      "SnippetCardItem",
+      "OverviewCardBlock",
+      "OverviewCardItem",
+      "ContextCardBlock",
+      "ContextCardItem",
+      "CompositeCardBlock",
+      "CompositeCardItem",
+      "VisualCardBlock",
+      "VisualCardItem",
+    ],
+  },
+  {
+    name: "Charts",
+    file: "charts.md",
+    title: "Charts",
+    summary:
+      "Stacked/grouped/horizontal bars, line, area, radar, pie, radial, and scatter charts",
+    components: [
+      "SingleStackedBarChart",
+      "BarChart",
+      "HorizontalBarChart",
+      "LineChart",
+      "AreaChart",
+      "RadarChart",
+      "PieChart",
+      "RadialChart",
+      "Series",
+      "Slice",
+      "Point",
+      "ScatterSeries",
+      "ScatterChart",
+    ],
+  },
+  {
+    name: "Layout",
+    file: "layout.md",
+    title: "Layout Containers & Overlays",
+    summary: "Inline headers, tabbed dashboards, accordions, carousels, modals",
+    components: [
+      "InlineHeader",
+      "Tabs",
+      "TabItem",
+      "Accordion",
+      "AccordionItem",
+      "Carousel",
+      "Modal",
+    ],
+  },
+];
 

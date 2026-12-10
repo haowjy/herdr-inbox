@@ -37,18 +37,7 @@ Inside `$PAGE_DIR/`:
 
 ## 4. Live read-only `Query` tools (Herdr mod)
 
-Interval is in seconds (clamped `>= 5s`; paused when hidden; off when ended):
-
-| Tool | Args | Returns |
-|---|---|---|
-| `git_status` | `{}` | `{ branch, ahead, behind, clean, count, files: [{ path, status }] }` |
-| `git_diff_stat` | `{}` | `{ files: [{ file, added, removed }], count, totalAdded, totalRemoved }` |
-| `agents` | `{}` | `{ rows: [{ address, name, space, status, age }], count }` |
-
-```
-diff = Query("git_diff_stat", {}, { files: [] }, 5)
-tbl = Table([Col("File", diff.files.file), Col("+", diff.files.added, "number"), Col("-", diff.files.removed, "number")])
-```
+When live tools are enabled in `config.json`, read `reference/live-tools.md` (linked in `PROMPT.md`'s index table) for the exact tool names, return shapes, and `Query(...)` polling syntax.
 
 ## 5. Keep the dashboard and chat clean
 

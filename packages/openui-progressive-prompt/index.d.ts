@@ -1,14 +1,25 @@
 import type { createLibrary, defineComponent } from "@openuidev/lang-core";
 
 export interface PromptComponentGroup {
+  /** Group name (also usable for `enabledGroups` filtering). */
+  name?: string;
   /** Output filename inside `referenceDir`, e.g. `"forms.md"`. */
   file: string;
   /** Human-readable section heading for the reference doc. */
-  title: string;
+  title?: string;
   /** Short "When to read" summary shown in the core prompt's index table. */
   summary: string;
   /** Component names assigned to this reference file. */
-  names: string[];
+  components?: string[];
+  /** Alias for `components`. */
+  names?: string[];
+}
+
+export interface ExtraReferenceDoc {
+  file: string;
+  title: string;
+  summary: string;
+  markdown: string;
 }
 
 export interface ProgressivePromptOptions {
@@ -22,7 +33,9 @@ export interface ProgressivePromptOptions {
   referenceDir?: string;
   /** Auto-bucket uncategorized/custom components into `custom.md`. Default: `true`. */
   includeCustomGroup?: boolean;
-  /** Forwarded to `@openuidev/lang-core`'s `library.prompt(options)` (e.g. `editMode`, `preamble`, `tools`). */
+  /** Additional non-component reference docs (e.g. live Query tools) to include in the index. */
+  extraReferences?: ExtraReferenceDoc[];
+  /** Forwarded to `@openuidev/lang-core`'s `library.prompt(options)` (e.g. `editMode`, `preamble`). */
   promptOptions?: Record<string, unknown>;
   /** Heading prefix for generated reference docs. Default: `"OpenUI Lang Reference"`. */
   headerPrefix?: string;
@@ -55,9 +68,6 @@ export interface ProgressivePromptResult {
 }
 
 export type DefinedOpenUIComponent = ReturnType<typeof defineComponent>;
-
-export const DEFAULT_CORE_COMPONENTS: string[];
-export const DEFAULT_COMPONENT_GROUPS: PromptComponentGroup[];
 
 export function generateProgressivePrompt(
   ui: { createLibrary: typeof createLibrary },

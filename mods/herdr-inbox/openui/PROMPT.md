@@ -21,6 +21,9 @@ CardHeader(title?: string, subtitle?: string) — Header with optional title and
 TextContent(text: string, size?: "small" | "default" | "large" | "small-heavy" | "large-heavy") — Plain text block. size: "small" | "default" | "large" | "small-heavy" | "large-heavy".
 MarkDownRenderer(textMarkdown: string, variant?: "clear" | "card" | "sunk") — Renders Markdown text (headings, lists, code, links, bold/italic).
 Callout(variant: "info" | "warning" | "error" | "success" | "neutral", title: string, description: string) — Highlighted notice box. variant: "info" | "warning" | "error" | "success" | "neutral".
+TagBlock(tags: string[], size?: "sm" | "md" | "lg") — Row of string tags. tags: string[]. size: "sm"|"md"|"lg".
+Table(columns: Col[]) — Data table built from Col definitions. Works with static arrays or plucked Query fields (e.g. q.files.file).
+Col(label: string, data: any, type?: "string" | "number" | "action") — Column definition for Table: label, data (array of values or components), optional type.
 Buttons(buttons: Button[], direction?: "row" | "column") — Group of alternative Button choices (counts as one control). direction: "row" (default) | "column".
 Button(label: string, action?: any, variant?: "primary" | "secondary" | "tertiary", type?: "normal" | "destructive", size?: "extra-small" | "small" | "medium" | "large") — Clickable button. action: @ToAssistant("message") sends text back to your terminal (omitting action sends label), or @OpenUrl("https://...") opens a link. variant: "primary"|"secondary"|"tertiary". type: "normal"|"destructive".
 
@@ -67,12 +70,13 @@ Before finishing, walk your output and verify:
 1. root = Stack(...) is the FIRST line (for optimal streaming).
 2. Every referenced name is defined. Every defined name (other than root) is reachable from root.
 
-## Additional components (read only when needed)
+## Additional components & references (read only when needed)
 
 | Reference file | When to read |
 |---|---|
 | `reference/forms.md` | Forms, option cards, chips, radio/checkbox/switch groups, selects, sliders, date pickers, inputs, icon buttons (20 components) |
-| `reference/data.md` | Tables, editable tables, entity lists, lists, steps, tags, icons, images, code blocks, separators, inline callouts (17 components) |
+| `reference/data.md` | Editable tables, entity lists, lists, steps, rich tags, icons, images, code blocks, separators, inline callouts (14 components) |
 | `reference/cards.md` | Metric indicators, icon/image text blocks, and snippet/overview/context/composite/visual card grids (17 components) |
 | `reference/charts.md` | Stacked/grouped/horizontal bars, line, area, radar, pie, radial, and scatter charts (13 components) |
 | `reference/layout.md` | Inline headers, tabbed dashboards, accordions, carousels, modals (7 components) |
+| `reference/live-tools.md` | Auto-refreshing read-only Query tools (git_status, git_diff_stat, agents) |

@@ -3,7 +3,7 @@ import path from "node:path";
 import * as lc from "@openuidev/lang-core";
 import { z } from "zod";
 import { createOpenUIHerdrLibrary } from "../packages/openui-herdr-js/library.js";
-import { generateProgressivePrompt } from "../packages/openui-herdr-js/prompt.js";
+import { generateProgressivePrompt } from "../packages/openui-progressive-prompt/index.js";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const modDir = path.join(repoRoot, "mods", "herdr-inbox");
@@ -12,16 +12,56 @@ const refDir = path.join(outDir, "reference");
 const configPath = path.join(modDir, "config.json");
 const outPath = path.join(outDir, "PROMPT.md");
 
+const TOOL_ROWS = {
+  git_status:
+    "| `git_status` | `{}` | `{ branch, ahead, behind, clean, count, files: [{ path, status }] }` |",
+  git_diff_stat:
+    "| `git_diff_stat` | `{}` | `{ files: [{ file, added, removed }], count, totalAdded, totalRemoved }` |",
+  agents:
+    "| `agents` | `{}` | `{ rows: [{ address, name, space, status, age }], count }` |",
+};
+
 const ui = { ...lc, z };
 const config = JSON.parse(await readFile(configPath, "utf8"));
-const { components: enabledComponents } = createOpenUIHerdrLibrary(ui, config);
+const { components, componentGroups, coreComponents } =
+  createOpenUIHerdrLibrary(ui, config);
 
-const result = generateProgressivePrompt(ui, enabledComponents, {
+const enabledTools = Array.isArray(config.liveTools)
+  ? config.liveTools.filter((t) => Boolean(TOOL_ROWS[t]))
+  : Object.keys(TOOL_ROWS);
+
+const extraReferences =
+  enabledTools.length > 0
+    ? [
+        {
+          file: "live-tools.md",
+          title: "Live Query Tools",
+          summary: `Auto-refreshing read-only Query tools (${enabledTools.join(", ")})`,
+          markdown: [
+            "# OpenUI Lang Reference — Live Query Tools",
+            "",
+            "Interval is in seconds (clamped `>= 5s`; paused when hidden; off when ended).",
+            "",
+            "| Tool | Args | Returns |",
+            "|---|---|---|",
+            ...enabledTools.map((t) => TOOL_ROWS[t]),
+            "",
+            "```",
+            `diff = Query("git_diff_stat", {}, { files: [] }, 5)`,
+            `tbl = Table([Col("File", diff.files.file), Col("+", diff.files.added, "number"), Col("-", diff.files.removed, "number")])`,
+            "```",
+            "",
+          ].join("\n"),
+        },
+      ]
+    : [];
+
+const result = generateProgressivePrompt(ui, components, {
   root: "Stack",
-  coreComponents: config.coreComponents,
-  groups: config.promptGroups,
+  coreComponents,
+  groups: componentGroups,
   referenceDir: "reference",
-  headerPrefix: "OpenUI Lang Reference",
+  extraReferences,
   promptOptions: {
     editMode: true,
     preamble:

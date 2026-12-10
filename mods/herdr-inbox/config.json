@@ -1,5 +1,5 @@
 {
-  "enabledGroups": ["Layout", "Content & Data", "Forms & Actions"],
+  "enabledGroups": ["Forms", "Data", "Cards", "Charts", "Layout"],
   "disabledComponents": [],
   "coreComponents": [
     "Stack",
@@ -8,6 +8,9 @@
     "TextContent",
     "MarkDownRenderer",
     "Callout",
+    "TagBlock",
+    "Table",
+    "Col",
     "Buttons",
     "Button"
   ],
