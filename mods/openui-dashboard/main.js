@@ -2,7 +2,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { InputState, TextView, Textarea, TextareaState } from "gpui-base";
 import { appHome, checking, closeOverlay, focused, layout, openOverlay, props, run, spaces, theme } from "herdr";
 import { coordinator } from "./coordinator.js";
-import { formatDuration, parseDashboardLink } from "./core.js";
+import { formatDuration, parentPageId, parseDashboardLink } from "./core.js";
 import { RADIUS, TYPE, renderOpenUI } from "./openui-herdr-js/index.js";
 
 function appIcon(program, size, t) {
@@ -1002,6 +1002,8 @@ export default class OpenUIDashboard extends View {
     const stagedCount = page.staged?.size ?? 0;
 
     // Slim native-style header bar (~28px, matching herdr's pane header)
+    const parentId = parentPageId(page.pageId);
+    const hasParent = Boolean(parentId && coordinator.pages.has(parentId));
     const hdrIcon = appIcon(page.program, 14, t);
     const hdrPrimary =
       page.space_name && page.space_name !== "Unassigned" ? page.space_name : page.agent;
@@ -1014,7 +1016,7 @@ export default class OpenUIDashboard extends View {
       .justify_between()
       .gap(8)
       .h(28)
-      .px(12)
+      .px(hasParent ? 8 : 12)
       .bg(t.background)
       .border_b_1()
       .border_color(t.border)
@@ -1027,6 +1029,25 @@ export default class OpenUIDashboard extends View {
           .flex_1()
           .min_w(0)
           .overflow_hidden()
+          .when(hasParent, (el) =>
+            el.child(
+              iconBtn(
+                `page-back-${page.pageId}`,
+                "chevron-left",
+                "Back to parent dashboard",
+                () => {
+                  if (inWindow) {
+                    this.selectInWindow(parentId);
+                    this.renderCx?.notify();
+                  } else {
+                    coordinator.openPageDefault(parentId, this.renderCx);
+                  }
+                },
+                t,
+                { iconSize: 15 }
+              )
+            )
+          )
           .child(
             hdrIcon ??
               div()

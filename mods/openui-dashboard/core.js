@@ -81,6 +81,15 @@ export function parseDashboardLink(rawUrl) {
   return target || null;
 }
 
+export function parentPageId(pageId) {
+  const s = String(pageId ?? "");
+  const slash = s.indexOf("/");
+  const prefix = slash === -1 ? "" : s.slice(0, slash + 1);
+  const dirName = slash === -1 ? s : s.slice(slash + 1);
+  const sep = dirName.indexOf("--");
+  return sep > 0 ? `${prefix}${dirName.slice(0, sep)}` : null;
+}
+
 const ACTION_BLOCK_TYPES = new Set([
   "ListItem",
   "OverviewCardBlock",

@@ -473,7 +473,7 @@ const INDEX_HTML = `<!doctype html>
   </main>
 </div>
 <script type="module">
-import { buildFormPayload, extractButtonAction as extractBtn, formatAnswers, formatDuration, parseDashboardLink } from "/core.js";
+import { buildFormPayload, extractButtonAction as extractBtn, formatAnswers, formatDuration, parentPageId, parseDashboardLink } from "/core.js";
 const PALETTE = ["#2563eb","#16a34a","#d97706","#dc2626","#7c3aed","#0891b2"];
 let data = { pages: [], pagesDir: "", manualPath: "" };
 let selectedId = null;
@@ -1089,6 +1089,14 @@ function render() {
 
   hdr.innerHTML = "";
   const hdrLeft = el("div", "page-hdr-left");
+  const parentId = parentPageId(page.pageId);
+  if (parentId && data.pages.some((p) => p.pageId === parentId)) {
+    const backBtn = el("button", "btn secondary", "← Back");
+    backBtn.type = "button";
+    backBtn.style.cssText = "padding:2px 8px;font-size:11px";
+    backBtn.onclick = () => { selectedId = parentId; render(); };
+    hdrLeft.appendChild(backBtn);
+  }
   hdrLeft.appendChild(el("span", "page-hdr-title", page.space_name + " · " + page.agent));
   hdrLeft.appendChild(el("span", "page-hdr-tid", page.pageId));
   hdr.appendChild(hdrLeft);
