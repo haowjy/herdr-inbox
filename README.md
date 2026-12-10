@@ -91,7 +91,7 @@ As one concrete example (not a multi-task benchmark suite), we ran a single 2-tu
 | Approach | Prompt | Turn 1 | Turn 2 | Total written | Preview (Turn 1) |
 |---|---:|---:|---:|---:|---|
 | **Raw HTML**<br>Browser only | 0 | 8,382 tok<br>7 ops · 1m50s | 1,861 tok<br>15 edits · 56s | **10,243 tok** | <img src="docs/benchmarks/raw-html.png" alt="Raw HTML" width="260"> |
-| **Plain Markdown**<br>Static `.md`, no UI | 0 | 571 tok<br>1 write · 12s | 550 tok<br>2 edits · 15s | **1,121 tok** | Static checkboxes,<br>manual copy |
+| **Plain Markdown**<br>Static `.md`, no UI | 0 | 571 tok<br>1 write · 12s | 550 tok<br>2 edits · 15s | **1,121 tok** | <img src="docs/benchmarks/plain-md.png" alt="Plain Markdown" width="260"> |
 | **OpenUI (flat 82)**<br>Native GPUI | 4,620 tok | 1,010 tok<br>1 write · 1m30s | 279 tok<br>1 patch · 33s | **1,289 tok** | <img src="docs/benchmarks/openui-flat.png" alt="OpenUI flat prompt" width="260"> |
 | **`herdr-inbox` (progressive)**<br>Native GPUI + terminal paste | 2,651 tok* | **811 tok**<br>1 write · 53s | **87 tok**<br>1 patch · 4 lines | **898 tok** | <img src="docs/benchmarks/openui-progressive.png" alt="herdr-inbox progressive" width="260"> |
 
