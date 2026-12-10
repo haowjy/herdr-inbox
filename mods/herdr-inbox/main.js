@@ -594,7 +594,7 @@ export default class HerdrInbox extends View {
       card.child(
         div()
           .pl(21)
-          .max_h(30)
+          .max_h(36)
           .overflow_hidden()
           .opacity(0.85)
           .child(

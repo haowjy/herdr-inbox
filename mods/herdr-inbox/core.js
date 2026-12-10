@@ -60,9 +60,12 @@ export function splitStatementSources(source) {
 
 export function extractButtonAction(node) {
   const label = String(node?.props?.label ?? "Click");
-  const action = node?.props?.action;
+  let action = node?.props?.action;
   if (!action || typeof action !== "object") {
     return { kind: "to_assistant", label, message: label };
+  }
+  if (action.name === "Action" && Array.isArray(action.args?.[0]?.els) && action.args[0].els[0]) {
+    action = action.args[0].els[0];
   }
   const name = action.name ?? action.type ?? "";
   if (name === "OpenUrl" || name === "open_url") {
