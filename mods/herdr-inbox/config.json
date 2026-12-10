@@ -11,5 +11,5 @@
     "Buttons",
     "Button"
   ],
-  "liveTools": ["git_status", "git_diff_stat", "file_exists"]
+  "liveTools": ["git_status", "git_diff_stat", "agents"]
 }

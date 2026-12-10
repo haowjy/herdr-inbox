@@ -14,11 +14,11 @@ Native GPUI renderer and component library for [OpenUI Lang](https://openui.com)
 ```js
 import * as lc from "@openuidev/lang-core";
 import { z } from "zod";
-import { createInboxLibrary } from "openui-herdr-js/library";
+import { createOpenUIHerdrLibrary } from "openui-herdr-js/library";
 import { generateProgressivePrompt } from "openui-herdr-js/prompt";
 
 const ui = { ...lc, z };
-const { components } = createInboxLibrary(ui);
+const { components } = createOpenUIHerdrLibrary(ui);
 const { core, references } = generateProgressivePrompt(ui, components);
 // core.markdown -> compact core prompt + reference index table
 // references    -> [{ file, title, summary, components, signatures, markdown }, ...]

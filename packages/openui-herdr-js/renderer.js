@@ -15,7 +15,7 @@ const RENDERERS = [
   renderFormNode,
 ];
 
-export function renderOpenUIPage(page, opts = {}) {
+export function renderOpenUI(page, opts = {}) {
   const { interactive = true, compact = false, idPrefix = "page", callbacks = {} } = opts;
   const getUiState = (k, fb) => (callbacks.getUiState ? callbacks.getUiState(k, fb) : fb);
   const setUiState = (k, v) => callbacks.setUiState?.(k, v);

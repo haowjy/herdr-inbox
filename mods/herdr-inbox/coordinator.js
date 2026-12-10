@@ -17,7 +17,7 @@ import {
 } from "herdr";
 import * as fs from "fs/promises";
 import { createOpenUI } from "./lang-core.js";
-import { COMPONENT_SIGNATURES, createOpenUIHerdrLibrary } from "./openui-herdr-js/index.js";
+import { createOpenUIHerdrLibrary } from "./openui-herdr-js/index.js";
 import {
   analyzeControls,
   applyPatches,
@@ -329,8 +329,9 @@ class InboxCoordinator {
 
   rebuildLibrary(config) {
     this.config = config;
-    const { library } = createOpenUIHerdrLibrary(this.ui, config);
+    const { library, componentSignatures } = createOpenUIHerdrLibrary(this.ui, config);
     this.library = library;
+    this.componentSignatures = componentSignatures;
     this.schema = library.toJSONSchema();
     this.parser = this.ui.createParser(this.schema, "Stack");
   }
@@ -710,7 +711,7 @@ class InboxCoordinator {
     const patchRes = await applyPatches(dir, currentSource, errorText, patchFiles, PATCH_IO, {
       ui: this.ui,
       parser: this.parser,
-      componentSignatures: COMPONENT_SIGNATURES,
+      componentSignatures: this.componentSignatures,
       sleep: cx ? (ms) => cx.sleep(ms) : null,
     });
     currentSource = patchRes.source;

@@ -9,11 +9,11 @@ Keep a live OpenUI Lang dashboard up to date with your current state, pending/op
 
 ## 1. OpenUI Lang syntax & components (progressive)
 
-Read the generated OpenUI Lang prompt before writing your first patch:
+Read the OpenUI Lang prompt before writing your first patch:
 - **In Herdr:** `${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/herdr-inbox/openui/PROMPT.md`
 - **Standalone / repo:** `mods/herdr-inbox/openui/PROMPT.md`
 
-Only read its sibling `reference/*.md` files (`forms.md`, `data.md`, `cards.md`, `charts.md`, `layout.md`, or `custom.md`) when you need components beyond the core set.
+Only read the reference files `PROMPT.md`'s index table points to when you need components beyond the core set.
 
 ## 2. Where to write patches (`$PAGE_DIR`)
 
@@ -29,11 +29,11 @@ Inside `$PAGE_DIR/`:
 - **Errors:** check `$PAGE_DIR/error.txt` after writing; rejected patches move to `$PAGE_DIR/rejected/`.
 - **Past answers:** `$PAGE_DIR/answers.jsonl`.
 
-## 3. Patching & controls
+## 3. Controls & answers
 
-- Every page defines `root = Stack([...])`. Later patches send **only changed statements** (1–10 lines): same name replaces, new name adds, remove by re-declaring the parent without it (never `x = null`).
-- Declare **parent before child**, leave no dangling references, and use single `\n` in strings (not `\\n`).
-- Any `Form`, `Buttons` group, standalone `Button` / `IconButton` (not `@OpenUrl`), or `EditableTable` is a **control**. Clicking or editing stages the answer in the page's floating composer; when the user clicks **Send**, their staged answers (plus any note they typed) are prefixed with `[herdr-inbox dashboard: $PAGE_DIR]` and pasted into your terminal without pressing Enter (or copied to clipboard in standalone mode). Answered controls stay `sent` until you patch their statement.
+- Any `Form`, `Buttons` group, standalone `Button` / `IconButton` (not `@OpenUrl`), or `EditableTable` is a **control**.
+- Clicking or editing stages the answer in the page's floating composer; when the user clicks **Send**, their staged answers (plus any note they typed) are prefixed with `[herdr-inbox dashboard: $PAGE_DIR]` and pasted into your terminal without pressing Enter (or copied to clipboard in standalone mode).
+- Answered controls stay `sent` until you patch their statement.
 
 ## 4. Live read-only `Query` tools (Herdr mod)
 
@@ -41,9 +41,9 @@ Interval is in seconds (clamped `>= 5s`; paused when hidden; off when ended):
 
 | Tool | Args | Returns |
 |---|---|---|
-| `git_diff_stat` | `{ ref?: string }` (default `HEAD`) | `{ files: [{ file, added, removed }], totalAdded, totalRemoved }` |
-| `git_status` | `{}` | `{ branch, ahead, behind, modified, untracked, staged }` |
-| `file_exists` | `{ path: string }` (relative to space cwd) | `{ exists: boolean }` |
+| `git_status` | `{}` | `{ branch, ahead, behind, clean, count, files: [{ path, status }] }` |
+| `git_diff_stat` | `{}` | `{ files: [{ file, added, removed }], count, totalAdded, totalRemoved }` |
+| `agents` | `{}` | `{ rows: [{ address, name, space, status, age }], count }` |
 
 ```
 diff = Query("git_diff_stat", {}, { files: [] }, 5)

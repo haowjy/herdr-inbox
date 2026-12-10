@@ -1,10 +1,8 @@
 # OpenUI Lang Reference — Data, Tables, Media, Steps & Code
 
-> Generated via `@openuidev/lang-core` (17 components).
-
 ## Component Signatures
 
-Arguments marked with ? are optional. Sub-components can be inline or referenced; prefer references for better streaming.
+Arguments marked with ? are optional. Sub-components can be inline or referenced.
 
 Table(columns: Col[]) — Data table built from Col definitions. Works with static arrays or plucked Query fields (e.g. q.files.file).
 Col(label: string, data: any, type?: "string" | "number" | "action") — Column definition for Table: label, data (array of values or components), optional type.

@@ -5,10 +5,7 @@
 
 import assert from "node:assert/strict";
 import { createOpenUI } from "../mods/herdr-inbox/lang-core.js";
-import {
-  COMPONENT_SIGNATURES,
-  createInboxLibrary as createOpenUIHerdrLibrary,
-} from "../packages/openui-herdr-js/library.js";
+import { createOpenUIHerdrLibrary } from "../packages/openui-herdr-js/library.js";
 import { generateProgressivePrompt } from "../packages/openui-herdr-js/prompt.js";
 import {
   analyzeControls,
@@ -19,7 +16,7 @@ import {
 } from "../mods/herdr-inbox/core.js";
 
 const ui = createOpenUI();
-const { library } = createOpenUIHerdrLibrary(ui);
+const { library, componentSignatures } = createOpenUIHerdrLibrary(ui);
 const parser = ui.createParser(library.toJSONSchema(), "Stack");
 
 const ALL_COMPONENTS_FIXTURE = `
@@ -118,7 +115,7 @@ function collectTypeNames(node, out = new Set()) {
 const res1 = tryMergeAndParse(ui, parser, "", ALL_COMPONENTS_FIXTURE);
 assert.equal(res1.ok, true, `Fixture failed to parse: ${JSON.stringify(res1.parsed?.meta)}`);
 assert.equal(res1.parsed.root.typeName, "Stack");
-const allSigNames = Object.keys(COMPONENT_SIGNATURES);
+const allSigNames = Object.keys(componentSignatures);
 assert.equal(allSigNames.length, 82, `Expected 82 component signatures, got ${allSigNames.length}`);
 
 const seenTypes = collectTypeNames(res1.parsed.root);

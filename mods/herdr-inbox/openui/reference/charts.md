@@ -1,10 +1,8 @@
 # OpenUI Lang Reference — Charts
 
-> Generated via `@openuidev/lang-core` (13 components).
-
 ## Component Signatures
 
-Arguments marked with ? are optional. Sub-components can be inline or referenced; prefer references for better streaming.
+Arguments marked with ? are optional. Sub-components can be inline or referenced.
 
 SingleStackedBarChart(labels: string[], values: number[]) — Single horizontal proportional stacked bar with legend: labels (string[]) and values (number[]).
 BarChart(labels: string[], series: Series[], variant?: "grouped" | "stacked", xLabel?: string, yLabel?: string, height?: number) — Bar chart comparing values across categories with one or more Series.

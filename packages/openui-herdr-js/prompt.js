@@ -1,10 +1,10 @@
 // Progressive OpenUI Lang system-prompt generator.
-// Splits a full OpenUI component library into:
-//   1. A compact core prompt (core components + syntax rules + reference index table)
-//   2. Per-category reference docs containing pure `## Component Signatures`
-//      generated directly by `@openuidev/lang-core`'s `library.prompt()`.
+// Splits any OpenUI component library into:
+//   1. A compact core prompt (syntax rules + core components + reference index table)
+//   2. Per-category reference docs containing pure component signatures derived
+//      directly from `library.toSpec()` (zero string slicing, zero duplicated rules).
 //
-// Zero Herdr / GPUI dependency — safe to import in Node, browsers, or Herdr mods.
+// Zero Herdr / GPUI dependency — safe to import in Node, browsers, or any JS/TS app.
 
 export const DEFAULT_CORE_COMPONENTS = [
   "Stack",
@@ -40,13 +40,10 @@ export const DEFAULT_COMPONENT_GROUPS = [
       "Slider",
       "Label",
       "Chips",
-      "Chip",
       "ChipItem",
       "OptionCards",
       "OptionCard",
-      "OptionCardItem",
       "IconButton",
-      "Action",
     ],
   },
   {
@@ -125,7 +122,6 @@ export const DEFAULT_COMPONENT_GROUPS = [
     title: "Layout Containers & Overlays",
     summary: "Inline headers, tabbed dashboards, accordions, carousels, modals",
     names: [
-      "Header",
       "InlineHeader",
       "Tabs",
       "TabItem",
@@ -137,73 +133,65 @@ export const DEFAULT_COMPONENT_GROUPS = [
   },
 ];
 
-/**
- * Extract only the `## Component Signatures` section from `library.prompt()`
- * so progressively disclosed reference docs don't repeat Syntax Rules or
- * Hoisting/Streaming boilerplate.
- */
-export function extractComponentSignatures(
-  promptText,
-  { dropRoot = false, rootName = "Stack" } = {}
-) {
-  const start = promptText.indexOf("## Component Signatures");
-  if (start === -1) return promptText.trim();
-  const afterStart = promptText.slice(start);
-  const nextSection = afterStart.indexOf("\n## ", 1);
-  const section =
-    nextSection === -1 ? afterStart : afterStart.slice(0, nextSection);
-  const lines = section.split("\n");
-  const filtered = dropRoot
-    ? lines.filter((line) => !line.startsWith(`${rootName}(`))
-    : lines;
-  return filtered.join("\n").trim();
+function formatSignatureLines(specComponents, names) {
+  return names
+    .map((name) => {
+      const spec = specComponents[name];
+      if (!spec) return null;
+      return spec.description
+        ? `${spec.signature} — ${spec.description}`
+        : spec.signature;
+    })
+    .filter(Boolean);
 }
 
 /**
  * Generate a progressively disclosed OpenUI Lang prompt set from any OpenUI
- * component list.
- *
- * @param {{ createLibrary: Function }} ui - `@openuidev/lang-core` module
- * @param {Array<{ name: string }>} components - defined OpenUI components
- * @param {object} [options]
- * @param {string} [options.root="Stack"] - root component name
- * @param {string[]} [options.coreComponents] - component names included in the core prompt
- * @param {Array<{ file: string, title: string, summary: string, names: string[] }>} [options.groups]
- * @param {string} [options.referenceDir="reference"] - relative folder for reference links
- * @param {boolean} [options.includeCustomGroup=true] - put uncategorized components in `custom.md`
- * @param {object} [options.promptOptions] - options forwarded to `library.prompt(...)`
- * @param {string} [options.headerPrefix="OpenUI Reference"] - heading prefix for reference docs
+ * component list. Pure function: returns a JSON-serializable object and writes no files.
  */
 export function generateProgressivePrompt(ui, components, options = {}) {
   if (!ui || typeof ui.createLibrary !== "function") {
-    throw new Error("generateProgressivePrompt requires ui.createLibrary from @openuidev/lang-core");
+    throw new Error(
+      "generateProgressivePrompt requires ui.createLibrary from @openuidev/lang-core"
+    );
   }
 
   const root = options.root || "Stack";
-  const coreNames = options.coreComponents || DEFAULT_CORE_COMPONENTS;
-  const groups = options.groups || DEFAULT_COMPONENT_GROUPS;
+  const coreNames = Array.isArray(options.coreComponents)
+    ? options.coreComponents
+    : DEFAULT_CORE_COMPONENTS;
+  const groups = Array.isArray(options.groups)
+    ? options.groups
+    : DEFAULT_COMPONENT_GROUPS;
   const referenceDir = options.referenceDir ?? "reference";
   const includeCustomGroup = options.includeCustomGroup !== false;
   const promptOptions = { editMode: false, ...(options.promptOptions || {}) };
-  const headerPrefix = options.headerPrefix || "OpenUI Reference";
+  const headerPrefix = options.headerPrefix || "OpenUI Lang Reference";
 
   const byName = new Map(components.map((c) => [c.name, c]));
-  const rootComponent = byName.get(root);
-  if (!rootComponent) {
+  if (!byName.has(root)) {
     throw new Error(`Root component "${root}" not found in components list`);
   }
 
-  // Ensure root is always included in the core set
+  // Single toSpec() call for every component signature in the library
+  const fullLib = ui.createLibrary({ root, components });
+  const specComponents = fullLib.toSpec()?.components ?? {};
+
+  // Core prompt (Syntax Rules + core signatures + Edit Mode / Hoisting / Verification)
   const coreSet = new Set([root, ...coreNames.filter((n) => byName.has(n))]);
   const coreComponents = components.filter((c) => coreSet.has(c.name));
   const coreLib = ui.createLibrary({ root, components: coreComponents });
   const coreFullPrompt = coreLib.prompt(promptOptions).trim();
-  const coreSignatures = extractComponentSignatures(coreFullPrompt, {
-    dropRoot: false,
-    rootName: root,
-  });
+  const coreSignatures = [
+    "## Component Signatures",
+    "",
+    ...formatSignatureLines(
+      specComponents,
+      coreComponents.map((c) => c.name)
+    ),
+  ].join("\n");
 
-  // Track which components are covered by core or an explicit group
+  // Assign remaining components into reference groups (plus auto-bucketed custom.md)
   const assigned = new Set(coreSet);
   const allGroups = groups.map((g) => ({ ...g }));
 
@@ -224,23 +212,23 @@ export function generateProgressivePrompt(ui, components, options = {}) {
 
   const references = [];
   for (const group of allGroups) {
-    const activeNames = group.names.filter((n) => byName.has(n) && !assigned.has(n));
+    const activeNames = group.names.filter(
+      (n) => byName.has(n) && !assigned.has(n)
+    );
     for (const n of activeNames) assigned.add(n);
     if (activeNames.length === 0) continue;
 
-    const sliceComponents = [
-      rootComponent,
-      ...activeNames.map((n) => byName.get(n)),
-    ];
-    const sliceLib = ui.createLibrary({ root, components: sliceComponents });
-    const signatures = extractComponentSignatures(
-      sliceLib.prompt(promptOptions),
-      { dropRoot: true, rootName: root }
-    );
+    const lines = formatSignatureLines(specComponents, activeNames);
+    const signatures = [
+      "## Component Signatures",
+      "",
+      "Arguments marked with ? are optional. Sub-components can be inline or referenced.",
+      "",
+      ...lines,
+    ].join("\n");
+
     const markdown = [
       `# ${headerPrefix} — ${group.title}`,
-      "",
-      `> Generated via \`@openuidev/lang-core\` (${activeNames.length} components).`,
       "",
       signatures,
       "",

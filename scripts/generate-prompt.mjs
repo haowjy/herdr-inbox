@@ -2,12 +2,8 @@ import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import * as lc from "@openuidev/lang-core";
 import { z } from "zod";
-import { createInboxLibrary } from "../packages/openui-herdr-js/library.js";
-import {
-  DEFAULT_COMPONENT_GROUPS,
-  DEFAULT_CORE_COMPONENTS,
-  generateProgressivePrompt,
-} from "../packages/openui-herdr-js/prompt.js";
+import { createOpenUIHerdrLibrary } from "../packages/openui-herdr-js/library.js";
+import { generateProgressivePrompt } from "../packages/openui-herdr-js/prompt.js";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 const modDir = path.join(repoRoot, "mods", "herdr-inbox");
@@ -18,28 +14,22 @@ const outPath = path.join(outDir, "PROMPT.md");
 
 const ui = { ...lc, z };
 const config = JSON.parse(await readFile(configPath, "utf8"));
-const { components: enabledComponents } = createInboxLibrary(ui, config);
+const { components: enabledComponents } = createOpenUIHerdrLibrary(ui, config);
 
 const result = generateProgressivePrompt(ui, enabledComponents, {
   root: "Stack",
-  coreComponents: Array.isArray(config.coreComponents)
-    ? config.coreComponents
-    : DEFAULT_CORE_COMPONENTS,
-  groups: Array.isArray(config.promptGroups)
-    ? config.promptGroups
-    : DEFAULT_COMPONENT_GROUPS,
+  coreComponents: config.coreComponents,
+  groups: config.promptGroups,
   referenceDir: "reference",
   headerPrefix: "OpenUI Lang Reference",
+  promptOptions: {
+    editMode: true,
+    preamble:
+      "Write OpenUI Lang statements in `.oui` patch files to build and update interactive dashboards.",
+  },
 });
 
-const header = [
-  "# OpenUI Lang — Progressive System Prompt",
-  "",
-  `> Generated via \`openui-herdr-js/prompt\` from \`config.json\` (${result.stats.totalComponents} components: ${result.stats.coreCount} core + ${result.stats.referenceCount} across ${result.stats.referenceFiles} reference files). Edit \`config.json\` and run \`npm run prompt\` to customize.`,
-  "",
-].join("\n");
-
-const promptDoc = `${header}${result.core.markdown}`;
+const promptDoc = result.core.markdown;
 
 if (process.argv.includes("--json")) {
   console.log(

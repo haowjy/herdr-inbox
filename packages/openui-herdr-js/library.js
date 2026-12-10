@@ -1,8 +1,8 @@
-// Single source of truth for the OpenUI components rendered by herdr-inbox.
-// Used both by the mod runtime and by scripts/generate-manual.mjs so the
-// renderer and SKILL.md can never drift.
+// Single source of truth for the OpenUI components rendered by openui-herdr-js.
+// Component signatures are derived directly from library.toSpec() so runtime
+// error messages, the parser schema, and generated prompts never drift.
 
-export function createInboxLibrary(ui, config = null) {
+export function createOpenUIHerdrLibrary(ui, config = null) {
   const { z, defineComponent, createLibrary } = ui;
 
   const FlexProps = {
@@ -1161,90 +1161,11 @@ export function createInboxLibrary(ui, config = null) {
     componentGroups,
   });
 
-  return { library, components, componentGroups };
+  const specComponents = library.toSpec()?.components ?? {};
+  const componentSignatures = Object.fromEntries(
+    Object.entries(specComponents).map(([name, spec]) => [name, spec.signature])
+  );
+
+  return { library, components, componentGroups, componentSignatures };
 }
 
-export const COMPONENT_SIGNATURES = {
-  Stack: 'Stack(children: Component[], direction?: "row"|"column", gap?: "none"|"xs"|"s"|"m"|"l"|"xl"|"2xl", align?, justify?, wrap?)',
-  Card: 'Card(children: Component[], variant?: "card"|"sunk"|"clear", direction?, gap?, align?, justify?, wrap?)',
-  CardHeader: "CardHeader(title?: string, subtitle?: string)",
-  TextContent: 'TextContent(text: string, size?: "small"|"default"|"large"|"small-heavy"|"large-heavy")',
-  MarkDownRenderer: 'MarkDownRenderer(textMarkdown: string, variant?: "clear"|"card"|"sunk")',
-  Buttons: 'Buttons(buttons: Button[], direction?: "row"|"column")',
-  Button: 'Button(label: string, action?: @ToAssistant(msg)|@OpenUrl(url), variant?: "primary"|"secondary"|"tertiary", type?: "normal"|"destructive", size?)',
-  Callout: 'Callout(variant: "info"|"warning"|"error"|"success"|"neutral", title: string, description: string)',
-  Steps: "Steps(items: StepsItem[])",
-  StepsItem: "StepsItem(title: string, details: string)",
-  TagBlock: 'TagBlock(tags: string[], size?: "sm"|"md"|"lg")',
-  Tag: 'Tag(text: string, icon?, size?: "sm"|"md"|"lg", variant?: "neutral"|"info"|"success"|"warning"|"danger")',
-  Table: "Table(columns: Col[])",
-  Col: 'Col(label: string, data: any[], type?: "string"|"number"|"action")',
-  ListBlock: 'ListBlock(items: ListItem[], variant?: "number"|"image", size?: "default"|"small")',
-  ListItem: "ListItem(title: string, subtitle?: string, image?, actionLabel?: string, action?)",
-  CodeBlock: "CodeBlock(language: string, codeString: string)",
-  Separator: 'Separator(orientation?: "horizontal"|"vertical", decorative?: boolean)',
-  SingleStackedBarChart: "SingleStackedBarChart(labels: string[], values: number[])",
-  Series: "Series(category: string, values: number[])",
-  BarChart: 'BarChart(labels: string[], series: Series[], variant?: "grouped"|"stacked", xLabel?, yLabel?, height?)',
-  HorizontalBarChart: 'HorizontalBarChart(labels: string[], series: Series[], variant?: "grouped"|"stacked", xLabel?, yLabel?)',
-  LineChart: 'LineChart(labels: string[], series: Series[], variant?: "linear"|"natural"|"step", xLabel?, yLabel?, height?)',
-  PieChart: 'PieChart(labels: string[], values: number[], variant?: "pie"|"donut", appearance?)',
-  Select: 'Select(name: string, items: SelectItem[], placeholder?, rules?, value?, size?)',
-  SelectItem: "SelectItem(value: string, label: string)",
-  TextCallout: 'TextCallout(variant?: "neutral"|"info"|"warning"|"success"|"danger", title?, description?)',
-  Tabs: "Tabs(items: TabItem[])",
-  TabItem: "TabItem(value: string, trigger: string, content: Component[])",
-  Accordion: "Accordion(items: AccordionItem[])",
-  AccordionItem: "AccordionItem(value: string, trigger: string, content: Component[])",
-  SwitchGroup: 'SwitchGroup(name: string, items: SwitchItem[], variant?: "clear"|"card"|"sunk", value?)',
-  SwitchItem: "SwitchItem(label?, description?, name: string, defaultChecked?: boolean)",
-  Form: "Form(name: string, buttons: Buttons, fields: FormControl[])",
-  FormControl: "FormControl(label: string, input: Input|TextArea|OptionCards|RadioGroup|CheckBoxGroup, hint?: string)",
-  OptionCards: 'OptionCards(name: string, type?: "single"|"multiple", items: OptionCard[], rules?, defaultValue?)',
-  OptionCard: "OptionCard(value: string, title: string, subtitle?: string, topContent?, disabled?: boolean)",
-  RadioGroup: "RadioGroup(name: string, items: RadioItem[], defaultValue?: string, rules?, value?)",
-  RadioItem: "RadioItem(label: string, description: string, value: string)",
-  CheckBoxGroup: "CheckBoxGroup(name: string, items: CheckBoxItem[], rules?, value?)",
-  CheckBoxItem: "CheckBoxItem(label: string, description: string, name: string, defaultChecked?: boolean)",
-  Input: 'Input(name: string, placeholder?: string, type?: "text"|"email"|"password"|"number"|"url", rules?, value?)',
-  TextArea: "TextArea(name: string, placeholder?: string, rows?: number, rules?, value?)",
-  InlineHeader: "InlineHeader(heading: string, description?: string)",
-  Label: "Label(text: string)",
-  Icon: "Icon(name: string, category?: string)",
-  IconButton: 'IconButton(name: string, icon: Icon, action?, variant?: "primary"|"secondary"|"tertiary", size?, shape?: "square"|"circle")',
-  EntityList: 'EntityList(rows: {left, right, rightVariant?}[], size?: "small"|"default", header?, footer?)',
-  Modal: 'Modal(title: string, open?: boolean, children: Component[], size?: "sm"|"md"|"lg")',
-  Carousel: 'Carousel(children: Component[][], variant?: "card"|"sunk")',
-  Image: "Image(alt: string, src?: string)",
-  ImageBlock: "ImageBlock(src: string, alt?: string)",
-  ImageGallery: "ImageGallery(images: {src, alt?, details?}[])",
-  Chips: 'Chips(name: string, type?: "single"|"multiple", items: ChipItem[], rules?, defaultValue?)',
-  ChipItem: "ChipItem(value: string, label: string, icon?, disabled?: boolean)",
-  Slider: 'Slider(name: string, variant: "continuous"|"discrete", min: number, max: number, step?: number, defaultValue?: number[], label?, rules?, value?)',
-  DatePicker: 'DatePicker(name: string, mode?: "single"|"range", rules?, value?)',
-  EditableTable: "EditableTable(name?: string, columns: {type, key?, header?, width?, options?}[], data: {id, values}[])",
-  AreaChart: 'AreaChart(labels: string[], series: Series[], variant?: "linear"|"natural"|"step", xLabel?, yLabel?, height?)',
-  RadarChart: "RadarChart(labels: string[], series: Series[])",
-  RadialChart: "RadialChart(labels: string[], values: number[])",
-  Slice: "Slice(category: string, value: number)",
-  Point: "Point(x: number, y: number, z?: number)",
-  ScatterSeries: "ScatterSeries(name: string, points: Point[])",
-  ScatterChart: "ScatterChart(datasets: ScatterSeries[], xLabel?, yLabel?)",
-  Text: 'Text(variant?: "text"|"number", value: string, subtext?, subtextVariant?: "text"|"number"|"metric", size?: "xs"|"sm"|"md"|"lg")',
-  BoldText: 'BoldText(variant?: "text"|"number", value: string, subtext?, subtextVariant?: "text"|"number"|"metric", size?: "xs"|"sm"|"md"|"lg")',
-  IconText: 'IconText(icon: Icon, iconVariant?, iconSize?, title: string, subtitle?, bold?, layout?: "horizontal"|"vertical")',
-  ImageText: 'ImageText(src: string, alt?, title: string, subtitle?, bold?, layout?: "horizontal"|"vertical", imageSize?)',
-  ImageTextLarge: "ImageTextLarge(src: string, alt?, title: string, subtitle?, bold?)",
-  MetricIndicatorInline: "MetricIndicatorInline(value: string, subtext?, trend?: {direction, value})",
-  MetricIndicatorWithStrikethrough: "MetricIndicatorWithStrikethrough(value: string, subtext?, previousValue?, trend?: {direction, value})",
-  SnippetCardBlock: "SnippetCardBlock(items: SnippetCardItem[], layout?, responsive?, action?, gap?)",
-  SnippetCardItem: "SnippetCardItem(id?, lhs: IconText|ImageText, rhs?: Text|BoldText)",
-  OverviewCardBlock: 'OverviewCardBlock(items: OverviewCardItem[], layout?: "grid"|"carousel", responsive?, action?, gap?)',
-  OverviewCardItem: "OverviewCardItem(id?, top: IconText|ImageText|Text, bottom?: MetricIndicatorInline)",
-  ContextCardBlock: 'ContextCardBlock(items: ContextCardItem[], layout?: "grid"|"carousel", responsive?, action?, gap?)',
-  ContextCardItem: 'ContextCardItem(id?, title: string|Tag, body?, bgColor?: "gray", bgImageSrc?, bgImageAlt?)',
-  CompositeCardBlock: 'CompositeCardBlock(items: CompositeCardItem[], layout?: "grid"|"carousel", responsive?, action?, gap?)',
-  CompositeCardItem: "CompositeCardItem(id?, header?, body: Component[], footer?: {price?, button?})",
-  VisualCardBlock: 'VisualCardBlock(items: VisualCardItem[], layout?: "grid"|"carousel", responsive?, action?, gap?)',
-  VisualCardItem: "VisualCardItem(body: BoldText, id?, bgImageSrc?, tag?, bgImageAlt?)",
-};

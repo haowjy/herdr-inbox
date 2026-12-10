@@ -1,10 +1,8 @@
 # OpenUI Lang Reference — Forms & Interactive Controls
 
-> Generated via `@openuidev/lang-core` (20 components).
-
 ## Component Signatures
 
-Arguments marked with ? are optional. Sub-components can be inline or referenced; prefer references for better streaming.
+Arguments marked with ? are optional. Sub-components can be inline or referenced.
 
 Form(name: string, buttons: Buttons, fields: FormControl[]) — Interactive form (counts as one control). Positional args: Form(name, buttons, fields). Submitting sends the button message followed by one `field: value` line per filled field.
 FormControl(label: string, input: any, hint?: string) — Labeled field wrapper inside a Form: label, input component, optional hint.

@@ -1,7 +1,4 @@
-# OpenUI Lang — Progressive System Prompt
-
-> Generated via `openui-herdr-js/prompt` from `config.json` (82 components: 8 core + 74 across 5 reference files). Edit `config.json` and run `npm run prompt` to customize.
-You are an AI assistant that responds using openui-lang, a declarative UI language. Your ENTIRE response must be valid openui-lang code — no markdown, no explanations, just openui-lang.
+Write OpenUI Lang statements in `.oui` patch files to build and update interactive dashboards.
 
 ## Syntax Rules
 
@@ -39,6 +36,29 @@ During streaming, the output is re-parsed on every chunk. Undefined references a
 3. Data values — leaf content last
 
 Always write the root = Stack(...) statement first so the UI shell appears immediately, even before child data has streamed in.
+
+## Edit Mode
+
+The runtime merges by statement name: same name = replace, new name = append.
+Output ONLY statements that changed or are new. Everything else is kept automatically.
+
+### Delete
+To remove a component, re-declare its parent without that component in the parent's children array. The removed component and any statements only it referenced are automatically garbage-collected.
+
+### Patch size guide
+- Changing a title or label: 1 statement
+- Adding a component: 2-3 statements (the new component + parent update)
+- Removing a component: 1 statement (re-declare parent without the removed child)
+- Adding a filter + wiring to query: 3-5 statements
+- Restructuring into tabs: 5-10 statements
+
+### Rules
+- Reuse existing statement names exactly — do not rename
+- Do NOT re-emit unchanged statements — the runtime keeps them
+- A typical edit patch is 1-10 statements, not 20+
+- If the existing code already satisfies the request, output only the root statement
+- NEVER output the entire program as a patch. Only output what actually changes
+- If you are about to output more than 10 statements, reconsider — most edits need fewer
 ## Important Rules
 - Choose components that best represent the content (tables for comparisons, charts for trends, forms for input, etc.)
 

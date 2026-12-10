@@ -12,7 +12,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { createOpenUI } from "../mods/herdr-inbox/lang-core.js";
-import { COMPONENT_SIGNATURES, createInboxLibrary } from "../packages/openui-herdr-js/library.js";
+import { createOpenUIHerdrLibrary } from "../packages/openui-herdr-js/library.js";
 import {
   analyzeControls,
   applyPatches,
@@ -96,7 +96,8 @@ class StandaloneStore {
     } catch {}
 
     this.ui = createOpenUI();
-    const { library } = createInboxLibrary(this.ui, config);
+    const { library, componentSignatures } = createOpenUIHerdrLibrary(this.ui, config);
+    this.componentSignatures = componentSignatures;
     this.parser = this.ui.createParser(library.toJSONSchema(), "Stack");
     this.syncing = false;
     this.queued = false;
@@ -170,7 +171,7 @@ class StandaloneStore {
     const patchRes = await applyPatches(dir, currentSource, errorText, patchFiles, NODE_PATCH_IO, {
       ui: this.ui,
       parser: this.parser,
-      componentSignatures: COMPONENT_SIGNATURES,
+      componentSignatures: this.componentSignatures,
       sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     });
     currentSource = patchRes.source;

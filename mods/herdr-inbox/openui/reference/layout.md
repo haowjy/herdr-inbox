@@ -1,10 +1,8 @@
 # OpenUI Lang Reference — Layout Containers & Overlays
 
-> Generated via `@openuidev/lang-core` (7 components).
-
 ## Component Signatures
 
-Arguments marked with ? are optional. Sub-components can be inline or referenced; prefer references for better streaming.
+Arguments marked with ? are optional. Sub-components can be inline or referenced.
 
 InlineHeader(heading: string, description?: string) — Compact section heading with an optional one-line description, for use inside cards.
 Tabs(items: TabItem[]) — Tabbed sections for organizing dense dashboards without long scrolling.

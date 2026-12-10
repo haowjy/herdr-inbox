@@ -1,10 +1,8 @@
 # OpenUI Lang Reference — KPI & Rich Card Blocks
 
-> Generated via `@openuidev/lang-core` (17 components).
-
 ## Component Signatures
 
-Arguments marked with ? are optional. Sub-components can be inline or referenced; prefer references for better streaming.
+Arguments marked with ? are optional. Sub-components can be inline or referenced.
 
 Text(variant?: "text" | "number", value: string, subtext?: string, subtextVariant?: "text" | "number" | "metric", size?: "xs" | "sm" | "md" | "lg") — Plain text line with optional subtext; subtextVariant "metric" colors +/- green/red.
 BoldText(variant?: "text" | "number", value: string, subtext?: string, subtextVariant?: "text" | "number" | "metric", size?: "xs" | "sm" | "md" | "lg") — Bold text line with optional subtext; subtextVariant "metric" colors +/- green/red.
