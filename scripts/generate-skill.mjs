@@ -1,206 +1,126 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { createOpenUI } from "../mods/herdr-inbox/lang-core.js";
-import { COMPONENT_SIGNATURES, createInboxLibrary } from "../packages/openui-herdr-js/library.js";
+import * as lc from "@openuidev/lang-core";
+import { z } from "zod";
+import { createInboxLibrary } from "../packages/openui-herdr-js/library.js";
+import {
+  DEFAULT_COMPONENT_GROUPS,
+  DEFAULT_CORE_COMPONENTS,
+  generateProgressivePrompt,
+} from "../packages/openui-herdr-js/prompt.js";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const modDir = path.join(root, "mods", "herdr-inbox");
+const repoRoot = path.resolve(import.meta.dirname, "..");
+const modDir = path.join(repoRoot, "mods", "herdr-inbox");
 const refDir = path.join(modDir, "reference");
-await mkdir(refDir, { recursive: true });
+const configPath = path.join(modDir, "config.json");
+const outPath = path.join(modDir, "SKILL.md");
 
-let config = null;
-try {
-  config = JSON.parse(await readFile(path.join(modDir, "config.json"), "utf8"));
-} catch {}
+const ui = { ...lc, z };
+const { components: allComponents } = createInboxLibrary(ui);
+const config = JSON.parse(await readFile(configPath, "utf8"));
 
-const ui = createOpenUI();
-const { components: enabledComponents } = createInboxLibrary(ui, config);
-const enabledSet = new Set(enabledComponents.map((c) => c.name));
+const enabledNames = Array.isArray(config.components) && config.components.length > 0
+  ? config.components
+  : allComponents.map((c) => c.name);
+const enabledSet = new Set(enabledNames);
+if (!enabledSet.has("Stack")) enabledSet.add("Stack");
 
-const CORE_NAMES = [
-  "Stack",
-  "Card",
-  "CardHeader",
-  "TextContent",
-  "MarkDownRenderer",
-  "Callout",
-  "Buttons",
-  "Button",
-];
-
-const REF_SLICES = [
-  {
-    file: "forms.md",
-    title: "Forms & Interactive Controls",
-    summary: "Forms, option cards, chips, radio/checkbox/switch groups, selects, sliders, date pickers, inputs, icon buttons",
-    names: [
-      "Form",
-      "FormControl",
-      "Label",
-      "OptionCards",
-      "OptionCard",
-      "Chips",
-      "ChipItem",
-      "RadioGroup",
-      "RadioItem",
-      "CheckBoxGroup",
-      "CheckBoxItem",
-      "SwitchGroup",
-      "SwitchItem",
-      "Select",
-      "SelectItem",
-      "Slider",
-      "DatePicker",
-      "Input",
-      "TextArea",
-      "IconButton",
-    ],
-  },
-  {
-    file: "data.md",
-    title: "Data, Tables, Media, Steps & Code",
-    summary: "Tables, editable tables, entity lists, lists, steps, tags, icons, images, code blocks, separators, inline callouts",
-    names: [
-      "Table",
-      "Col",
-      "EditableTable",
-      "EntityList",
-      "ListBlock",
-      "ListItem",
-      "Steps",
-      "StepsItem",
-      "TagBlock",
-      "Tag",
-      "Icon",
-      "Image",
-      "ImageBlock",
-      "ImageGallery",
-      "CodeBlock",
-      "Separator",
-      "TextCallout",
-    ],
-  },
-  {
-    file: "cards.md",
-    title: "KPI & Rich Card Blocks",
-    summary: "Metric indicators, icon/image text blocks, and snippet/overview/context/composite/visual card grids",
-    names: [
-      "Text",
-      "BoldText",
-      "IconText",
-      "ImageText",
-      "ImageTextLarge",
-      "MetricIndicatorInline",
-      "MetricIndicatorWithStrikethrough",
-      "SnippetCardBlock",
-      "SnippetCardItem",
-      "OverviewCardBlock",
-      "OverviewCardItem",
-      "ContextCardBlock",
-      "ContextCardItem",
-      "CompositeCardBlock",
-      "CompositeCardItem",
-      "VisualCardBlock",
-      "VisualCardItem",
-    ],
-  },
-  {
-    file: "charts.md",
-    title: "Charts",
-    summary: "Stacked/grouped/horizontal bars, line, area, radar, pie, radial, and scatter charts",
-    names: [
-      "SingleStackedBarChart",
-      "BarChart",
-      "HorizontalBarChart",
-      "LineChart",
-      "AreaChart",
-      "RadarChart",
-      "PieChart",
-      "RadialChart",
-      "Slice",
-      "ScatterChart",
-      "ScatterSeries",
-      "Point",
-      "Series",
-    ],
-  },
-  {
-    file: "layout-and-live.md",
-    title: "Headers, Tabs, Accordions, Carousels, Modals & Live Queries",
-    summary: "Inline headers, tabbed dashboards, accordions, carousels, modals, and auto-refreshing read-only Query tools",
-    names: ["InlineHeader", "Tabs", "TabItem", "Accordion", "AccordionItem", "Carousel", "Modal"],
-    includeLiveTools: true,
-  },
-];
+const enabledComponents = allComponents.filter((c) => enabledSet.has(c.name));
 
 const TOOL_ROWS = {
-  git_status: "| `git_status` | `{}` | `{ branch, ahead, behind, clean, count, files: [{ path, status }] }` |",
-  git_diff_stat: "| `git_diff_stat` | `{}` | `{ files: [{ file, added, removed }], count, totalAdded, totalRemoved }` |",
-  agents: "| `agents` | `{}` | `{ rows: [{ address, name, space, status, age }], count }` |",
+  git_diff_stat:
+    "| `git_diff_stat` | `{ ref?: string }` (default `HEAD`) | `{ files: [{ file, added, removed }], totalAdded, totalRemoved }` |",
+  git_status:
+    "| `git_status` | `{}` | `{ branch, ahead, behind, modified, untracked, staged }` |",
+  file_exists:
+    "| `file_exists` | `{ path: string }` (relative to space cwd) | `{ exists: boolean }` |",
 };
 
-const enabledTools = Array.isArray(config?.liveTools)
-  ? config.liveTools.filter((t) => TOOL_ROWS[t])
+const enabledTools = Array.isArray(config.liveTools)
+  ? config.liveTools.filter((t) => Boolean(TOOL_ROWS[t]))
   : Object.keys(TOOL_ROWS);
 
-function renderSignatures(names) {
-  return names
-    .filter((n) => enabledSet.has(n) && COMPONENT_SIGNATURES[n])
-    .map((n) => `- \`${COMPONENT_SIGNATURES[n]}\``)
-    .join("\n");
-}
+const groups = DEFAULT_COMPONENT_GROUPS.map((g) =>
+  g.file === "layout.md"
+    ? {
+        ...g,
+        file: "layout-and-live.md",
+        title: "Layout Containers, Overlays & Live Queries",
+        summary:
+          enabledTools.length > 0
+            ? `${g.summary}, and auto-refreshing read-only Query tools`
+            : g.summary,
+      }
+    : g
+);
 
-function extractComponentSignatures(promptText) {
-  const start = promptText.indexOf("## Component Signatures");
-  if (start === -1) return promptText.trim();
-  const afterStart = promptText.slice(start);
-  const nextSection = afterStart.indexOf("\n## ", 1);
-  const section = nextSection === -1 ? afterStart : afterStart.slice(0, nextSection);
-  // Drop the repeated `Stack(...)` line since Stack is already documented in SKILL.md
-  return section
-    .split("\n")
-    .filter((line) => !line.startsWith("Stack("))
-    .join("\n")
-    .trim();
-}
+const result = generateProgressivePrompt(ui, enabledComponents, {
+  root: "Stack",
+  coreComponents: DEFAULT_CORE_COMPONENTS,
+  groups,
+  referenceDir: "reference",
+  headerPrefix: "herdr-inbox Reference",
+});
 
-// Generate each progressively disclosed reference doc
-const refIndexRows = [];
-for (const slice of REF_SLICES) {
-  const activeNames = slice.names.filter((n) => enabledSet.has(n));
-  const hasTools = Boolean(slice.includeLiveTools && enabledTools.length > 0);
-  if (activeNames.length === 0 && !hasTools) continue;
+// Attach herdr-inbox's live Query tools section to layout-and-live.md when enabled
+const liveToolsSection =
+  enabledTools.length > 0
+    ? [
+        "## Live read-only `Query` tools",
+        "",
+        "Interval is in seconds (clamped >= 5s; paused when hidden; off when ended).",
+        "",
+        "| Tool | Args | Returns |",
+        "|---|---|---|",
+        ...enabledTools.map((t) => TOOL_ROWS[t]),
+        "",
+        "```",
+        `diff = Query("git_diff_stat", {}, { files: [] }, 5)`,
+        `tbl = Table([Col("File", diff.files.file), Col("+", diff.files.added, "number"), Col("-", diff.files.removed, "number")])`,
+        "```",
+        "",
+      ].join("\n")
+    : "";
 
-  const sliceLib = ui.createLibrary({
-    root: "Stack",
-    components: enabledComponents.filter(
-      (c) => c.name === "Stack" || activeNames.includes(c.name)
-    ),
+const references = result.references.map((ref) => {
+  if (ref.file !== "layout-and-live.md" || !liveToolsSection) return ref;
+  const markdown = [
+    `# herdr-inbox Reference — ${ref.title}`,
+    "",
+    `> Generated via \`@openuidev/lang-core\` (${ref.components.length} components + ${enabledTools.length} live Query tools).`,
+    "",
+    liveToolsSection,
+    ref.signatures,
+    "",
+  ].join("\n");
+  return { ...ref, hasLiveTools: true, markdown };
+});
+
+// If all layout components were disabled in config.json but liveTools are still enabled
+if (liveToolsSection && !references.some((r) => r.file === "layout-and-live.md")) {
+  references.push({
+    file: "layout-and-live.md",
+    title: "Live Queries",
+    summary: "Auto-refreshing read-only Query tools",
+    components: [],
+    hasLiveTools: true,
+    signatures: "",
+    markdown: [
+      "# herdr-inbox Reference — Live Queries",
+      "",
+      `> Generated from \`config.json\` (${enabledTools.length} live Query tools).`,
+      "",
+      liveToolsSection,
+    ].join("\n"),
   });
-  const slicePrompt = extractComponentSignatures(sliceLib.prompt({ editMode: false }));
-
-  let body = `# herdr-inbox Reference — ${slice.title}\n\n`;
-  body += `> Generated via \`@openuidev/lang-core\` from \`library.js\` + \`config.json\`.\n\n`;
-  if (hasTools) {
-    body += `## Live read-only \`Query\` tools\n\n`;
-    body += `Interval is in seconds (clamped >= 5s; paused when hidden; off when ended).\n\n`;
-    body += `| Tool | Args | Returns |\n|---|---|---|\n`;
-    body += enabledTools.map((t) => TOOL_ROWS[t]).join("\n") + "\n\n";
-    body += "```\n";
-    body += `diff = Query("git_diff_stat", {}, { files: [] }, 5)\n`;
-    body += `tbl = Table([Col("File", diff.files.file), Col("+", diff.files.added, "number"), Col("-", diff.files.removed, "number")])\n`;
-    body += "```\n\n";
-  }
-  if (activeNames.length > 0) {
-    body += `${slicePrompt}\n`;
-  }
-
-  await writeFile(path.join(refDir, slice.file), body);
-  refIndexRows.push(
-    `| \`reference/${slice.file}\` | ${slice.summary} (${activeNames.length} components${hasTools ? " + Query tools" : ""}) |`
-  );
 }
+
+const refIndexRows = references.map((ref) => {
+  const countBits = [];
+  if (ref.components.length > 0) countBits.push(`${ref.components.length} components`);
+  if (ref.hasLiveTools) countBits.push("Query tools");
+  return `| \`reference/${ref.file}\` | ${ref.summary} (${countBits.join(" + ")}) |`;
+});
 
 const coreSkill = `---
 name: herdr-inbox-ui
@@ -209,7 +129,7 @@ description: Generated OpenUI Lang system prompt and patch mechanics for herdr-i
 
 # herdr-inbox — OpenUI Lang Skill & Core Components
 
-> Generated from \`library.js\` + \`config.json\` (${enabledComponents.length} components, ${enabledTools.length} live tools). Edit \`config.json\` and run \`npm run skill\` to customize.
+> Generated via \`openui-herdr-js/prompt\` + \`config.json\` (${result.stats.totalComponents} components, ${enabledTools.length} live tools). Edit \`config.json\` and run \`npm run skill\` to customize.
 
 ## Files
 
@@ -231,7 +151,7 @@ Inside \`$PAGE_DIR/\`:
 
 ## Core components
 
-${renderSignatures(CORE_NAMES)}
+${result.core.signatures.replace(/^## Component Signatures\n+/, "")}
 
 Example:
 \`\`\`
@@ -253,8 +173,18 @@ Paths are relative to this \`SKILL.md\`'s directory (\`\${HERDR_APP_HOME:-$HOME/
 ${refIndexRows.join("\n")}
 `;
 
-const outPath = path.join(modDir, "SKILL.md");
-await writeFile(outPath, coreSkill);
-console.log(
-  `generated ${outPath} (${coreSkill.length} bytes) + ${refIndexRows.length} reference files`
-);
+if (process.argv.includes("--json")) {
+  console.log(JSON.stringify({ skill: coreSkill, references, stats: result.stats }, null, 2));
+} else if (process.argv.includes("--stdout")) {
+  process.stdout.write(coreSkill);
+} else {
+  await rm(refDir, { recursive: true, force: true });
+  await mkdir(refDir, { recursive: true });
+  for (const ref of references) {
+    await writeFile(path.join(refDir, ref.file), ref.markdown);
+  }
+  await writeFile(outPath, coreSkill);
+  console.log(
+    `generated ${outPath} (${coreSkill.length} bytes) + ${references.length} reference files`
+  );
+}

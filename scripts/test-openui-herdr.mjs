@@ -9,6 +9,7 @@ import {
   COMPONENT_SIGNATURES,
   createInboxLibrary as createOpenUIHerdrLibrary,
 } from "../packages/openui-herdr-js/library.js";
+import { generateProgressivePrompt } from "../packages/openui-herdr-js/prompt.js";
 import {
   analyzeControls,
   buildFormPayload,
@@ -190,4 +191,19 @@ assert.deepEqual(extractButtonAction(iconOpenUrlNode), {
   url: "https://openui.com",
 });
 
-console.log(`PASS: openui-herdr-js fixture suite (${seenTypes.size}/82 components exercised, 7 test groups)`);
+// 8. Progressive prompt generator covers all 82 components + auto-buckets custom components
+const { components: allComponents } = createOpenUIHerdrLibrary(ui);
+const customComp = ui.defineComponent({
+  name: "CustomBadge",
+  props: ui.z.object({ label: ui.z.string() }),
+  description: "A custom user-defined badge",
+});
+const prog = generateProgressivePrompt(ui, [...allComponents, customComp]);
+assert.equal(prog.stats.totalComponents, 83);
+assert.equal(prog.stats.coreCount, 8);
+assert.equal(prog.stats.referenceCount, 75);
+assert.ok(prog.references.some((r) => r.file === "custom.md" && r.components.includes("CustomBadge")));
+assert.ok(!prog.references.some((r) => r.markdown.includes("## Syntax Rules")), "Reference files should not repeat Syntax Rules");
+assert.ok(!prog.references.some((r) => r.markdown.includes("## Hoisting & Streaming")), "Reference files should not repeat Hoisting & Streaming");
+
+console.log(`PASS: openui-herdr-js fixture suite (${seenTypes.size}/82 components exercised, 8 test groups)`);

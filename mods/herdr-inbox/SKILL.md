@@ -5,7 +5,7 @@ description: Generated OpenUI Lang system prompt and patch mechanics for herdr-i
 
 # herdr-inbox — OpenUI Lang Skill & Core Components
 
-> Generated from `library.js` + `config.json` (82 components, 3 live tools). Edit `config.json` and run `npm run skill` to customize.
+> Generated via `openui-herdr-js/prompt` + `config.json` (82 components, 2 live tools). Edit `config.json` and run `npm run skill` to customize.
 
 ## Files
 
@@ -27,14 +27,16 @@ Inside `$PAGE_DIR/`:
 
 ## Core components
 
-- `Stack(children: Component[], direction?: "row"|"column", gap?: "none"|"xs"|"s"|"m"|"l"|"xl"|"2xl", align?, justify?, wrap?)`
-- `Card(children: Component[], variant?: "card"|"sunk"|"clear", direction?, gap?, align?, justify?, wrap?)`
-- `CardHeader(title?: string, subtitle?: string)`
-- `TextContent(text: string, size?: "small"|"default"|"large"|"small-heavy"|"large-heavy")`
-- `MarkDownRenderer(textMarkdown: string, variant?: "clear"|"card"|"sunk")`
-- `Callout(variant: "info"|"warning"|"error"|"success"|"neutral", title: string, description: string)`
-- `Buttons(buttons: Button[], direction?: "row"|"column")`
-- `Button(label: string, action?: @ToAssistant(msg)|@OpenUrl(url), variant?: "primary"|"secondary"|"tertiary", type?: "normal"|"destructive", size?)`
+Arguments marked with ? are optional. Sub-components can be inline or referenced; prefer references for better streaming.
+
+Stack(children: any[], direction?: "row" | "column", gap?: "none" | "xs" | "s" | "m" | "l" | "xl" | "2xl", align?: "start" | "center" | "end" | "stretch" | "baseline", justify?: "start" | "center" | "end" | "between" | "around" | "evenly", wrap?: boolean) — Flex container. direction: "row"|"column" (default "column"). gap: "none"|"xs"|"s"|"m"|"l"|"xl"|"2xl" (default "m"). align: "start"|"center"|"end"|"stretch"|"baseline". justify: "start"|"center"|"end"|"between"|"around"|"evenly". wrap: boolean.
+Card(children: any[], variant?: "card" | "sunk" | "clear", direction?: "row" | "column", gap?: "none" | "xs" | "s" | "m" | "l" | "xl" | "2xl", align?: "start" | "center" | "end" | "stretch" | "baseline", justify?: "start" | "center" | "end" | "between" | "around" | "evenly", wrap?: boolean) — Styled container. variant: "card" (default, elevated) | "sunk" (recessed) | "clear" (transparent). Accepts Stack flex params (default direction "column").
+CardHeader(title?: string, subtitle?: string) — Header with optional title and subtitle.
+TextContent(text: string, size?: "small" | "default" | "large" | "small-heavy" | "large-heavy") — Plain text block. size: "small" | "default" | "large" | "small-heavy" | "large-heavy".
+MarkDownRenderer(textMarkdown: string, variant?: "clear" | "card" | "sunk") — Renders Markdown text (headings, lists, code, links, bold/italic).
+Callout(variant: "info" | "warning" | "error" | "success" | "neutral", title: string, description: string) — Highlighted notice box. variant: "info" | "warning" | "error" | "success" | "neutral".
+Buttons(buttons: Button[], direction?: "row" | "column") — Group of alternative Button choices (counts as one control). direction: "row" (default) | "column".
+Button(label: string, action?: any, variant?: "primary" | "secondary" | "tertiary", type?: "normal" | "destructive", size?: "extra-small" | "small" | "medium" | "large") — Clickable button. action: @ToAssistant("message") sends text back to your terminal (omitting action sends label), or @OpenUrl("https://...") opens a link. variant: "primary"|"secondary"|"tertiary". type: "normal"|"destructive".
 
 Example:
 ```
