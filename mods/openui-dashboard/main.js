@@ -818,7 +818,8 @@ export default class HerdrInbox extends View {
 
     if (!page) {
       const promptPath = `${appHome()}/mods/openui-dashboard/openui/PROMPT.md`;
-      const promptText = `Use the openui-dashboard skill (and read ${promptPath} for OpenUI Lang syntax) to keep a openui-dashboard page up to date with the current state, pending/open decisions, and your recommendations.`;
+      const promptText =
+        "Use the /dashboard skill to create or update a live OpenUI dashboard with your current state, pending decisions, and recommendations.";
       return div()
         .flex()
         .flex_col()
