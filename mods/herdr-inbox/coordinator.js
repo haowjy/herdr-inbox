@@ -17,7 +17,7 @@ import {
 } from "herdr";
 import * as fs from "fs/promises";
 import { createOpenUI } from "./lang-core.js";
-import { COMPONENT_SIGNATURES, createInboxLibrary } from "./library.js";
+import { COMPONENT_SIGNATURES, createOpenUIHerdrLibrary } from "./openui-herdr-js/index.js";
 import {
   analyzeControls,
   applyPatches,
@@ -329,7 +329,7 @@ class InboxCoordinator {
 
   rebuildLibrary(config) {
     this.config = config;
-    const { library } = createInboxLibrary(this.ui, config);
+    const { library } = createOpenUIHerdrLibrary(this.ui, config);
     this.library = library;
     this.schema = library.toJSONSchema();
     this.parser = this.ui.createParser(this.schema, "Stack");
@@ -482,7 +482,7 @@ class InboxCoordinator {
         } catch {}
       },
     });
-    const { library } = createInboxLibrary(rtUi, this.config);
+    const { library } = createOpenUIHerdrLibrary(rtUi, this.config);
     const tools = buildPageTools(() => this.pages.get(pageId), this.config);
     const runtime = rtUi.createRendererRuntime({
       library,

@@ -2,8 +2,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { InputState, TextView, Textarea, TextareaState } from "gpui-base";
 import { appHome, checking, closeOverlay, focused, openOverlay, props, spaces, theme } from "herdr";
 import { coordinator, formatDuration } from "./coordinator.js";
-import { renderOpenUIPage } from "./renderer.js";
-import { RADIUS, TYPE } from "./ui-tokens.js";
+import { RADIUS, TYPE, renderOpenUI } from "./openui-herdr-js/index.js";
 
 function appIcon(program, size, t) {
   if (!program?.icon) return null;
@@ -598,7 +597,7 @@ export default class HerdrInbox extends View {
           .overflow_hidden()
           .opacity(0.85)
           .child(
-            renderOpenUIPage(page, {
+            renderOpenUI(page, {
               interactive: false,
               compact: true,
               idPrefix: `preview-${page.pageId}`,
@@ -957,14 +956,26 @@ export default class HerdrInbox extends View {
       );
     }
 
-    // Rendered OpenUI page
+    // Rendered OpenUI page via decoupled openui-herdr-js
     content.child(
-      renderOpenUIPage(page, {
+      renderOpenUI(page, {
         interactive: true,
         compact: false,
         idPrefix: `full-${page.pageId}`,
         getTextState: (formKey, fieldName, spec) =>
           this.getViewFieldState(page.pageId, formKey, fieldName, spec),
+        callbacks: {
+          getUiState: (key, fallback) => coordinator.getUiState(page, key, fallback),
+          setUiState: (key, value) => coordinator.setUiState(page.pageId, key, value),
+          getFormField: (formKey, fieldName, fallback) =>
+            coordinator.getFormField(page, formKey, fieldName, fallback),
+          setFormField: (formKey, fieldName, value) =>
+            coordinator.setFormField(page.pageId, formKey, fieldName, value),
+          onFormSubmit: (formKey, label, message) =>
+            coordinator.submitForm(page.pageId, formKey, label, message),
+          onAction: (ctrlKey, label, message) =>
+            coordinator.handleControlAnswer(page.pageId, ctrlKey, label, message),
+        },
       })
     );
 

@@ -12,7 +12,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { createOpenUI } from "../mods/herdr-inbox/lang-core.js";
-import { COMPONENT_SIGNATURES, createInboxLibrary } from "../mods/herdr-inbox/library.js";
+import { COMPONENT_SIGNATURES, createInboxLibrary } from "../packages/openui-herdr-js/library.js";
 import {
   analyzeControls,
   applyPatches,

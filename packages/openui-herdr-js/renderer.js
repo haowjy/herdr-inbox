@@ -1,7 +1,27 @@
 import { div } from "gpui-kit";
 import { Input, TextView, Textarea } from "gpui-base";
 import { exec, theme } from "herdr";
-import { coordinator, extractButtonAction } from "./coordinator.js";
+function extractButtonAction(node) {
+  const label = String(node?.props?.label ?? "Click");
+  let action = node?.props?.action;
+  if (!action || typeof action !== "object") {
+    return { kind: "to_assistant", label, message: label };
+  }
+  if (action.name === "Action" && Array.isArray(action.args?.[0]?.els) && action.args[0].els[0]) {
+    action = action.args[0].els[0];
+  }
+  const name = action.name ?? action.type ?? "";
+  if (name === "OpenUrl" || name === "open_url") {
+    const url = String(
+      action.mappedProps?.url?.v ?? action.params?.url ?? action.args?.[0]?.v ?? ""
+    );
+    return { kind: "open_url", label, url };
+  }
+  const message = String(
+    action.mappedProps?.message?.v ?? action.params?.message ?? action.args?.[0]?.v ?? label
+  );
+  return { kind: "to_assistant", label, message };
+}
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 
 const GAP_PX = {
@@ -59,7 +79,13 @@ function selectableText(id, text, interactive) {
 }
 
 export function renderOpenUIPage(page, opts = {}) {
-  const { interactive = true, compact = false, idPrefix = "page" } = opts;
+  const { interactive = true, compact = false, idPrefix = "page", callbacks = {} } = opts;
+  const getUiState = (k, fb) => (callbacks.getUiState ? callbacks.getUiState(k, fb) : fb);
+  const setUiState = (k, v) => callbacks.setUiState?.(k, v);
+  const getFormField = (fk, fn, fb) => (callbacks.getFormField ? callbacks.getFormField(fk, fn, fb) : fb);
+  const setFormField = (fk, fn, v) => callbacks.setFormField?.(fk, fn, v);
+  const onFormSubmit = (fk, lbl, msg) => callbacks.onFormSubmit?.(fk, lbl, msg);
+  const onAction = (ck, lbl, msg) => callbacks.onAction?.(ck, lbl, msg);
   const t = theme();
   const canvasBg = t.canvas || t.background;
   const inputBorder = t.input || t.border;
@@ -73,8 +99,7 @@ export function renderOpenUIPage(page, opts = {}) {
   }
 
   // Allow staging controls even on ended/blocked pages so "Copy answers" works as fallback;
-  // direct hc send is still strictly gated in coordinator.deliver().
-  const controlsDisabled = !interactive;
+    const controlsDisabled = !interactive;
   const nowMs = Date.now();
   let seq = 0;
 
@@ -833,13 +858,13 @@ export function renderOpenUIPage(page, opts = {}) {
         const formKey = activeFormKey || keyId;
         const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
         const disabled = controlsDisabled || sent;
-        const current = coordinator.getFormField(page, formKey, fieldName, p.value ?? null);
+        const current = getFormField(formKey, fieldName, p.value ?? null);
         const selectedItem = items.find((it) => String(it?.props?.value) === String(current));
         const displayLabel = selectedItem
           ? String(selectedItem.props.label ?? selectedItem.props.value)
           : String(p.placeholder ?? "Select an option…");
         const openKey = `select:${formKey}:${fieldName}`;
-        const isOpen = interactive && !disabled && coordinator.getUiState(page, openKey, false);
+        const isOpen = interactive && !disabled && getUiState(openKey, false);
 
         let trigger = div()
           .id(`${keyId}-sel-trig`)
@@ -869,7 +894,7 @@ export function renderOpenUIPage(page, opts = {}) {
             .cursor_pointer()
             .hover((s) => s.bg(t.hover))
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click(() => coordinator.setUiState(page.pageId, openKey, !isOpen));
+            .on_click(() => setUiState(openKey, !isOpen));
         }
 
         const box = div().w_full().min_w(0).flex().flex_col().gap(4).child(trigger);
@@ -900,8 +925,8 @@ export function renderOpenUIPage(page, opts = {}) {
                     .cursor_pointer()
                     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                     .on_click(() => {
-                      coordinator.setFormField(page.pageId, formKey, fieldName, val);
-                      coordinator.setUiState(page.pageId, openKey, false);
+                      setFormField(formKey, fieldName, val);
+                      setUiState(openKey, false);
                     })
                     .child(lbl);
                 })
@@ -1059,7 +1084,7 @@ export function renderOpenUIPage(page, opts = {}) {
           break;
         }
         const stateKey = `tabs:${node.statementId || keyId}`;
-        const activeVal = coordinator.getUiState(page, stateKey, String(items[0].props.value));
+        const activeVal = getUiState(stateKey, String(items[0].props.value));
         const activeItem =
           items.find((it) => String(it.props.value) === activeVal) ?? items[0];
 
@@ -1090,7 +1115,7 @@ export function renderOpenUIPage(page, opts = {}) {
                   .cursor_pointer()
                   .hover((s) => s.bg(isActive ? t.selected : t.hover).text_color(t.foreground))
                   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                  .on_click(() => coordinator.setUiState(page.pageId, stateKey, val));
+                  .on_click(() => setUiState(stateKey, val));
               }
               return tabBtn;
             })
@@ -1114,7 +1139,7 @@ export function renderOpenUIPage(page, opts = {}) {
       case "Accordion": {
         const items = (Array.isArray(p.items) ? p.items : []).filter((it) => it?.props?.value != null);
         const stateKey = `acc:${node.statementId || keyId}`;
-        const openVal = coordinator.getUiState(page, stateKey, "");
+        const openVal = getUiState(stateKey, "");
 
         rendered = div()
           .w_full()
@@ -1164,7 +1189,7 @@ export function renderOpenUIPage(page, opts = {}) {
                   .hover((s) => s.bg(t.hover))
                   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                   .on_click(() =>
-                    coordinator.setUiState(page.pageId, stateKey, isOpen ? "" : val)
+                    setUiState(stateKey, isOpen ? "" : val)
                   );
               }
               return div()
@@ -1205,7 +1230,7 @@ export function renderOpenUIPage(page, opts = {}) {
             defaults[it.props.name] = true;
           }
         }
-        const current = coordinator.getFormField(page, formKey, fieldName, p.value ?? defaults);
+        const current = getFormField(formKey, fieldName, p.value ?? defaults);
 
         const list = div().w_full().min_w(0).flex().flex_col().gap(6);
         for (let i = 0; i < items.length; i++) {
@@ -1272,7 +1297,7 @@ export function renderOpenUIPage(page, opts = {}) {
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_click(() => {
                 const next = { ...(current || {}), [itemName]: !on };
-                coordinator.setFormField(page.pageId, formKey, fieldName, next);
+                setFormField(formKey, fieldName, next);
               });
           }
           list.child(row);
@@ -1303,6 +1328,7 @@ export function renderOpenUIPage(page, opts = {}) {
 
         if (p.buttons) {
           const btnEl = renderFormButtons(p.buttons, `${keyId}-btns`, {
+              onFormSubmit,
             t,
             page,
             ctrlKey,
@@ -1379,7 +1405,7 @@ export function renderOpenUIPage(page, opts = {}) {
         const fallback = multi
           ? Array.isArray(p.defaultValue) ? p.defaultValue : []
           : p.defaultValue ?? null;
-        const current = coordinator.getFormField(page, formKey, fieldName, fallback);
+        const current = getFormField(formKey, fieldName, fallback);
 
         const list = div().w_full().min_w(0).flex().flex_col().gap(compact ? 4 : 6);
         for (let i = 0; i < items.length; i++) {
@@ -1463,9 +1489,9 @@ export function renderOpenUIPage(page, opts = {}) {
                   const idx = arr.indexOf(val);
                   if (idx >= 0) arr.splice(idx, 1);
                   else arr.push(val);
-                  coordinator.setFormField(page.pageId, formKey, fieldName, arr);
+                  setFormField(formKey, fieldName, arr);
                 } else {
-                  coordinator.setFormField(page.pageId, formKey, fieldName, val);
+                  setFormField(formKey, fieldName, val);
                 }
               });
           }
@@ -1481,9 +1507,7 @@ export function renderOpenUIPage(page, opts = {}) {
         const formKey = activeFormKey || keyId;
         const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
         const disabled = controlsDisabled || sent;
-        const current = coordinator.getFormField(
-          page,
-          formKey,
+        const current = getFormField(formKey,
           fieldName,
           p.value ?? p.defaultValue ?? null
         );
@@ -1553,7 +1577,7 @@ export function renderOpenUIPage(page, opts = {}) {
               .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_click(() => {
-                coordinator.setFormField(page.pageId, formKey, fieldName, val);
+                setFormField(formKey, fieldName, val);
               });
           }
           list.child(row);
@@ -1575,9 +1599,7 @@ export function renderOpenUIPage(page, opts = {}) {
             defaults[it.props.name] = true;
           }
         }
-        const current = coordinator.getFormField(
-          page,
-          formKey,
+        const current = getFormField(formKey,
           fieldName,
           p.value ?? defaults
         );
@@ -1652,7 +1674,7 @@ export function renderOpenUIPage(page, opts = {}) {
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_click(() => {
                 const next = { ...(current || {}), [itemName]: !checked };
-                coordinator.setFormField(page.pageId, formKey, fieldName, next);
+                setFormField(formKey, fieldName, next);
               });
           }
           list.child(row);
@@ -1735,7 +1757,7 @@ export function renderOpenUIPage(page, opts = {}) {
                 controlsDisabled,
                 interactive,
                 compact,
-                onPress: null,
+                onPress: null, onAction,
               })
             )
           );
@@ -1770,7 +1792,7 @@ export function renderOpenUIPage(page, opts = {}) {
             controlsDisabled,
             interactive,
             compact,
-            onPress: null,
+            onPress: null, onAction,
           })
         );
         if (interactive && sent) {
@@ -1844,12 +1866,7 @@ function renderFormButtons(buttonsNode, keyId, ctx) {
         renderButton(b, `${keyId}-fb${i}`, {
           ...ctx,
           onPress: (act) => {
-            coordinator.submitForm(
-              ctx.page.pageId,
-              ctx.ctrlKey,
-              act.label,
-              act.message
-            );
+            ctx.onFormSubmit?.(ctx.ctrlKey, act.label, act.message);
           },
         })
       )
@@ -1956,7 +1973,7 @@ function renderButton(node, btnId, ctx) {
           return;
         }
         if (!ctrlKey) return;
-        coordinator.handleControlAnswer(page.pageId, ctrlKey, act.label, act.message);
+        ctx.onAction?.(ctrlKey, act.label, act.message);
       });
   }
 

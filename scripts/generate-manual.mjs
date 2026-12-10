@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createOpenUI } from "../mods/herdr-inbox/lang-core.js";
-import { COMPONENT_SIGNATURES, createInboxLibrary } from "../mods/herdr-inbox/library.js";
+import { COMPONENT_SIGNATURES, createInboxLibrary } from "../packages/openui-herdr-js/library.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const modDir = path.join(root, "mods", "herdr-inbox");

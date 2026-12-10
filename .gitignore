@@ -1,7 +1,8 @@
 /target
 /node_modules
-mods/*/gpui-kit.d.ts
-mods/*/jsconfig.json
+# Generated Herdr type stubs
+**/gpui-kit.d.ts
+**/jsconfig.json
 Cargo.lock.bak
 /snapshots/out
 .env
