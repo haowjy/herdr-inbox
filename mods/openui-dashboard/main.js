@@ -819,7 +819,7 @@ export default class HerdrInbox extends View {
     if (!page) {
       const promptPath = `${appHome()}/mods/openui-dashboard/openui/PROMPT.md`;
       const promptText =
-        "Use the /dashboard skill (or read ${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/openui-dashboard/openui/PROMPT.md and write .oui patches to ${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/pages/$HC_TERMINAL_ID/patches/) to create or update a live OpenUI dashboard with your current state, pending decisions, and recommendations.";
+        "Use the /dashboard skill (if not installed, read https://raw.githubusercontent.com/haowjy/openui-dashboard/main/skills/dashboard/SKILL.md and https://raw.githubusercontent.com/haowjy/openui-dashboard/main/mods/openui-dashboard/openui/PROMPT.md) to create or update a live OpenUI dashboard with your current state, pending decisions, and recommendations.";
       return div()
         .flex()
         .flex_col()
