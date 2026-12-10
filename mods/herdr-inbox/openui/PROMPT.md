@@ -21,11 +21,30 @@ CardHeader(title?: string, subtitle?: string) — Header with optional title and
 TextContent(text: string, size?: "small" | "default" | "large" | "small-heavy" | "large-heavy") — Plain text block. size: "small" | "default" | "large" | "small-heavy" | "large-heavy".
 MarkDownRenderer(textMarkdown: string, variant?: "clear" | "card" | "sunk") — Renders Markdown text (headings, lists, code, links, bold/italic).
 Callout(variant: "info" | "warning" | "error" | "success" | "neutral", title: string, description: string) — Highlighted notice box. variant: "info" | "warning" | "error" | "success" | "neutral".
+Steps(items: StepsItem[]) — Numbered step-by-step list of StepsItem.
+StepsItem(title: string, details: string) — One numbered step inside Steps: title and details text.
 TagBlock(tags: string[], size?: "sm" | "md" | "lg") — Row of string tags. tags: string[]. size: "sm"|"md"|"lg".
 Table(columns: Col[]) — Data table built from Col definitions. Works with static arrays or plucked Query fields (e.g. q.files.file).
 Col(label: string, data: any, type?: "string" | "number" | "action") — Column definition for Table: label, data (array of values or components), optional type.
+Separator(orientation?: "horizontal" | "vertical", decorative?: boolean) — Visual divider line. orientation: "horizontal" (default) | "vertical".
+TextCallout(variant?: "neutral" | "info" | "warning" | "success" | "danger", title?: string, description?: string) — Compact inline callout. variant: "neutral"|"info"|"warning"|"success"|"danger".
+Tabs(items: TabItem[]) — Tabbed sections for organizing dense dashboards without long scrolling.
+TabItem(value: string, trigger: string, content: any[]) — One tab inside Tabs: value (unique id), trigger (tab label), content (Component[]).
+SwitchGroup(name: string, items: SwitchItem[], variant?: "clear" | "card" | "sunk", value?: Record<string, boolean>) — Group of boolean toggle switches inside a Form.
+SwitchItem(label?: string, description?: string, name: string, defaultChecked?: boolean) — Individual toggle switch inside SwitchGroup: label, description, name, optional defaultChecked.
 Buttons(buttons: Button[], direction?: "row" | "column") — Group of alternative Button choices (counts as one control). direction: "row" (default) | "column".
 Button(label: string, action?: any, variant?: "primary" | "secondary" | "tertiary", type?: "normal" | "destructive", size?: "extra-small" | "small" | "medium" | "large") — Clickable button. action: @ToAssistant("message") sends text back to your terminal (omitting action sends label), or @OpenUrl("https://...") opens a link. variant: "primary"|"secondary"|"tertiary". type: "normal"|"destructive".
+Form(name: string, buttons: Buttons, fields: FormControl[]) — Interactive form (counts as one control). Positional args: Form(name, buttons, fields). Submitting sends the button message followed by one `field: value` line per filled field.
+FormControl(label: string, input: any, hint?: string) — Labeled field wrapper inside a Form: label, input component, optional hint.
+RadioGroup(name: string, items: RadioItem[], defaultValue?: string, rules?: any, value?: string) — Single-choice radio button group.
+RadioItem(label: string, description: string, value: string) — One radio option inside RadioGroup: label, description, value.
+TextArea(name: string, placeholder?: string, rows?: number, rules?: any, value?: string) — Multi-line text area inside a FormControl.
+InlineHeader(heading: string, description?: string) — Compact section heading with an optional one-line description, for use inside cards.
+Icon(name: string, category?: string) — Lucide icon by kebab-case name (e.g. 'circle-check', 'rocket'). Optional category for topical fallback.
+IconText(icon: any, iconVariant?: "neutral" | "info" | "success" | "warning" | "danger" | "inverted" | "filled" | "soft", iconSize?: "xs" | "s" | "m" | "l" | "xl" | "sm" | "md" | "lg", title: string, subtitle?: string, bold?: boolean, layout?: "horizontal" | "vertical") — Icon badge with title and optional subtitle.
+MetricIndicatorInline(value: string, subtext?: string, trend?: {direction: "up" | "down", value: number}) — Headline metric value with optional +/- trend and subtext on one line.
+OverviewCardItem(id?: string, top: any, bottom?: any) — KPI overview card: top (IconText|ImageText|Text) and optional bottom MetricIndicatorInline.
+OverviewCardBlock(items: any[], layout?: "grid" | "carousel", responsive?: boolean, action?: any, gap?: number | string) — Grid/carousel of OverviewCardItem KPI cards.
 
 ## Hoisting & Streaming (CRITICAL)
 
@@ -74,9 +93,9 @@ Before finishing, walk your output and verify:
 
 | Reference file | When to read |
 |---|---|
-| `reference/forms.md` | Forms, option cards, chips, radio/checkbox/switch groups, selects, sliders, date pickers, inputs, icon buttons (20 components) |
-| `reference/data.md` | Editable tables, entity lists, lists, steps, rich tags, icons, images, code blocks, separators, inline callouts (14 components) |
-| `reference/cards.md` | Metric indicators, icon/image text blocks, and snippet/overview/context/composite/visual card grids (17 components) |
+| `reference/forms.md` | Additional form inputs: option cards, chips, checkbox groups, selects, sliders, date pickers, text inputs, icon buttons (13 components) |
+| `reference/data.md` | Editable tables, entity lists, list blocks, styled tags, images/galleries, code blocks (9 components) |
+| `reference/cards.md` | Strikethrough metrics, image text blocks, and snippet/context/composite/visual card grids (13 components) |
 | `reference/charts.md` | Stacked/grouped/horizontal bars, line, area, radar, pie, radial, and scatter charts (13 components) |
-| `reference/layout.md` | Inline headers, tabbed dashboards, accordions, carousels, modals (7 components) |
+| `reference/layout.md` | Accordions, carousels, modals (4 components) |
 | `reference/live-tools.md` | Auto-refreshing read-only Query tools (git_status, git_diff_stat, agents) |

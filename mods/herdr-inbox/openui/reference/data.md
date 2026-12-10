@@ -8,13 +8,8 @@ EditableTable(name?: string, columns?: {type: "text" | "number" | "date-single" 
 EntityList(rows?: {left: string, right: string, rightVariant?: "text" | "number"}[], size?: "small" | "default", header?: {left: string, right: string, rightVariant?: "text" | "number"}, footer?: {left: string, right: string, rightVariant?: "text" | "number"}) — Two-column key/value rows ({ left, right, rightVariant?: "text"|"number" }). size "default" supports optional header/footer.
 ListBlock(items: ListItem[], variant?: "number" | "image", size?: "default" | "small") — List of ListItem rows. variant: "number"|"image". size: "default"|"small".
 ListItem(title: string, subtitle?: string, image?: {src: string, alt: string}, actionLabel?: string, action?: any) — One item inside ListBlock: title, optional subtitle, optional image, optional actionLabel & action.
-Steps(items: StepsItem[]) — Numbered step-by-step list of StepsItem.
-StepsItem(title: string, details: string) — One numbered step inside Steps: title and details text.
 Tag(text: string, icon?: any, size?: "sm" | "md" | "lg", variant?: "neutral" | "info" | "success" | "warning" | "danger") — Single badge/pill. size: "sm"|"md"|"lg". variant: "neutral"|"info"|"success"|"warning"|"danger".
-Icon(name: string, category?: string) — Lucide icon by kebab-case name (e.g. 'circle-check', 'rocket'). Optional category for topical fallback.
 Image(alt: string, src?: string) — Image with alt text and optional URL or local path.
 ImageBlock(src: string, alt?: string) — Standalone image block with caption/alt fallback.
 ImageGallery(images: {src: string, alt?: string, details?: string}[]) — Responsive grid gallery of images ({ src, alt?, details? }).
 CodeBlock(language: string, codeString: string) — Monospace code block with language label.
-Separator(orientation?: "horizontal" | "vertical", decorative?: boolean) — Visual divider line. orientation: "horizontal" (default) | "vertical".
-TextCallout(variant?: "neutral" | "info" | "warning" | "success" | "danger", title?: string, description?: string) — Compact inline callout. variant: "neutral"|"info"|"warning"|"success"|"danger".

@@ -6,15 +6,11 @@ Arguments marked with ? are optional. Sub-components can be inline or referenced
 
 Text(variant?: "text" | "number", value: string, subtext?: string, subtextVariant?: "text" | "number" | "metric", size?: "xs" | "sm" | "md" | "lg") — Plain text line with optional subtext; subtextVariant "metric" colors +/- green/red.
 BoldText(variant?: "text" | "number", value: string, subtext?: string, subtextVariant?: "text" | "number" | "metric", size?: "xs" | "sm" | "md" | "lg") — Bold text line with optional subtext; subtextVariant "metric" colors +/- green/red.
-IconText(icon: any, iconVariant?: "neutral" | "info" | "success" | "warning" | "danger" | "inverted" | "filled" | "soft", iconSize?: "xs" | "s" | "m" | "l" | "xl" | "sm" | "md" | "lg", title: string, subtitle?: string, bold?: boolean, layout?: "horizontal" | "vertical") — Icon badge with title and optional subtitle.
 ImageText(src: string, alt?: string, title: string, subtitle?: string, bold?: boolean, layout?: "horizontal" | "vertical", imageSize?: number) — Square thumbnail/avatar with title and optional subtitle.
 ImageTextLarge(src: string, alt?: string, title: string, subtitle?: string, bold?: boolean) — Banner image above bold title and optional subtitle.
-MetricIndicatorInline(value: string, subtext?: string, trend?: {direction: "up" | "down", value: number}) — Headline metric value with optional +/- trend and subtext on one line.
 MetricIndicatorWithStrikethrough(value: string, subtext?: string, previousValue?: string, trend?: {direction: "up" | "down", value: number}) — Headline metric value with optional struck-through previousValue, trend, and subtext.
 SnippetCardBlock(items: any[], layout?: "grid", responsive?: boolean, action?: any, gap?: number | string) — Grid of SnippetCardItem key/value fact cards.
 SnippetCardItem(id?: string, lhs: any, rhs?: any) — Row-style snippet card: lhs (IconText|ImageText) and optional rhs (Text|BoldText).
-OverviewCardBlock(items: any[], layout?: "grid" | "carousel", responsive?: boolean, action?: any, gap?: number | string) — Grid/carousel of OverviewCardItem KPI cards.
-OverviewCardItem(id?: string, top: any, bottom?: any) — KPI overview card: top (IconText|ImageText|Text) and optional bottom MetricIndicatorInline.
 ContextCardBlock(items: any[], layout?: "grid" | "carousel", responsive?: boolean, action?: any, gap?: number | string) — Grid/carousel of ContextCardItem summary cards.
 ContextCardItem(id?: string, title: string | any, body?: string, bgColor?: "gray", bgImageSrc?: string, bgImageAlt?: string) — Summary card with title (string|Tag), optional markdown body, and optional tint/background.
 CompositeCardBlock(items: any[], layout?: "grid" | "carousel", responsive?: boolean, action?: any, gap?: number | string) — Grid/carousel of CompositeCardItem cards.
