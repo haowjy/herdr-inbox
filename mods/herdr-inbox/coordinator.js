@@ -425,6 +425,9 @@ class InboxCoordinator {
     this.createdMsCache = new Map();
     // machine -> resolved remote pages root ("~/.config/herdr-app/data/pages")
     this.remotePagesRoots = new Map();
+    // remote pageId -> last synced file-checksum fingerprint
+    this.remoteFingerprints = new Map();
+    this.hasSyncedRemotes = false;
   }
 
   rebuildLibrary(config) {
@@ -690,6 +693,142 @@ class InboxCoordinator {
     return null;
   }
 
+  // Single-RPC portable POSIX sh probe per remote machine: resolves pages root,
+  // lists page folders, checksums their state files, and lists waiting patches.
+  // Returns null if the machine is unreachable, or { root, dirs } on success.
+  async probeRemotePages(machine) {
+    const script =
+      'root="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/pages"; ' +
+      'printf "R\\t%s\\n" "$root"; ' +
+      '[ -d "$root" ] || { printf "__NO_DIR__\\n"; exit 0; }; ' +
+      'for d in "$root"/*; do ' +
+      '[ -d "$d" ] || continue; ' +
+      'printf "D\\t%s\\n" "${d##*/}"; ' +
+      'for f in meta.json page.oui error.txt answers.jsonl; do ' +
+      'if [ -f "$d/$f" ]; then c=$(cksum "$d/$f" 2>/dev/null); printf "F\\t%s\\t%s\\n" "$f" "$c"; fi; ' +
+      'done; ' +
+      'if [ -d "$d/patches" ]; then ' +
+      'for p in "$d/patches"/*.oui; do [ -f "$p" ] && printf "P\\t%s\\n" "${p##*/}"; done; ' +
+      'fi; ' +
+      'done';
+    try {
+      const res = await exec("sh", ["-c", script], { on: machine, timeout: 8000 });
+      if (res.code !== 0) return null;
+      let root = this.remotePagesRoots.get(machine) ?? null;
+      const dirs = new Map();
+      let cur = null;
+      for (const line of res.stdout.split("\n")) {
+        if (!line || line === "__NO_DIR__") continue;
+        if (line.startsWith("R\t")) {
+          const r = line.slice(2).trim();
+          if (r) {
+            root = r;
+            this.remotePagesRoots.set(machine, r);
+          }
+        } else if (line.startsWith("D\t")) {
+          const name = line.slice(2).trim();
+          if (isSafeName(name)) {
+            cur = { files: new Set(), fpParts: [], patches: [] };
+            dirs.set(name, cur);
+          } else {
+            cur = null;
+          }
+        } else if (cur && line.startsWith("F\t")) {
+          const rest = line.slice(2);
+          const tab = rest.indexOf("\t");
+          if (tab !== -1) {
+            const fname = rest.slice(0, tab);
+            const sig = rest.slice(tab + 1);
+            cur.files.add(fname);
+            cur.fpParts.push(`${fname}:${sig}`);
+          }
+        } else if (cur && line.startsWith("P\t")) {
+          const pname = line.slice(2).trim();
+          if (pname.endsWith(".oui") && isSafeName(pname)) {
+            cur.patches.push(pname);
+          }
+        }
+      }
+      if (!root) return null;
+      for (const info of dirs.values()) {
+        info.patches.sort();
+        info.fingerprint = info.fpParts.join("\n");
+      }
+      return { root, dirs };
+    } catch {
+      return null;
+    }
+  }
+
+  async syncRemoteMachine(machine, liveTerms, cx) {
+    const probe = await this.probeRemotePages(machine);
+    if (!probe) return null; // unreachable; preserve existing in-memory pages
+    const io = makeIo(machine);
+    const present = new Set();
+
+    for (const [dirName, info] of probe.dirs) {
+      const pageId = `${machine}/${dirName}`;
+      present.add(pageId);
+      const existing = this.pages.get(pageId);
+      const live = liveTerms.get(pageId) ?? null;
+
+      // Fast path: unchanged remote files, no pending patches, and no meta.json
+      // fields need updating -> refresh live terminal fields in memory (0 RPCs).
+      if (
+        existing &&
+        info.patches.length === 0 &&
+        this.remoteFingerprints.get(pageId) === info.fingerprint
+      ) {
+        const liveEnded = !live?.isLiveAgent;
+        const endedChanged = liveEnded !== Boolean(existing.ended);
+        const spaceChanged = Boolean(
+          live?.space &&
+            (existing.space !== live.space || existing.space_name !== live.space_name)
+        );
+        const agentChanged = Boolean(live?.agentName && existing.agent !== live.agentName);
+        const needsStarted = Boolean(live && existing.started == null);
+        let reusedId = false;
+        if (live && existing.started != null) {
+          const liveStarted = await this.getCreatedMs(pageId);
+          reusedId = liveStarted != null && liveStarted !== existing.started;
+        }
+        if (!endedChanged && !spaceChanged && !agentChanged && !needsStarted && !reusedId) {
+          existing.detail = live?.detail ?? existing.detail ?? null;
+          existing.isLiveAgent = Boolean(live?.isLiveAgent);
+          existing.status = live?.status ?? null;
+          existing.since = live?.since ?? null;
+          existing.program = live?.program ?? existing.program ?? null;
+          existing.ownPane = live?.ownPane ?? null;
+          existing.cwd = live?.cwd ?? existing.cwd ?? null;
+          existing.waitingCount = existing.ended ? 0 : existing.liveControls.length;
+          continue;
+        }
+      }
+
+      try {
+        const wroteDisk = await this.syncPageFolder(
+          pageId,
+          liveTerms,
+          cx,
+          machine,
+          probe.root,
+          io,
+          info
+        );
+        if (!wroteDisk) {
+          this.remoteFingerprints.set(pageId, info.fingerprint);
+        } else {
+          this.remoteFingerprints.delete(pageId);
+        }
+      } catch {
+        // Transient remote error on one page should not abort other pages.
+        this.remoteFingerprints.delete(pageId);
+      }
+    }
+
+    return present;
+  }
+
   async syncOnce(cx) {
     if (this.syncInFlight) {
       this.syncQueued = true;
@@ -710,61 +849,74 @@ class InboxCoordinator {
         if (!liveTerms.has(tid)) this.createdMsCache.delete(tid);
       }
 
-      // Collect local + connected remote machines
-      const machineStates = new Map();
-      for (const m of machines() ?? []) {
-        machineStates.set(m.name ?? null, m.layout);
-      }
-      if (!machineStates.has(null)) machineStates.set(null, "loading");
-      for (const s of spaces() ?? []) {
-        if (s.machine && !machineStates.has(s.machine)) {
-          machineStates.set(s.machine, "ready");
-        }
-      }
-
-      // Scan local machine
+      // Scan local machine first so local watchFolder updates are never blocked
+      // by slow or timing-out remote machines.
       const localDirs = (await safeReaddir(root)).filter(isSafeName);
       const presentByMachine = new Map();
       presentByMachine.set(null, new Set(localDirs));
 
       for (const dirName of localDirs) {
-        await this.syncPageFolder(dirName, liveTerms, cx, null, root, PATCH_IO);
+        try {
+          await this.syncPageFolder(dirName, liveTerms, cx, null, root, PATCH_IO);
+        } catch {}
       }
 
-      // Scan each available remote machine
-      for (const [machine, layout] of machineStates) {
-        if (!machine || layout === "unavailable") continue;
-        const remoteRoot = await this.resolvePagesRoot(machine);
-        if (!remoteRoot) continue;
-        const io = makeIo(machine);
-        const listed = await io.readdir(remoteRoot);
-        if (listed == null) continue; // unreachable or no pages dir yet; keep existing state
-        const remoteDirs = listed.filter(isSafeName);
-        presentByMachine.set(machine, new Set(remoteDirs.map((d) => `${machine}/${d}`)));
-        for (const dirName of remoteDirs) {
-          await this.syncPageFolder(`${machine}/${dirName}`, liveTerms, cx, machine, remoteRoot, io);
-        }
-      }
-
-      // Remove deleted folders from memory only for machines we listed cleanly
+      // Remove deleted local folders right away
       for (const [id, page] of [...this.pages.entries()]) {
         const m = page.machine ?? parsePageId(id).machine;
-        const present = presentByMachine.get(m);
-        if (present && !present.has(id)) {
+        if (m == null && !presentByMachine.get(null).has(id)) {
           this.disposeRuntime(id);
           this.pages.delete(id);
         }
       }
 
-      // Space cleanup only for machines whose layout is ready
-      const readyMachines = new Set();
-      for (const [m, layout] of machineStates) {
-        if (layout === "ready") readyMachines.add(m);
+      // Collect available remote machines
+      const remoteMachines = [];
+      const seenRemotes = new Set();
+      for (const m of machines() ?? []) {
+        if (m.name && m.layout !== "unavailable" && !seenRemotes.has(m.name)) {
+          seenRemotes.add(m.name);
+          remoteMachines.push(m.name);
+        }
       }
-      if (readyMachines.size > 0) {
-        await this.cleanupSpacesAndEnded(readyMachines);
+      for (const s of spaces() ?? []) {
+        if (s.machine && !seenRemotes.has(s.machine)) {
+          seenRemotes.add(s.machine);
+          remoteMachines.push(s.machine);
+        }
       }
 
+      // Skip periodic remote probes while the window is hidden (after initial sync)
+      const shouldPollRemotes =
+        remoteMachines.length > 0 &&
+        (!this.hasSyncedRemotes || herdrWindow()?.visible !== false);
+
+      if (shouldPollRemotes) {
+        // Notify local changes immediately before awaiting remote RPCs
+        this.notifyAll();
+        const results = await Promise.allSettled(
+          remoteMachines.map(async (m) => [m, await this.syncRemoteMachine(m, liveTerms, cx)])
+        );
+        this.hasSyncedRemotes = true;
+        for (const r of results) {
+          if (r.status === "fulfilled" && r.value[1] != null) {
+            presentByMachine.set(r.value[0], r.value[1]);
+          }
+        }
+        // Remove deleted remote folders only for machines that probed cleanly
+        for (const [id, page] of [...this.pages.entries()]) {
+          const m = page.machine ?? parsePageId(id).machine;
+          if (m == null) continue;
+          const present = presentByMachine.get(m);
+          if (present && !present.has(id)) {
+            this.disposeRuntime(id);
+            this.pages.delete(id);
+            this.remoteFingerprints.delete(id);
+          }
+        }
+      }
+
+      await this.cleanupSpacesAndEnded();
       this.notifyAll();
     } finally {
       this.syncInFlight = false;
@@ -775,12 +927,29 @@ class InboxCoordinator {
     }
   }
 
-  async syncPageFolder(pageId, liveTerms, cx, machine = null, root = null, io = PATCH_IO) {
+  async syncPageFolder(
+    pageId,
+    liveTerms,
+    cx,
+    machine = null,
+    root = null,
+    io = PATCH_IO,
+    probeInfo = null
+  ) {
     const { dirName } = parsePageId(pageId);
     const baseRoot = root ?? this.pagesRoot();
     const dir = `${baseRoot}/${dirName}`;
+    const hasFile = (name) => !probeInfo || probeInfo.files.has(name);
+
+    // Fetch existing files in parallel (single RTT for remote pages)
+    const [metaRaw, initialSourceRaw, initialErrorRaw, answersRaw] = await Promise.all([
+      hasFile("meta.json") ? io.readText(`${dir}/meta.json`) : Promise.resolve(null),
+      hasFile("page.oui") ? io.readText(`${dir}/page.oui`) : Promise.resolve(null),
+      hasFile("error.txt") ? io.readText(`${dir}/error.txt`) : Promise.resolve(null),
+      hasFile("answers.jsonl") ? io.readText(`${dir}/answers.jsonl`) : Promise.resolve(null),
+    ]);
+
     let meta = null;
-    const metaRaw = await io.readText(`${dir}/meta.json`);
     if (metaRaw) {
       try {
         meta = JSON.parse(metaRaw);
@@ -800,8 +969,10 @@ class InboxCoordinator {
         meta.ended_at = meta.ended_at ?? Date.now();
         await io.writeText(`${dir}/meta.json`, JSON.stringify(meta, null, 2));
         await io.rename(dir, `${baseRoot}/${archivedDir}`);
+        this.disposeRuntime(pageId);
         this.pages.delete(pageId);
-        return;
+        this.remoteFingerprints.delete(pageId);
+        return true;
       }
     }
 
@@ -864,23 +1035,24 @@ class InboxCoordinator {
       }
     }
 
-    // Load current page.oui
-    let currentSource = (await io.readText(`${dir}/page.oui`)) ?? "";
-    let errorText = (await io.readText(`${dir}/error.txt`)) ?? null;
-
     // Apply any waiting patches in filename order via shared core.js
-    const patchDir = `${dir}/patches`;
-    const patchList = (await io.readdir(patchDir)) ?? [];
-    const patchFiles = patchList
-      .filter((f) => f.endsWith(".oui") && isSafeName(f))
-      .sort();
+    let currentSource = initialSourceRaw ?? "";
+    let errorText = initialErrorRaw ?? null;
+    const patchFiles = probeInfo
+      ? probeInfo.patches
+      : ((await io.readdir(`${dir}/patches`)) ?? [])
+          .filter((f) => f.endsWith(".oui") && isSafeName(f))
+          .sort();
 
-    const patchRes = await applyPatches(dir, currentSource, errorText, patchFiles, io, {
-      ui: this.ui,
-      parser: this.parser,
-      componentSignatures: this.componentSignatures,
-      sleep: cx ? (ms) => cx.sleep(ms) : null,
-    });
+    const patchRes =
+      patchFiles.length > 0
+        ? await applyPatches(dir, currentSource, errorText, patchFiles, io, {
+            ui: this.ui,
+            parser: this.parser,
+            componentSignatures: this.componentSignatures,
+            sleep: cx ? (ms) => cx.sleep(ms) : null,
+          })
+        : { source: currentSource, errorText, appliedAny: false, rejectedAny: false };
     currentSource = patchRes.source;
     errorText = patchRes.errorText;
     const appliedAny = patchRes.appliedAny;
@@ -926,8 +1098,8 @@ class InboxCoordinator {
       }
     }
 
-    // Load sent answers from answers.jsonl
-    const sentMap = await this.readSentAnswers(`${dir}/answers.jsonl`, io);
+    // Parse sent answers from answers.jsonl
+    const sentMap = parseAnswersJsonl(answersRaw);
 
     // Preserve staged answers & form state only for controls whose key still exists and isn't sent
     const validKeys = new Set(analysis.controls.map((c) => c.key));
@@ -994,10 +1166,7 @@ class InboxCoordinator {
     });
 
     this.ensurePageRuntime(pageId, currentSource, parsed, isEnded);
-  }
-
-  async readSentAnswers(filePath, io = PATCH_IO) {
-    return parseAnswersJsonl(await io.readText(filePath));
+    return metaDirty || appliedAny || patchRes.rejectedAny;
   }
 
   async appendAnswers(pageId, entries) {
@@ -1011,9 +1180,18 @@ class InboxCoordinator {
     const filePath = `${dir}/answers.jsonl`;
     const lines = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
     await io.appendText(filePath, lines);
+    this.remoteFingerprints.delete(pageId);
   }
 
-  async cleanupSpacesAndEnded(readyMachines) {
+  async cleanupSpacesAndEnded() {
+    // Snapshot machines() and spaces() synchronously together so a remote
+    // disconnect during earlier awaits never looks like deleted spaces.
+    const readyMachines = new Set();
+    for (const m of machines() ?? []) {
+      if (m.layout === "ready") readyMachines.add(m.name ?? null);
+    }
+    if (readyMachines.size === 0) return;
+
     const validSpaceIds = new Set(
       (spaces() ?? []).filter((s) => readyMachines.has(s.machine ?? null)).map((s) => s.id)
     );
@@ -1025,11 +1203,13 @@ class InboxCoordinator {
         await this.dismissPage(page.pageId);
       }
     }
-    // Cap ended pages to MAX_ENDED_PER_SPACE per space
+    // Cap ended pages to MAX_ENDED_PER_SPACE per (machine, space) on ready machines
     const endedBySpace = new Map();
     for (const page of this.pages.values()) {
       if (!page.ended) continue;
-      const key = page.space || "_none";
+      const m = page.machine ?? parsePageId(page.pageId).machine;
+      if (!readyMachines.has(m)) continue;
+      const key = `${m ?? ""}:${page.space || "_none"}`;
       if (!endedBySpace.has(key)) endedBySpace.set(key, []);
       endedBySpace.get(key).push(page);
     }
@@ -1052,6 +1232,7 @@ class InboxCoordinator {
     const dir = page?.pageDir ?? (baseRoot ? `${baseRoot}/${dirName}` : null);
     this.disposeRuntime(pageId);
     this.pages.delete(pageId);
+    this.remoteFingerprints.delete(pageId);
     if (dir) {
       await io.rmDir(dir);
     }
@@ -1466,7 +1647,12 @@ class InboxCoordinator {
       if (!page.source && !page.errorText) continue;
       if (filterSpaceId && page.space !== filterSpaceId) continue;
       const sid = page.space || "_unassigned";
-      const sname = (page.space && spaceNames.get(page.space)) || page.space_name || "Other";
+      const fallbackName = page.space_name
+        ? page.machine
+          ? `${page.space_name} · ${page.machine}`
+          : page.space_name
+        : "Other";
+      const sname = (page.space && spaceNames.get(page.space)) || fallbackName;
       if (!groups.has(sid)) {
         groups.set(sid, {
           spaceId: page.space,
