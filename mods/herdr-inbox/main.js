@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { TextView, Textarea } from "gpui-base";
-import { appHome, checking, closeOverlay, focused, props, spaces, theme } from "herdr";
+import { appHome, checking, closeOverlay, focused, openOverlay, props, spaces, theme } from "herdr";
 import { coordinator, formatDuration } from "./coordinator.js";
 import { renderOpenUIPage } from "./renderer.js";
 import { RADIUS, TYPE } from "./ui-tokens.js";
@@ -111,8 +111,89 @@ export default class HerdrInbox extends View {
     const p = props() ?? {};
     const mode = p.mode ?? (p.page ? "page" : "window");
     if (mode === "sidebar") return this.renderSidebar();
+    if (mode === "menu") return this.renderContextMenu(p.page, p.overlay);
     if (mode === "page") return this.renderPageView(p.page);
     return this.renderWindow();
+  }
+
+  renderContextMenu(pageId, overlayId) {
+    const t = theme();
+    const page = pageId ? coordinator.pages.get(pageId) : null;
+    const close = () => {
+      if (overlayId) closeOverlay(overlayId);
+    };
+
+    const menuItem = (id, label, onRun, opts = {}) =>
+      div()
+        .id(id)
+        .h(28)
+        .px(10)
+        .rounded(RADIUS.sm)
+        .flex()
+        .flex_row()
+        .items_center()
+        .text_size(TYPE.sm)
+        .text_color(opts.danger ? t.blocked : t.foreground)
+        .hover((s) => s.bg(t.hover))
+        .cursor_pointer()
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => {
+          close();
+          onRun(cx);
+        })
+        .child(label);
+
+    const menu = div()
+      .flex()
+      .flex_col()
+      .size_full()
+      .p(4)
+      .gap(2)
+      .rounded(RADIUS.lg)
+      .bg(t.popover ?? t.surface)
+      .border_1()
+      .border_color(t.border);
+
+    if (!page) {
+      return menu.child(
+        div().px(10).py(6).text_size(TYPE.sm).text_color(t.muted).child("Page unavailable")
+      );
+    }
+
+    if (!page.ended && page.ownPane) {
+      menu.child(
+        menuItem("ctx-split", "Open beside agent", (cx) => {
+          coordinator.splitBesideAgent(page.pageId, cx);
+        })
+      );
+    }
+    menu.child(
+      menuItem("ctx-tab", "Open in new tab", () => {
+        coordinator.openPageTab(page.pageId);
+      })
+    );
+    if (!page.ended && page.isLiveAgent) {
+      menu.child(
+        menuItem("ctx-agent", "Go to agent", () => {
+          coordinator.focusAgent(page.pageId);
+        })
+      );
+    }
+    menu.child(div().h(1).my(2).bg(t.border));
+    menu.child(
+      menuItem(
+        "ctx-dismiss",
+        "Dismiss page",
+        (cx) => {
+          cx.spawn(async () => {
+            await coordinator.dismissPage(page.pageId);
+          });
+        },
+        { danger: true }
+      )
+    );
+
+    return menu;
   }
 
   renderSidebar() {
@@ -327,11 +408,15 @@ export default class HerdrInbox extends View {
             el.child(
               div()
                 .id(`inbox-jump-${page.pageId}`)
-                .px(4)
-                .py(1)
+                .w(22)
+                .h(22)
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
                 .rounded(RADIUS.sm)
-                .text_size(TYPE.xs)
-                .text_color(t.dim)
+                .text_size(TYPE.md)
+                .text_color(t.muted)
                 .tooltip("Go to agent")
                 .hover((s) => s.bg(t.raised).text_color(t.foreground))
                 .cursor_pointer()
@@ -358,6 +443,23 @@ export default class HerdrInbox extends View {
       .hover((s) => s.bg(t.hover))
       .cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_down("right", (_e, cx) => {
+        cx.stop_propagation();
+        if (inWindow) return;
+        const menuHeight =
+          (!page.ended && page.ownPane ? 30 : 0) +
+          30 +
+          (!page.ended && page.isLiveAgent ? 30 : 0) +
+          36 +
+          10;
+        openOverlay({
+          mod: "herdr-inbox",
+          kind: "popup",
+          width: 184,
+          height: menuHeight,
+          props: { mode: "menu", page: page.pageId },
+        });
+      })
       .on_click((_e, cx) => {
         if (inWindow) {
           if (this.selectedPageId !== page.pageId) {
@@ -367,7 +469,7 @@ export default class HerdrInbox extends View {
           }
           cx.notify();
         } else {
-          coordinator.openPageTab(page.pageId);
+          coordinator.openPageDefault(page.pageId, cx);
         }
       })
       .child(header);
@@ -676,32 +778,37 @@ export default class HerdrInbox extends View {
       .child(header)
       .child(content);
 
-    // Always-visible bottom composer dock (inspired by meridian-flow's Composer):
-    // attached staged-answers strip on top, rounded composer card with Textarea
-    // (Enter inserts newline, never auto-sends) + always-visible expand/collapse
-    // button, and bottom action row (Clear, Copy, Send -> paste no-Enter + focus).
+    // Floating bottom composer (meridian-flow inspired): no hard full-width
+    // divider bar — floats cleanly with margin + shadow, attached X / Y answered
+    // chips strip on top, Textarea (Enter inserts newline, never auto-sends),
+    // bigger 28x28 always-visible expand/collapse button, and Clear / Copy / Send.
     const noteText = String(page.composerNote ?? "").trim();
     const hasContent = stagedCount > 0 || noteText.length > 0;
     const canSend = !page.ended && page.isLiveAgent && page.status !== "blocked";
     const expanded = Boolean(page.composerExpanded);
+    const totalQuestions = page.liveControls?.length ?? 0;
 
     const composerDock = div()
       .flex()
       .flex_col()
       .px(14)
-      .pt(8)
-      .pb(10)
-      .bg(t.background)
-      .border_t_1()
-      .border_color(t.border);
+      .pt(4)
+      .pb(12)
+      .bg(t.background);
 
-    // Attached strip for staged dashboard answers (meridian-flow `attached` pattern)
+    // Attached strip for staged dashboard answers (progress + removable chips)
     if (stagedCount > 0) {
+      const stagedEntries = [...page.staged.entries()];
+      const progressText =
+        totalQuestions > 0
+          ? `${stagedCount} / ${totalQuestions} answered`
+          : `${stagedCount} ${stagedCount === 1 ? "answer" : "answers"} staged`;
+
       composerDock.child(
         div()
-          .mx(6)
+          .mx(8)
           .px(10)
-          .py(5)
+          .py(6)
           .rounded_t(RADIUS.lg)
           .bg(t.raised)
           .border_t_1()
@@ -709,105 +816,146 @@ export default class HerdrInbox extends View {
           .border_r_1()
           .border_color(t.border)
           .flex()
-          .flex_row()
-          .items_center()
-          .justify_between()
+          .flex_col()
+          .gap(5)
           .child(
             div()
               .flex()
               .flex_row()
               .items_center()
-              .gap(6)
+              .justify_between()
+              .gap(8)
               .child(
                 div()
-                  .h(16)
-                  .px(5)
-                  .rounded(RADIUS.sm)
-                  .bg(t.accent + "26")
                   .flex()
+                  .flex_row()
                   .items_center()
-                  .text_size(TYPE.xs)
-                  .font_semibold()
-                  .text_color(t.accent)
-                  .child(String(stagedCount))
+                  .gap(6)
+                  .child(
+                    div()
+                      .h(16)
+                      .px(5)
+                      .rounded(RADIUS.sm)
+                      .bg(t.accent + "26")
+                      .flex()
+                      .items_center()
+                      .text_size(TYPE.xs)
+                      .font_semibold()
+                      .text_color(t.accent)
+                      .child(progressText)
+                  )
               )
               .child(
                 div()
-                  .text_size(TYPE.sm)
-                  .text_color(t.foreground)
-                  .child(
-                    stagedCount === 1
-                      ? "dashboard answer staged"
-                      : "dashboard answers staged"
-                  )
+                  .id(`clear-staged-${page.pageId}`)
+                  .px(6)
+                  .py(2)
+                  .rounded(RADIUS.sm)
+                  .text_size(TYPE.xs)
+                  .text_color(t.muted)
+                  .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                  .cursor_pointer()
+                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                  .on_click((_e, cx) => {
+                    page.staged.clear();
+                    this.copiedAnswers = false;
+                    this.copiedAnswersSeq += 1;
+                    cx.notify();
+                  })
+                  .child("Clear staged")
               )
           )
           .child(
             div()
-              .id(`clear-staged-${page.pageId}`)
-              .px(6)
-              .py(2)
-              .rounded(RADIUS.sm)
-              .text_size(TYPE.xs)
-              .text_color(t.muted)
-              .hover((s) => s.bg(t.hover).text_color(t.foreground))
-              .cursor_pointer()
-              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-              .on_click((_e, cx) => {
-                page.staged.clear();
-                this.copiedAnswers = false;
-                this.copiedAnswersSeq += 1;
-                cx.notify();
-              })
-              .child("Clear staged")
+              .flex()
+              .flex_row()
+              .flex_wrap()
+              .gap(4)
+              .children(
+                stagedEntries.map(([ctrlKey, item], idx) => {
+                  const rawChip = String(item.label || item.message || "").split("\n")[0];
+                  const chipLabel =
+                    rawChip.length > 36 ? rawChip.slice(0, 33) + "…" : rawChip;
+                  return div()
+                    .id(`staged-chip-${page.pageId}-${idx}`)
+                    .px(7)
+                    .py(2)
+                    .rounded(RADIUS.full)
+                    .bg(t.surface)
+                    .border_1()
+                    .border_color(t.border)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(5)
+                    .text_size(TYPE.xs)
+                    .text_color(t.foreground)
+                    .hover((s) => s.bg(t.hover))
+                    .cursor_pointer()
+                    .tooltip("Click to unstage")
+                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                    .on_click((_e, cx) => {
+                      page.staged.delete(ctrlKey);
+                      this.copiedAnswers = false;
+                      this.copiedAnswersSeq += 1;
+                      cx.notify();
+                    })
+                    .child(`${idx + 1}. ${chipLabel}`)
+                    .child(div().text_color(t.dim).child("×"));
+                })
+              )
           )
       );
     }
 
-    // Composer card
+    // Floating composer card
     const composerCard = div()
       .flex()
       .flex_col()
       .gap(6)
-      .p(8)
-      .rounded(RADIUS.lg)
+      .p(10)
+      .rounded(12)
       .bg(t.surface)
       .border_1()
-      .border_color(t.border);
+      .border_color(t.border)
+      .shadow_md();
 
-    // Top row: Textarea + always-visible expand/collapse toggle
+    // Top row: Textarea + bigger always-visible expand/collapse button
     if (page.composerState) {
       composerCard.child(
         div()
           .flex()
           .flex_row()
           .items_start()
-          .gap(6)
+          .gap(8)
           .child(
             div()
               .flex_1()
               .min_w(0)
-              .text_size(TYPE.md)
+              .text_size(TYPE.sm)
               .text_color(t.foreground)
               .child(
                 Textarea.new(page.composerState)
-                  .text_size(TYPE.md)
+                  .text_size(TYPE.sm)
                   .text_color(t.foreground)
               )
           )
           .child(
             div()
               .id(`composer-expand-${page.pageId}`)
-              .w(24)
-              .h(24)
+              .w(28)
+              .h(28)
               .flex_none()
               .flex()
               .items_center()
               .justify_center()
               .rounded(RADIUS.md)
-              .text_size(TYPE.md)
-              .text_color(t.muted)
-              .hover((s) => s.bg(t.hover).text_color(t.foreground))
+              .bg(t.raised)
+              .border_1()
+              .border_color(t.border)
+              .text_size(16)
+              .text_color(t.foreground)
+              .hover((s) => s.bg(t.hover))
               .tooltip(expanded ? "Collapse message box" : "Expand message box")
               .cursor_pointer()
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())

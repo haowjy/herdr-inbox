@@ -126,6 +126,7 @@ export function analyzeControls(root, sourceText) {
   const controls = [];
   const nodeToControlKey = new WeakMap();
   const textFields = []; // { formKey, fieldName, kind, placeholder, value, rows }
+  const formMeta = new Map(); // formKey -> { label, message, defaults: Map }
   const perStmtCount = new Map();
 
   function nextKey(stmtId) {
@@ -141,10 +142,10 @@ export function analyzeControls(root, sourceText) {
     };
   }
 
-  function collectFormFields(node, formKey) {
+  function collectFormFields(node, formKey, defaults) {
     if (!node || typeof node !== "object") return;
+    const p = node.props ?? {};
     if (node.typeName === "Input" || node.typeName === "TextArea") {
-      const p = node.props ?? {};
       const fieldName = String(p.name ?? "");
       if (fieldName) {
         textFields.push({
@@ -155,16 +156,42 @@ export function analyzeControls(root, sourceText) {
           value: p.value ?? "",
           rows: p.rows ?? 3,
         });
+        if (p.value != null && String(p.value).trim()) {
+          defaults.set(fieldName, String(p.value));
+        }
       }
       return;
     }
-    const props = node.props;
-    if (!props || typeof props !== "object") return;
-    for (const val of Object.values(props)) {
+    if (node.typeName === "OptionCards" || node.typeName === "RadioGroup" || node.typeName === "Select") {
+      const fieldName = String(p.name ?? "");
+      const defVal = p.defaultValue ?? p.value;
+      if (fieldName && defVal != null && defVal !== "") {
+        defaults.set(fieldName, defVal);
+      }
+      return;
+    }
+    if (node.typeName === "CheckBoxGroup" || node.typeName === "SwitchGroup") {
+      const fieldName = String(p.name ?? "");
+      if (fieldName && Array.isArray(p.items)) {
+        const obj = {};
+        let any = false;
+        for (const it of p.items) {
+          const ip = it?.props ?? {};
+          const k = String(ip.name ?? ip.label ?? "");
+          if (k && ip.defaultChecked) {
+            obj[k] = true;
+            any = true;
+          }
+        }
+        if (any) defaults.set(fieldName, obj);
+      }
+      return;
+    }
+    for (const val of Object.values(p)) {
       if (Array.isArray(val)) {
-        for (const item of val) collectFormFields(item, formKey);
+        for (const item of val) collectFormFields(item, formKey, defaults);
       } else if (val && typeof val === "object" && val.type === "element") {
-        collectFormFields(val, formKey);
+        collectFormFields(val, formKey, defaults);
       }
     }
   }
@@ -203,7 +230,18 @@ export function analyzeControls(root, sourceText) {
       const ctrl = { ...info, kind: "form" };
       controls.push(ctrl);
       nodeToControlKey.set(node, ctrl.key);
-      collectFormFields(node, ctrl.key);
+      const defaults = new Map();
+      collectFormFields(node, ctrl.key, defaults);
+      const firstBtn = Array.isArray(node.props?.buttons?.props?.buttons)
+        ? node.props.buttons.props.buttons[0]
+        : null;
+      const btnAct = firstBtn ? extractButtonAction(firstBtn) : null;
+      const formName = String(node.props?.name ?? stmt);
+      formMeta.set(ctrl.key, {
+        label: btnAct?.message || btnAct?.label || formName,
+        message: btnAct?.message || btnAct?.label || formName,
+        defaults,
+      });
       return;
     }
 
@@ -219,7 +257,7 @@ export function analyzeControls(root, sourceText) {
   }
 
   if (root) walk(root, "root", false);
-  return { controls, nodeToControlKey, stmtHashes, textFields };
+  return { controls, nodeToControlKey, stmtHashes, textFields, formMeta };
 }
 
 // Safe file operations that work both inside $HOME and when HERDR_APP_HOME is
@@ -1002,6 +1040,7 @@ class InboxCoordinator {
             curPage.formValues.set(tf.formKey, new Map());
           }
           curPage.formValues.get(tf.formKey).set(tf.fieldName, state.value());
+          this.autoStageForm(pageId, tf.formKey);
         });
         fieldStates.set(stateKey, state);
       }
@@ -1235,7 +1274,44 @@ class InboxCoordinator {
       page.formValues.set(formKey, new Map());
     }
     page.formValues.get(formKey).set(fieldName, value);
+    this.autoStageForm(pageId, formKey);
     this.notifyAll();
+  }
+
+  buildFormPayload(page, formKey, buttonLabel, buttonMessage) {
+    const meta = page.analysis?.formMeta?.get(formKey);
+    const merged = new Map(meta?.defaults ?? []);
+    const touched = page.formValues.get(formKey);
+    if (touched) {
+      for (const [k, v] of touched) merged.set(k, v);
+    }
+    const header = buttonMessage || buttonLabel || meta?.message || meta?.label || "Form";
+    const lines = [header];
+    for (const [name, val] of merged) {
+      if (val == null) continue;
+      if (Array.isArray(val)) {
+        if (val.length > 0) lines.push(`${name}: ${val.join(", ")}`);
+      } else if (typeof val === "object") {
+        const checked = Object.entries(val)
+          .filter(([, v]) => Boolean(v))
+          .map(([k]) => k);
+        if (checked.length > 0) lines.push(`${name}: ${checked.join(", ")}`);
+      } else {
+        const s = String(val).trim();
+        if (s.length > 0) lines.push(`${name}: ${s}`);
+      }
+    }
+    return { label: buttonLabel || meta?.label || header, message: lines.join("\n") };
+  }
+
+  autoStageForm(pageId, formKey) {
+    const page = this.pages.get(pageId);
+    if (!page || page.sentMap.has(formKey)) return;
+    const control = page.analysis.controls.find((c) => c.key === formKey);
+    if (!control) return;
+    const { label, message } = this.buildFormPayload(page, formKey);
+    page.staged.set(formKey, { control, label, message });
+    page.lastSendError = null;
   }
 
   getFieldState(page, formKey, fieldName) {
@@ -1245,25 +1321,8 @@ class InboxCoordinator {
   async submitForm(pageId, formKey, buttonLabel, buttonMessage, cx) {
     const page = this.pages.get(pageId);
     if (!page) return;
-    const fields = page.formValues.get(formKey);
-    const lines = [buttonMessage || buttonLabel];
-    if (fields) {
-      for (const [name, val] of fields) {
-        if (val == null) continue;
-        if (Array.isArray(val)) {
-          if (val.length > 0) lines.push(`${name}: ${val.join(", ")}`);
-        } else if (typeof val === "object") {
-          const checked = Object.entries(val)
-            .filter(([, v]) => Boolean(v))
-            .map(([k]) => k);
-          if (checked.length > 0) lines.push(`${name}: ${checked.join(", ")}`);
-        } else {
-          const s = String(val).trim();
-          if (s.length > 0) lines.push(`${name}: ${s}`);
-        }
-      }
-    }
-    await this.handleControlAnswer(pageId, formKey, buttonLabel, lines.join("\n"), cx);
+    const { label, message } = this.buildFormPayload(page, formKey, buttonLabel, buttonMessage);
+    await this.handleControlAnswer(pageId, formKey, label, message, cx);
   }
 
   formatAnswers(items, note = "") {
@@ -1395,7 +1454,55 @@ class InboxCoordinator {
     this.notifyAll();
   }
 
-  // Open a page as a tab in its space (or focus it if already open).
+  // Find an already-open herdr-inbox pane for this page (split beside agent or standalone tab).
+  findOpenPagePane(page) {
+    if (!page) return null;
+    const allPanes = panes() ?? [];
+    // 1. Split pane in the same tab as the agent's pane
+    if (page.ownPane) {
+      const agentPane = allPanes.find((p) => p.pane === page.ownPane);
+      if (agentPane) {
+        const splitPane = allPanes.find(
+          (p) => p.tab === agentPane.tab && p.mod === "herdr-inbox"
+        );
+        if (splitPane) return { pane: splitPane.pane, tab: splitPane.tab };
+      }
+    }
+    // 2. Standalone tab named for this page
+    const tabName = `Page: ${page.agent} (${page.terminal})`;
+    const modTabIds = new Set(
+      allPanes.filter((p) => p.mod === "herdr-inbox").map((p) => p.tab)
+    );
+    for (const s of spaces() ?? []) {
+      if (s.machine != null) continue;
+      const existing = s.tabs?.find((t) => t.name === tabName && modTabIds.has(t.id));
+      if (existing) {
+        const p = allPanes.find((x) => x.tab === existing.id && x.mod === "herdr-inbox");
+        return { pane: p?.pane ?? null, tab: existing.id };
+      }
+    }
+    return null;
+  }
+
+  // Default sidebar click: focus already-open split/tab first; otherwise split
+  // beside the live agent (or open a tab if the agent has no live pane).
+  openPageDefault(pageId, cx) {
+    const page = this.pages.get(pageId);
+    if (!page) return;
+    const existing = this.findOpenPagePane(page);
+    if (existing) {
+      if (existing.tab) run("tab.select", { id: existing.tab });
+      if (existing.pane) run("pane.focus", { pane: existing.pane });
+      return;
+    }
+    if (!page.ended && page.ownPane) {
+      this.splitBesideAgent(pageId, cx);
+      return;
+    }
+    this.openPageTab(pageId);
+  }
+
+  // Open a page as a tab in its space (or focus it if already open as a tab).
   openPageTab(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return;
@@ -1426,11 +1533,24 @@ class InboxCoordinator {
     run("agent.focus", { terminal: page.terminal });
   }
 
-  // Split this page beside its agent's terminal pane and focus it.
+  // Split this page beside its agent's terminal pane and focus it (or focus existing split).
   splitBesideAgent(pageId, cx) {
     const page = this.pages.get(pageId);
     if (!page?.ownPane) return;
-    const before = new Set((panes() ?? []).map((p) => p.pane));
+    const allPanes = panes() ?? [];
+    const agentPane = allPanes.find((p) => p.pane === page.ownPane);
+    if (agentPane) {
+      const existingSplit = allPanes.find(
+        (p) => p.tab === agentPane.tab && p.mod === "herdr-inbox"
+      );
+      if (existingSplit) {
+        run("tab.select", { id: agentPane.tab });
+        run("pane.focus", { pane: existingSplit.pane });
+        return;
+      }
+      run("tab.select", { id: agentPane.tab });
+    }
+    const before = new Set(allPanes.map((p) => p.pane));
     run("pane.split", {
       pane: page.ownPane,
       direction: "right",
