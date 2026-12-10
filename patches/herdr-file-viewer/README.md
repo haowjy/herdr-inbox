@@ -5,7 +5,7 @@
 If you use `herdr-file-viewer`'s `dock-main` layout, these two small edits add:
 
 1. **Optional Inbox sidebar block** in `dock-main.json` (between Spaces and Agents). The block starts `"hidden": true`, while the layout switch defaults `"default": true`: when `openui-dashboard` is installed, Herdr applies the switch's `"on"` state and shows Inbox; when `openui-dashboard` is not installed, `dock-main` still loads cleanly with zero errors.
-2. **"Open agent page beside" hover icon** in `viewer-pane/main.js` (right next to *"Open viewer beside"*), shown on local terminal panes that don't already have a `openui-dashboard` pane in the same tab.
+2. **"Open agent page beside" hover icon** in `viewer-pane/main.js` (right next to *"Open viewer beside"*), shown on local and remote terminal panes that don't already have an `openui-dashboard` pane in the same tab.
 
 ## 1. `dock-main.json`
 
@@ -42,16 +42,17 @@ Insert the `inbox` block in `sidebar-lists`'s `"children"` array between `spaces
 
 ## 2. `viewer-pane/main.js`
 
-Add this method on the `Pane` class (`run` is already imported from `"herdr"`; `pane` is the pane ID, `p` is the pane record from `panes()`, and `p.terminal.includes("/")` skips remote `<machine>/<tid>` terminals):
+Add this method on the `Pane` class (`run` is already imported from `"herdr"`; `pane` is the pane ID, `p` is the pane record from `panes()`):
 
 ```js
   inboxBeside(pane, p) {
-    if (!p?.terminal || p.terminal.includes("/")) return;
+    if (!p?.terminal) return;
+    const page = p.terminal.includes("/") ? p.terminal.slice(p.terminal.indexOf("/") + 1) : p.terminal;
     run("pane.split", {
       direction: "right",
       pane,
       mod: "openui-dashboard",
-      props: { mode: "page", page: p.terminal, split: true },
+      props: { mode: "page", page, split: true },
     });
   }
 ```
@@ -62,7 +63,6 @@ Inside `Pane.render()`'s `.when(this.hovered, ...)` chain, right before the exis
         .when(
           Boolean(
             p.terminal &&
-            !p.terminal.includes("/") &&
             !all.some(o => o.tab === p.tab && o.mod === "openui-dashboard")
           ),
           el => el.child(
