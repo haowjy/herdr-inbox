@@ -1,0 +1,160 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Semver bump (auto uses PR label or defaults to patch; first release tags current package.json)"
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+
+jobs:
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (!startsWith(github.event.head_commit.message, 'release: v') &&
+       !contains(github.event.head_commit.message, 'release:skip') &&
+       !contains(github.event.head_commit.message, '[skip release]'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    concurrency:
+      group: release-on-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ github.token }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Determine next version
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_BUMP: ${{ inputs.bump || 'auto' }}
+          TRIGGER_SHA: ${{ github.sha }}
+          HEAD_MSG: ${{ github.event.head_commit.message }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          bump="${INPUT_BUMP}"
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            prs_json="$(gh api -H "Accept: application/vnd.github+json" "/repos/${REPOSITORY}/commits/${TRIGGER_SHA}/pulls" || echo '[]')"
+            labels="$(jq -r '.[0].labels[]?.name // empty' <<<"${prs_json}" | sort -u)"
+            if grep -qx 'release:skip' <<<"${labels}"; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::PR has release:skip label; skipping release."
+              exit 0
+            fi
+            if grep -qx 'release:major' <<<"${labels}" || grep -q 'release:major' <<<"${HEAD_MSG}"; then
+              bump="major"
+            elif grep -qx 'release:minor' <<<"${labels}" || grep -q 'release:minor' <<<"${HEAD_MSG}"; then
+              bump="minor"
+            else
+              bump="patch"
+            fi
+          elif [[ "${bump}" == "auto" ]]; then
+            bump="patch"
+          fi
+
+          current="$(node -p "require('./package.json').version")"
+          latest_tag="$(git tag -l 'v[0-9]*' --sort=-v:refname | head -n1)"
+
+          if [[ -z "${latest_tag}" && "${INPUT_BUMP}" == "auto" ]]; then
+            next="${current}"
+          else
+            base="${latest_tag#v}"
+            [[ -z "${base}" ]] && base="${current}"
+            IFS='.' read -r maj min pat <<<"${base}"
+            case "${bump}" in
+              major) next="$((maj + 1)).0.0" ;;
+              minor) next="${maj}.$((min + 1)).0" ;;
+              *)     next="${maj}.${min}.$((pat + 1))" ;;
+            esac
+          fi
+
+          if git rev-parse "v${next}" >/dev/null 2>&1; then
+            echo "::notice::Tag v${next} already exists; skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "version=${next}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${next}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: v${next} (bump=${bump}, latest_tag=${latest_tag:-none})"
+
+      - name: Install dependencies
+        if: steps.ver.outputs.skip != 'true'
+        run: npm ci
+
+      - name: Bump versions, rebuild, and test
+        if: steps.ver.outputs.skip != 'true'
+        env:
+          NEXT_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const v = process.env.NEXT_VERSION;
+            for (const p of [
+              "package.json",
+              "packages/openui-herdr-js/package.json",
+              "packages/openui-progressive-prompt/package.json",
+            ]) {
+              const j = JSON.parse(fs.readFileSync(p, "utf8"));
+              j.version = v;
+              fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
+            }
+          '
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm run build
+          npm test
+
+      - name: Commit version bump and push tag
+        if: steps.ver.outputs.skip != 'true'
+        env:
+          NEXT_VERSION: ${{ steps.ver.outputs.version }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git add \
+              package.json \
+              package-lock.json \
+              packages/openui-herdr-js/package.json \
+              packages/openui-progressive-prompt/package.json \
+              mods/openui-dashboard \
+              skills/live-dashboard
+            git commit -m "release: ${TAG}"
+            git push origin HEAD:main
+          fi
+          git tag -a "${TAG}" -m "Release ${TAG}"
+          git push origin "${TAG}"
+
+      - name: Package mod archive and publish GitHub Release
+        if: steps.ver.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          tar -czf "openui-dashboard-mod-${TAG}.tar.gz" -C mods openui-dashboard
+          gh release create "${TAG}" \
+            "openui-dashboard-mod-${TAG}.tar.gz" \
+            --title "openui-dashboard ${TAG}" \
+            --generate-notes
