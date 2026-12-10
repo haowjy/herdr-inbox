@@ -34,6 +34,7 @@ Insert the `inbox` block in `sidebar-lists`'s `"children"` array between `spaces
 {
   "id": "inbox",
   "type": "block",
+  "min": 32,
   "hidden": true,
   "content": { "mod": "openui-dashboard", "props": { "mode": "sidebar" } }
 },

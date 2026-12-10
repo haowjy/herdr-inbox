@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { InputState, TextView, Textarea, TextareaState } from "gpui-base";
-import { appHome, checking, closeOverlay, focused, openOverlay, props, spaces, theme } from "herdr";
+import { appHome, checking, closeOverlay, focused, layout, openOverlay, props, run, spaces, theme } from "herdr";
 import { coordinator } from "./coordinator.js";
 import { formatDuration } from "./core.js";
 import { RADIUS, TYPE, renderOpenUI } from "./openui-herdr-js/index.js";
@@ -77,6 +77,38 @@ function statusLabel(page) {
   if (!page.status) return "live";
   const age = page.since != null ? shortAge(page.since) : "";
   return age ? `${page.status} ${age}` : page.status;
+}
+
+const SIDEBAR_HEADER_PX = 32;
+const SIDEBAR_SIZE_KEY = "openui-dashboard.sidebar-size";
+
+function findLayoutNode(node, id) {
+  if (!node || typeof node !== "object") return null;
+  if (node.id === id) return node;
+  if (Array.isArray(node.children)) {
+    for (const c of node.children) {
+      const hit = findLayoutNode(c, id);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+function toggleSidebarCollapse() {
+  const node = findLayoutNode(layout(), "inbox");
+  if (!node) return;
+  if (node.size?.px === SIDEBAR_HEADER_PX) {
+    let saved = { weight: 1 };
+    try {
+      saved = JSON.parse(localStorage.getItem(SIDEBAR_SIZE_KEY) ?? '{"weight":1}');
+    } catch {}
+    run("layout.resize", { id: node.id, ...saved });
+  } else {
+    try {
+      localStorage.setItem(SIDEBAR_SIZE_KEY, JSON.stringify(node.size ?? { weight: 1 }));
+    } catch {}
+    run("layout.resize", { id: node.id, px: SIDEBAR_HEADER_PX });
+  }
 }
 
 // A rendered image's click: pop it out to fit, zoom and pan (render's "image" mode).
@@ -545,32 +577,42 @@ export default class HerdrInbox extends View {
     }
 
     const totalPages = groups.reduce((sum, g) => sum + g.active.length, 0);
+    const layoutBlock = findLayoutNode(layout(), "inbox");
+    const canCollapse = Boolean(layoutBlock);
+    const isCollapsed = layoutBlock?.size?.px === SIDEBAR_HEADER_PX;
 
-    return div()
+    const header = div()
+      .id("inbox-sidebar-header")
+      .h(SIDEBAR_HEADER_PX)
       .flex()
-      .flex_col()
-      .size_full()
-      .bg(t.chrome)
-      .text_color(t.foreground)
+      .flex_row()
+      .items_center()
+      .justify_between()
+      .px(12)
+      .gap(6)
+      .when(canCollapse, (el) =>
+        el
+          .cursor_pointer()
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click(() => toggleSidebarCollapse())
+      )
       .child(
         div()
           .flex()
           .flex_row()
           .items_center()
-          .justify_between()
-          .px(12)
-          .py(8)
-          .child(
-            div()
-              .flex()
-              .flex_row()
-              .items_center()
-              .gap(6)
-              .child(div().text_size(TYPE.sm).font_medium().text_color(t.muted).child("Inbox"))
-              .when(totalPages > 0, (el) =>
-                el.child(div().text_size(TYPE.xs).text_color(t.dim).child(String(totalPages)))
-              )
+          .gap(6)
+          .child(div().text_size(TYPE.sm).font_medium().text_color(t.muted).child("Inbox"))
+          .when(totalPages > 0, (el) =>
+            el.child(div().text_size(TYPE.xs).text_color(t.dim).child(String(totalPages)))
           )
+      )
+      .child(
+        div()
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(4)
           .when(totalWaiting > 0, (el) =>
             el.child(
               div()
@@ -586,8 +628,64 @@ export default class HerdrInbox extends View {
                 .child(`${totalWaiting} waiting`)
             )
           )
-      )
-      .child(body);
+          .child(
+            div()
+              .id("inbox-sidebar-popout")
+              .w(22)
+              .h(22)
+              .rounded(RADIUS.sm)
+              .flex()
+              .items_center()
+              .justify_center()
+              .cursor_pointer()
+              .tooltip("Open floating dashboard window")
+              .hover((s) => s.bg(t.hover))
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .on_click((_e, cx) => {
+                cx.stop_propagation();
+                openOverlay({
+                  mod: "openui-dashboard",
+                  kind: "window",
+                  key: "openui-dashboard",
+                  keep: true,
+                  props: { mode: "window" },
+                });
+              })
+              .child(modIcon("popout", 13, t.muted))
+          )
+          .when(canCollapse, (el) =>
+            el.child(
+              div()
+                .id("inbox-sidebar-collapse")
+                .w(22)
+                .h(22)
+                .rounded(RADIUS.sm)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(TYPE.sm)
+                .text_color(t.muted)
+                .cursor_pointer()
+                .tooltip(isCollapsed ? "Expand Inbox" : "Collapse Inbox")
+                .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => {
+                  cx.stop_propagation();
+                  toggleSidebarCollapse();
+                })
+                .child(isCollapsed ? "▸" : "▾")
+            )
+          )
+      );
+
+    return div()
+      .flex()
+      .flex_col()
+      .size_full()
+      .bg(t.chrome)
+      .text_color(t.foreground)
+      .child(header)
+      .when(!isCollapsed, (el) => el.child(body));
   }
 
   renderSpaceGroup(group, { inWindow }) {
