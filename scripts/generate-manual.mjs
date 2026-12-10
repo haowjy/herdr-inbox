@@ -45,6 +45,8 @@ const REF_SLICES = [
       "CheckBoxItem",
       "SwitchGroup",
       "SwitchItem",
+      "Select",
+      "SelectItem",
       "Input",
       "TextArea",
     ],
@@ -71,7 +73,7 @@ const REF_SLICES = [
     file: "charts.md",
     title: "Charts",
     summary: "Stacked progress bars, vertical and horizontal bar charts",
-    names: ["SingleStackedBarChart", "BarChart", "HorizontalBarChart", "Series"],
+    names: ["SingleStackedBarChart", "BarChart", "HorizontalBarChart", "LineChart", "PieChart", "Series"],
   },
   {
     file: "layout-and-live.md",

@@ -7,6 +7,8 @@
 - `SingleStackedBarChart(labels: string[], values: number[])`
 - `BarChart(labels: string[], series: Series[], variant?: "grouped"|"stacked", xLabel?, yLabel?, height?)`
 - `HorizontalBarChart(labels: string[], series: Series[], variant?: "grouped"|"stacked", xLabel?, yLabel?)`
+- `LineChart(labels: string[], series: Series[], variant?: "linear"|"natural"|"step", xLabel?, yLabel?, height?)`
+- `PieChart(labels: string[], values: number[], variant?: "pie"|"donut", appearance?)`
 - `Series(category: string, values: number[])`
 
 ## OpenUI Lang details
@@ -33,6 +35,8 @@ SingleStackedBarChart(labels: string[], values: number[]) — Single horizontal 
 Series(category: string, values: number[]) — One named numeric series for BarChart or HorizontalBarChart: category, values (number[]).
 BarChart(labels: string[], series: Series[], variant?: "grouped" | "stacked", xLabel?: string, yLabel?: string, height?: number) — Bar chart comparing values across categories with one or more Series.
 HorizontalBarChart(labels: string[], series: Series[], variant?: "grouped" | "stacked", xLabel?: string, yLabel?: string) — Horizontal bars; best for long category labels or ranked comparisons.
+LineChart(labels: string[], series: Series[], variant?: "linear" | "natural" | "step", xLabel?: string, yLabel?: string, height?: number) — Trend chart over ordered categories/time with one or more Series.
+PieChart(labels: string[], values: number[], variant?: "pie" | "donut", appearance?: "circular" | "semiCircular") — Proportional share breakdown with percentages: labels (string[]) and values (number[]).
 
 ## Hoisting & Streaming (CRITICAL)
 

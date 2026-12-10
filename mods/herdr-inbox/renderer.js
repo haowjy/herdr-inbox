@@ -630,6 +630,281 @@ export function renderOpenUIPage(page, opts = {}) {
         break;
       }
 
+      case "PieChart": {
+        const labels = Array.isArray(p.labels) ? p.labels : [];
+        const values = Array.isArray(p.values)
+          ? p.values.map((v) => Math.max(0, Number(v) || 0))
+          : [];
+        const total = values.reduce((a, b) => a + b, 0);
+        const palette = [
+          t.accent,
+          t.ansi2 || t.done,
+          t.working,
+          t.blocked,
+          t.ansi5 || t.muted,
+          t.ansi6 || t.dim,
+        ];
+
+        const bar = div()
+          .w_full()
+          .h(compact ? 8 : 14)
+          .rounded(999)
+          .bg(t.raised)
+          .overflow_hidden()
+          .flex()
+          .flex_row();
+
+        if (total > 0) {
+          for (let i = 0; i < values.length; i++) {
+            const v = values[i];
+            if (v <= 0) continue;
+            const pct = Math.max(1, Math.round((v / total) * 100));
+            bar.child(div().h_full().bg(palette[i % palette.length]).w_full().max_w(pct * 6));
+          }
+        }
+
+        const rows = labels.map((lbl, i) => {
+          const v = values[i] ?? 0;
+          const pct = total > 0 ? ((v / total) * 100).toFixed(1) : "0.0";
+          return div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(8)
+            .child(
+              div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(6)
+                .child(div().w(8).h(8).rounded(999).bg(palette[i % palette.length]))
+                .child(div().text_size(compact ? 10 : 12).text_color(t.foreground).child(String(lbl)))
+            )
+            .child(
+              div()
+                .text_size(compact ? 10 : 11.5)
+                .text_color(t.muted)
+                .child(`${v} (${pct}%)`)
+            );
+        });
+
+        rendered = div()
+          .w_full()
+          .min_w(0)
+          .flex()
+          .flex_col()
+          .gap(8)
+          .child(bar)
+          .when(!compact, (el) => el.child(div().flex().flex_col().gap(4).children(rows)));
+        break;
+      }
+
+      case "LineChart": {
+        const labels = Array.isArray(p.labels) ? p.labels : [];
+        const seriesList = (Array.isArray(p.series) ? p.series : []).map((s) => ({
+          category: String(s?.props?.category ?? s?.category ?? ""),
+          values: Array.isArray(s?.props?.values ?? s?.values)
+            ? (s?.props?.values ?? s?.values).map((v) => Number(v) || 0)
+            : [],
+        }));
+        const palette = [
+          t.accent,
+          t.ansi2 || t.done,
+          t.working,
+          t.blocked,
+          t.ansi5 || t.muted,
+        ];
+        let minVal = Infinity;
+        let maxVal = -Infinity;
+        for (const s of seriesList) {
+          for (const v of s.values) {
+            if (v < minVal) minVal = v;
+            if (v > maxVal) maxVal = v;
+          }
+        }
+        if (!isFinite(minVal)) { minVal = 0; maxVal = 1; }
+        const span = Math.max(1e-6, maxVal - Math.min(0, minVal));
+        const chartH = compact ? 52 : Math.min(180, Math.max(90, Number(p.height) || 120));
+
+        const cols = labels.map((lbl, li) => {
+          const bars = seriesList.map((s, si) => {
+            const v = s.values[li] ?? 0;
+            const hPx = Math.max(4, Math.round(((v - Math.min(0, minVal)) / span) * (chartH - 22)));
+            return div()
+              .flex()
+              .flex_col()
+              .items_center()
+              .justify_end()
+              .gap(2)
+              .child(
+                div()
+                  .text_size(9.5)
+                  .text_color(t.muted)
+                  .child(String(v))
+              )
+              .child(
+                div()
+                  .w(seriesList.length > 1 ? 8 : 12)
+                  .h(hPx)
+                  .rounded(3)
+                  .bg(palette[si % palette.length])
+              );
+          });
+          return div()
+            .flex_1()
+            .min_w(0)
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_end()
+            .gap(4)
+            .child(
+              div()
+                .h(chartH)
+                .flex()
+                .flex_row()
+                .items_end()
+                .justify_center()
+                .gap(3)
+                .children(bars)
+            )
+            .child(
+              div()
+                .text_size(compact ? 9.5 : 10.5)
+                .text_color(t.dim)
+                .child(String(lbl))
+            );
+        });
+
+        rendered = div()
+          .w_full()
+          .min_w(0)
+          .flex()
+          .flex_col()
+          .gap(8)
+          .when(seriesList.length > 1 && !compact, (el) =>
+            el.child(
+              div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(10)
+                .children(
+                  seriesList.map((s, si) =>
+                    div()
+                      .flex()
+                      .flex_row()
+                      .items_center()
+                      .gap(5)
+                      .child(div().w(8).h(8).rounded(999).bg(palette[si % palette.length]))
+                      .child(div().text_size(11).text_color(t.muted).child(s.category))
+                  )
+                )
+            )
+          )
+          .child(
+            div()
+              .w_full()
+              .flex()
+              .flex_row()
+              .items_end()
+              .gap(6)
+              .px(8)
+              .py(6)
+              .rounded(6)
+              .bg(t.canvas)
+              .border_1()
+              .border_color(t.border)
+              .children(cols)
+          );
+        break;
+      }
+
+      case "Select": {
+        const fieldName = String(p.name ?? keyId);
+        const items = Array.isArray(p.items) ? p.items : [];
+        const formKey = activeFormKey || keyId;
+        const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
+        const disabled = controlsDisabled || sent;
+        const current = coordinator.getFormField(page, formKey, fieldName, p.value ?? null);
+        const selectedItem = items.find((it) => String(it?.props?.value) === String(current));
+        const displayLabel = selectedItem
+          ? String(selectedItem.props.label ?? selectedItem.props.value)
+          : String(p.placeholder ?? "Select an option…");
+        const openKey = `select:${formKey}:${fieldName}`;
+        const isOpen = interactive && !disabled && coordinator.getUiState(page, openKey, false);
+
+        let trigger = div()
+          .id(`${keyId}-sel-trig`)
+          .w_full()
+          .flex()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .px(10)
+          .py(7)
+          .rounded(6)
+          .bg(t.canvas)
+          .border_1()
+          .border_color(isOpen ? t.accent : t.input)
+          .child(
+            div()
+              .text_size(12.5)
+              .text_color(selectedItem ? t.foreground : t.dim)
+              .child(displayLabel)
+          )
+          .child(div().text_size(11).text_color(t.muted).child(isOpen ? "▴" : "▾"));
+
+        if (disabled) {
+          trigger = trigger.opacity(0.6);
+        } else {
+          trigger = trigger
+            .cursor_pointer()
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click(() => coordinator.setUiState(page.pageId, openKey, !isOpen));
+        }
+
+        const box = div().w_full().min_w(0).flex().flex_col().gap(4).child(trigger);
+        if (isOpen) {
+          box.child(
+            div()
+              .w_full()
+              .flex()
+              .flex_col()
+              .rounded(6)
+              .bg(t.popover || t.surface)
+              .border_1()
+              .border_color(t.border)
+              .overflow_hidden()
+              .children(
+                items.map((it, idx) => {
+                  const val = String(it?.props?.value ?? idx);
+                  const lbl = String(it?.props?.label ?? val);
+                  const isSel = String(current) === val;
+                  return div()
+                    .id(`${keyId}-sel-opt-${idx}`)
+                    .px(10)
+                    .py(6)
+                    .bg(isSel ? t.selected : t.popover || t.surface)
+                    .hover((s) => s.bg(t.hover))
+                    .text_size(12)
+                    .text_color(isSel ? t.accent : t.foreground)
+                    .cursor_pointer()
+                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                    .on_click(() => {
+                      coordinator.setFormField(page.pageId, formKey, fieldName, val);
+                      coordinator.setUiState(page.pageId, openKey, false);
+                    })
+                    .child(lbl);
+                })
+              )
+          );
+        }
+        rendered = box;
+        break;
+      }
+
       case "BarChart":
       case "HorizontalBarChart": {
         const labels = Array.isArray(p.labels) ? p.labels : [];

@@ -220,6 +220,52 @@ export function createInboxLibrary(ui, config = null) {
     description: "Horizontal bars; best for long category labels or ranked comparisons.",
   });
 
+  const LineChart = defineComponent({
+    name: "LineChart",
+    props: z.object({
+      labels: z.array(z.string()),
+      series: z.array(Series.ref),
+      variant: z.enum(["linear", "natural", "step"]).optional(),
+      xLabel: z.string().optional(),
+      yLabel: z.string().optional(),
+      height: z.number().optional(),
+    }),
+    description: "Trend chart over ordered categories/time with one or more Series.",
+  });
+
+  const PieChart = defineComponent({
+    name: "PieChart",
+    props: z.object({
+      labels: z.array(z.string()),
+      values: z.array(z.number()),
+      variant: z.enum(["pie", "donut"]).optional(),
+      appearance: z.enum(["circular", "semiCircular"]).optional(),
+    }),
+    description: "Proportional share breakdown with percentages: labels (string[]) and values (number[]).",
+  });
+
+  const SelectItem = defineComponent({
+    name: "SelectItem",
+    props: z.object({
+      value: z.string(),
+      label: z.string(),
+    }),
+    description: "Option inside Select: value and label.",
+  });
+
+  const Select = defineComponent({
+    name: "Select",
+    props: z.object({
+      name: z.string(),
+      items: z.array(SelectItem.ref),
+      placeholder: z.string().optional(),
+      rules: rulesSchema,
+      value: z.string().optional(),
+      size: z.enum(["small", "medium", "large"]).optional(),
+    }),
+    description: "Dropdown selector inside FormControl: name, items (SelectItem[]), optional placeholder.",
+  });
+
   const TextCallout = defineComponent({
     name: "TextCallout",
     props: z.object({
@@ -448,6 +494,8 @@ export function createInboxLibrary(ui, config = null) {
     Series,
     BarChart,
     HorizontalBarChart,
+    LineChart,
+    PieChart,
     TextCallout,
     Tabs,
     TabItem,
@@ -455,6 +503,8 @@ export function createInboxLibrary(ui, config = null) {
     AccordionItem,
     SwitchGroup,
     SwitchItem,
+    Select,
+    SelectItem,
     Buttons,
     Button,
     Form,
@@ -490,6 +540,8 @@ export function createInboxLibrary(ui, config = null) {
         "SingleStackedBarChart",
         "BarChart",
         "HorizontalBarChart",
+        "LineChart",
+        "PieChart",
         "Series",
       ],
     },
@@ -506,6 +558,8 @@ export function createInboxLibrary(ui, config = null) {
         "CheckBoxItem",
         "SwitchGroup",
         "SwitchItem",
+        "Select",
+        "SelectItem",
         "Input",
         "TextArea",
         "Buttons",
@@ -568,6 +622,10 @@ export const COMPONENT_SIGNATURES = {
   Series: "Series(category: string, values: number[])",
   BarChart: 'BarChart(labels: string[], series: Series[], variant?: "grouped"|"stacked", xLabel?, yLabel?, height?)',
   HorizontalBarChart: 'HorizontalBarChart(labels: string[], series: Series[], variant?: "grouped"|"stacked", xLabel?, yLabel?)',
+  LineChart: 'LineChart(labels: string[], series: Series[], variant?: "linear"|"natural"|"step", xLabel?, yLabel?, height?)',
+  PieChart: 'PieChart(labels: string[], values: number[], variant?: "pie"|"donut", appearance?)',
+  Select: 'Select(name: string, items: SelectItem[], placeholder?, rules?, value?, size?)',
+  SelectItem: "SelectItem(value: string, label: string)",
   TextCallout: 'TextCallout(variant?: "neutral"|"info"|"warning"|"success"|"danger", title?, description?)',
   Tabs: "Tabs(items: TabItem[])",
   TabItem: "TabItem(value: string, trigger: string, content: Component[])",

@@ -5,7 +5,7 @@ description: Compact OpenUI Lang mechanics and core components for herdr-inbox, 
 
 # herdr-inbox — Page Mechanics & Core Reference
 
-> Generated from `library.js` + `config.json` (39 components, 3 live tools). Edit `config.json` and run `npm run manual` to customize.
+> Generated from `library.js` + `config.json` (43 components, 3 live tools). Edit `config.json` and run `npm run manual` to customize.
 
 If `HC_TERMINAL_ID` is not set, skip writing a page.
 
@@ -51,7 +51,7 @@ Paths are relative to `${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/herdr-inb
 
 | Reference file | When to read |
 |---|---|
-| `reference/forms.md` | Interactive forms, option cards, radio/checkbox/switch groups, text inputs (Form, FormControl, OptionCards, OptionCard, RadioGroup, RadioItem, CheckBoxGroup, CheckBoxItem, SwitchGroup, SwitchItem, Input, TextArea) |
+| `reference/forms.md` | Interactive forms, option cards, radio/checkbox/switch groups, text inputs (Form, FormControl, OptionCards, OptionCard, RadioGroup, RadioItem, CheckBoxGroup, CheckBoxItem, SwitchGroup, SwitchItem, Select, SelectItem, Input, TextArea) |
 | `reference/data.md` | Tables, lists, numbered steps, tags, code blocks, separators, inline callouts (Table, Col, ListBlock, ListItem, Steps, StepsItem, TagBlock, Tag, CodeBlock, Separator, TextCallout) |
-| `reference/charts.md` | Stacked progress bars, vertical and horizontal bar charts (SingleStackedBarChart, BarChart, HorizontalBarChart, Series) |
+| `reference/charts.md` | Stacked progress bars, vertical and horizontal bar charts (SingleStackedBarChart, BarChart, HorizontalBarChart, LineChart, PieChart, Series) |
 | `reference/layout-and-live.md` | Tabbed dashboards, collapsible background sections, and auto-refreshing read-only Query tools (Tabs, TabItem, Accordion, AccordionItem + Query tools) |

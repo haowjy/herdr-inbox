@@ -260,8 +260,10 @@ export default class HerdrInbox extends View {
           .flex()
           .flex_row()
           .items_center()
-          .gap(7)
+          .gap(6)
+          .flex_1()
           .min_w(0)
+          .overflow_hidden()
           .child(
             iconEl ??
               div()
@@ -273,6 +275,7 @@ export default class HerdrInbox extends View {
           )
           .child(
             div()
+              .truncate()
               .text_size(12.5)
               .font_medium()
               .text_color(page.ended ? t.muted : t.foreground)
@@ -281,6 +284,7 @@ export default class HerdrInbox extends View {
           .when(Boolean(secondaryLabel), (el) =>
             el.child(
               div()
+                .truncate()
                 .text_size(12)
                 .text_color(t.muted)
                 .child(`· ${secondaryLabel}`)

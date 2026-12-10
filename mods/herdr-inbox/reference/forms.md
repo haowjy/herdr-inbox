@@ -14,6 +14,8 @@
 - `CheckBoxItem(label: string, description: string, name: string, defaultChecked?: boolean)`
 - `SwitchGroup(name: string, items: SwitchItem[], variant?: "clear"|"card"|"sunk", value?)`
 - `SwitchItem(label?, description?, name: string, defaultChecked?: boolean)`
+- `Select(name: string, items: SelectItem[], placeholder?, rules?, value?, size?)`
+- `SelectItem(value: string, label: string)`
 - `Input(name: string, placeholder?: string, type?: "text"|"email"|"password"|"number"|"url", rules?, value?)`
 - `TextArea(name: string, placeholder?: string, rows?: number, rules?, value?)`
 
@@ -39,6 +41,8 @@ Arguments marked with ? are optional. Sub-components can be inline or referenced
 Stack(children: any[], direction?: "row" | "column", gap?: "none" | "xs" | "s" | "m" | "l" | "xl" | "2xl", align?: "start" | "center" | "end" | "stretch" | "baseline", justify?: "start" | "center" | "end" | "between" | "around" | "evenly", wrap?: boolean) — Flex container. direction: "row"|"column" (default "column"). gap: "none"|"xs"|"s"|"m"|"l"|"xl"|"2xl" (default "m"). align: "start"|"center"|"end"|"stretch"|"baseline". justify: "start"|"center"|"end"|"between"|"around"|"evenly". wrap: boolean.
 SwitchGroup(name: string, items: SwitchItem[], variant?: "clear" | "card" | "sunk", value?: Record<string, boolean>) — Group of boolean toggle switches inside a Form.
 SwitchItem(label?: string, description?: string, name: string, defaultChecked?: boolean) — Individual toggle switch inside SwitchGroup: label, description, name, optional defaultChecked.
+Select(name: string, items: SelectItem[], placeholder?: string, rules?: any, value?: string, size?: "small" | "medium" | "large") — Dropdown selector inside FormControl: name, items (SelectItem[]), optional placeholder.
+SelectItem(value: string, label: string) — Option inside Select: value and label.
 Form(name: string, buttons: Buttons, fields: FormControl[]) — Interactive form (counts as one control). Positional args: Form(name, buttons, fields). Submitting sends the button message followed by one `field: value` line per filled field.
 FormControl(label: string, input: any, hint?: string) — Labeled field wrapper inside a Form: label, input component, optional hint.
 OptionCards(name: string, type?: "single" | "multiple", items: OptionCard[], rules?: any, defaultValue?: string | string[]) — Selectable card options. type: "single" (default) | "multiple". items: OptionCard[].
