@@ -33,9 +33,9 @@ Then install the bundled agent skill ([skills/agent-dashboard/SKILL.md](skills/a
 
 ```sh
 npx skills add haowjy/herdr-inbox
+# or
+mars add haowjy/herdr-inbox
 ```
-
-*(Or `meridian mars add` if you manage skills with Meridian.)*
 
 **By hand:**
 
@@ -54,7 +54,7 @@ npx skills add haowjy/herdr-inbox
 
 ## Standalone fallback (no Herdr)
 
-You don't need Herdr to use this: just install the skill (`npx skills add haowjy/herdr-inbox`). When `HC_TERMINAL_ID` isn't set, the skill tells your coding agent to write the same `.oui` patches under `~/.herdr-inbox/pages` and launch the included zero-dependency local web server (`npm run serve` / `herdr-inbox`, default `http://127.0.0.1:4173`) to render live dashboards in your browser and copy `[herdr-inbox dashboard: <pageDir>]` answers back into your terminal.
+You don't need Herdr to use this: just install the skill (`npx skills add haowjy/herdr-inbox` or `mars add haowjy/herdr-inbox`). When `HC_TERMINAL_ID` isn't set, the skill tells your coding agent to write the same `.oui` patches under `~/.herdr-inbox/pages` and launch the included zero-dependency local web server (`npm run serve` / `herdr-inbox`, default `http://127.0.0.1:4173`) to render live dashboards in your browser and copy `[herdr-inbox dashboard: <pageDir>]` answers back into your terminal.
 
 ## How it works
 
