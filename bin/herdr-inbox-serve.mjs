@@ -443,6 +443,13 @@ const INDEX_HTML = `<!doctype html>
     --done: #15803d;
     --working: #b45309;
     --blocked: #b91c1c;
+    --text-xs: 11px;
+    --text-sm: 12px;
+    --text-md: 13px;
+    --text-lg: 14px;
+    --radius-sm: 4px;
+    --radius-md: 6px;
+    --radius-lg: 8px;
     --font: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
     --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
@@ -468,92 +475,110 @@ const INDEX_HTML = `<!doctype html>
     }
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.5 var(--font); }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: var(--text-md)/1.5 var(--font); }
   .app { display: grid; grid-template-columns: 270px 1fr; height: 100vh; }
   .sidebar { background: var(--chrome); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
-  .side-hdr { padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
-  .badge { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-weight: 600; }
+  .side-hdr { padding: 10px 12px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-size: var(--text-sm); font-weight: 600; }
+  .badge { font-size: var(--text-xs); padding: 1px 6px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-weight: 600; }
   .side-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
-  .row { padding: 8px 10px; border-radius: 7px; cursor: pointer; background: var(--surface); border: 1px solid transparent; display: flex; flex-direction: column; gap: 2px; }
+  .row { padding: 7px 9px; border-radius: var(--radius-md); cursor: pointer; background: var(--surface); border: 1px solid transparent; display: flex; flex-direction: column; gap: 2px; }
   .row:hover { background: var(--hover); }
   .row.active { background: var(--selected); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
   .row-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .row-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .row-meta { font-size: 11px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
+  .row-title { font-size: var(--text-sm); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-meta { font-size: var(--text-xs); color: var(--dim); display: flex; align-items: center; gap: 6px; }
   .main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
-  .page-hdr { padding: 8px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
-  .page-scroll { flex: 1; overflow-y: auto; padding: 20px 24px 90px; }
+  .page-hdr { min-height: 32px; padding: 6px 16px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--text-xs); color: var(--muted); }
+  .page-hdr-left { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+  .page-hdr-title { font-size: var(--text-sm); font-weight: 500; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page-hdr-tid { font-size: var(--text-xs); color: var(--dim); flex: none; }
+  .page-hdr-right { font-size: var(--text-xs); color: var(--muted); flex: none; }
+  .page-scroll { flex: 1; overflow-y: auto; padding: 16px 24px 24px; }
   .page-inner { max-width: 820px; margin: 0 auto; }
-  .composer-dock { position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--border); padding: 8px 16px 10px; display: flex; flex-direction: column; }
-  .attached-strip { margin: 0 8px; padding: 5px 10px; border-radius: 8px 8px 0 0; background: var(--raised); border: 1px solid var(--border); border-bottom: none; display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; }
-  .composer-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .composer-dock { background: var(--bg); border-top: 1px solid var(--border); padding: 8px 16px 10px; display: flex; flex-direction: column; }
+  .attached-strip { margin: 0 6px; padding: 5px 10px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--raised); border: 1px solid var(--border); border-bottom: none; display: flex; align-items: center; justify-content: space-between; font-size: var(--text-sm); }
+  .attached-left { display: flex; align-items: center; gap: 6px; }
+  .composer-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
   .composer-card:focus-within { border-color: var(--accent); }
   .composer-top { display: flex; align-items: flex-start; gap: 6px; }
-  .composer-ta { flex: 1; border: none !important; background: transparent !important; resize: none; outline: none; padding: 2px 4px !important; min-height: 44px; max-height: 120px; font: 12.5px/1.45 var(--font); color: var(--fg); }
+  .composer-ta { flex: 1; border: none !important; background: transparent !important; resize: none; outline: none; padding: 2px 4px !important; min-height: 44px; max-height: 120px; font: var(--text-md)/1.45 var(--font); color: var(--fg); }
   .composer-ta.expanded { min-height: 180px; max-height: 360px; }
-  .expand-btn { width: 24px; height: 24px; border: none; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; flex: none; font-size: 13px; }
+  .expand-btn { width: 24px; height: 24px; border: none; border-radius: var(--radius-md); background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; flex: none; font-size: var(--text-md); }
   .expand-btn:hover { background: var(--hover); color: var(--fg); }
   .composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .composer-hint { font-size: 11px; color: var(--dim); }
+  .composer-hint { font-size: var(--text-xs); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .stack { display: flex; flex-direction: column; gap: 12px; }
   .stack.row-dir { flex-direction: row; flex-wrap: wrap; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 14px; display: flex; flex-direction: column; gap: 10px; }
   .card.sunk { background: var(--raised); }
   .card.clear { background: transparent; border: none; padding: 0; }
-  .card-hdr-title { font-size: 15px; font-weight: 650; }
-  .card-hdr-sub { font-size: 12px; color: var(--muted); }
-  .callout { padding: 10px 12px; border-radius: 8px; background: var(--raised); border-left: 3px solid var(--accent); display: flex; flex-direction: column; gap: 2px; }
+  .card-hdr-title { font-size: var(--text-lg); font-weight: 600; }
+  .card-hdr-sub { font-size: var(--text-sm); color: var(--muted); }
+  .callout { padding: 10px 12px; border-radius: var(--radius-md); background: var(--raised); border-left: 3px solid var(--accent); display: flex; flex-direction: column; gap: 2px; }
   .callout.warning { border-left-color: var(--working); }
   .callout.success { border-left-color: var(--done); }
   .callout.danger, .callout.error { border-left-color: var(--blocked); }
-  .callout-title { font-weight: 600; font-size: 12.5px; }
-  .callout-body { color: var(--muted); font-size: 12px; }
+  .callout-title { font-weight: 600; font-size: var(--text-md); }
+  .callout-body { color: var(--muted); font-size: var(--text-sm); }
   .tags { display: flex; flex-wrap: wrap; gap: 6px; }
-  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--raised); border: 1px solid var(--border); color: var(--muted); }
+  .tag { font-size: var(--text-xs); padding: 2px 8px; border-radius: 999px; background: var(--raised); border: 1px solid var(--border); color: var(--muted); }
   .tag.info { color: var(--accent); } .tag.success { color: var(--done); } .tag.warning { color: var(--working); } .tag.danger { color: var(--blocked); }
-  .btns { display: flex; flex-wrap: wrap; gap: 8px; }
-  .btn { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--raised); color: var(--fg); font: 500 12px var(--font); cursor: pointer; }
-  .btn:hover { background: var(--hover); }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  .btns.col-dir { flex-direction: column; align-items: flex-start; }
+  .btn { padding: 5px 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--raised); color: var(--fg); font: 500 var(--text-sm) var(--font); cursor: pointer; }
+  .btn:hover:not(:disabled) { background: var(--hover); }
+  .btn:focus-visible, .expand-btn:focus-visible, .opt-card:focus-visible, .tab-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .btn:disabled { cursor: default; opacity: 0.5; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); padding: 5px 8px; }
+  .btn.ghost:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
   .btn.primary { background: var(--solid); color: var(--solid-fg); border-color: var(--solid); }
-  .btn.accent { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .btn.primary:hover:not(:disabled) { opacity: 0.9; background: var(--solid); }
+  .btn.accent { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+  .btn.accent:hover:not(:disabled) { opacity: 0.9; background: var(--accent); }
   .btn.selected { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .btn.selected:hover:not(:disabled) { opacity: 0.9; background: var(--accent); }
   .btn.destructive { background: var(--blocked); color: #fff; border-color: var(--blocked); }
-  .opt-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
-  .opt-card { text-align: left; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); cursor: pointer; }
-  .opt-card:hover { background: var(--hover); }
+  .btn.destructive:hover:not(:disabled) { opacity: 0.9; background: var(--blocked); }
+  .staged-note { font-size: var(--text-xs); color: var(--accent); white-space: pre-wrap; }
+  .staged-box { padding: 6px 8px; border-radius: var(--radius-md); border: 1px solid var(--accent); background: var(--bg); font-size: var(--text-xs); color: var(--accent); white-space: pre-wrap; }
+  .opt-cards { display: flex; flex-direction: column; gap: 6px; }
+  .opt-card { text-align: left; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg); color: var(--fg); cursor: pointer; }
+  .opt-card:hover:not(:disabled) { background: var(--hover); }
+  .opt-card:disabled { opacity: 0.55; cursor: default; }
   .opt-card.selected { border-color: var(--accent); background: var(--selected); }
-  .opt-card-title { font-weight: 600; font-size: 12.5px; }
-  .opt-card-desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .opt-card-title { font-weight: 600; font-size: var(--text-md); }
+  .opt-card-desc { font-size: var(--text-sm); color: var(--muted); margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
   th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-  th { color: var(--muted); font-weight: 600; font-size: 11px; }
-  pre { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--raised); border: 1px solid var(--border); overflow-x: auto; font: 12px/1.45 var(--mono); }
-  code { font-family: var(--mono); font-size: 0.92em; background: var(--raised); padding: 1px 4px; border-radius: 4px; }
+  th { color: var(--muted); font-weight: 600; font-size: var(--text-xs); }
+  pre { margin: 0; padding: 10px 12px; border-radius: var(--radius-md); background: var(--raised); border: 1px solid var(--border); overflow-x: auto; font: var(--text-sm)/1.45 var(--mono); }
+  code { font-family: var(--mono); font-size: 0.92em; background: var(--raised); padding: 1px 4px; border-radius: var(--radius-sm); }
   pre code { background: none; padding: 0; }
   hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
-  input[type="text"], textarea, select { width: 100%; padding: 7px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: 12.5px var(--font); }
-  label.field-lbl { display: block; font-weight: 600; font-size: 12px; margin-bottom: 4px; }
-  .choice-list { display: flex; flex-direction: column; gap: 5px; }
-  .choice-item { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); cursor: pointer; }
+  input[type="text"], textarea, select { width: 100%; padding: 7px 9px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: var(--text-md) var(--font); }
+  label.field-lbl { display: block; font-weight: 600; font-size: var(--text-sm); margin-bottom: 4px; }
+  .choice-list { display: flex; flex-direction: column; gap: 6px; }
+  .choice-item { display: flex; align-items: flex-start; gap: 8px; padding: 7px 10px; border-radius: var(--radius-md); background: var(--bg); border: 1px solid var(--border); cursor: pointer; }
   .choice-item:hover { background: var(--hover); }
-  .tabs-bar { display: flex; gap: 4px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
-  .tab-btn { padding: 4px 10px; border-radius: 6px; border: none; background: transparent; color: var(--muted); cursor: pointer; font: 500 12px var(--font); }
-  .tab-btn.active { background: var(--raised); color: var(--fg); }
-  details { border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; background: var(--bg); }
-  summary { cursor: pointer; font-weight: 600; font-size: 12.5px; }
+  .tabs-bar { display: flex; gap: 4px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .tab-btn { padding: 4px 10px; border-radius: var(--radius-md); border: none; background: transparent; color: var(--muted); cursor: pointer; font: 500 var(--text-sm) var(--font); }
+  .tab-btn:hover { background: var(--hover); color: var(--fg); }
+  .tab-btn.active { background: var(--selected); color: var(--fg); }
+  details { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px 10px; background: var(--bg); }
+  summary { cursor: pointer; font-weight: 600; font-size: var(--text-md); }
   .step { display: flex; gap: 10px; align-items: flex-start; }
-  .step-num { width: 20px; height: 20px; border-radius: 999px; background: var(--raised); border: 1px solid var(--border); display: grid; place-items: center; font-size: 11px; font-weight: 600; flex: none; }
+  .step-num { width: 22px; height: 22px; border-radius: 999px; background: var(--raised); border: 1px solid var(--border); display: grid; place-items: center; font-size: var(--text-xs); font-weight: 600; flex: none; }
   .empty { max-width: 560px; margin: 48px auto; display: flex; flex-direction: column; gap: 10px; color: var(--muted); }
   .chart-bars { display: flex; flex-direction: column; gap: 6px; }
-  .hbar-row { display: grid; grid-template-columns: 120px 1fr 48px; align-items: center; gap: 8px; font-size: 12px; }
+  .hbar-row { display: grid; grid-template-columns: 120px 1fr 48px; align-items: center; gap: 8px; font-size: var(--text-sm); }
   .hbar-track { height: 10px; background: var(--raised); border-radius: 999px; overflow: hidden; }
   .hbar-fill { height: 100%; border-radius: 999px; }
   .vbars { display: flex; align-items: flex-end; gap: 10px; height: 120px; padding-top: 10px; }
   .vbar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
-  .vbar-fill { width: 100%; max-width: 36px; border-radius: 5px 5px 0 0; }
-  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .vbar-fill { width: 100%; max-width: 36px; border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: var(--text-xs); color: var(--muted); margin-top: 4px; }
   .legend-dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; margin-right: 4px; }
-  .err-box { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--blocked); background: color-mix(in srgb, var(--blocked) 10%, transparent); color: var(--blocked); font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; margin-bottom: 12px; }
+  .err-box { padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--blocked); background: color-mix(in srgb, var(--blocked) 10%, transparent); color: var(--blocked); font-family: var(--mono); font-size: var(--text-xs); white-space: pre-wrap; margin-bottom: 12px; }
 </style>
 </head>
 <body>
@@ -570,8 +595,11 @@ const INDEX_HTML = `<!doctype html>
     <div class="page-scroll"><div class="page-inner" id="page-root"></div></div>
     <div class="composer-dock" id="composer-dock" style="display:none">
       <div class="attached-strip" id="attached-strip" style="display:none">
-        <span id="staged-count"></span>
-        <button class="btn" id="btn-clear-staged" style="padding:2px 7px;font-size:11px">Clear staged</button>
+        <div class="attached-left">
+          <span class="badge" id="staged-badge">0</span>
+          <span id="staged-count"></span>
+        </div>
+        <button class="btn ghost" id="btn-clear-staged" type="button" style="padding:2px 6px;font-size:11px">Clear staged</button>
       </div>
       <div class="composer-card">
         <div class="composer-top">
@@ -581,8 +609,8 @@ const INDEX_HTML = `<!doctype html>
         <div class="composer-foot">
           <span class="composer-hint">Enter adds a new line · Copy pastes with [herdr-inbox dashboard]</span>
           <div class="btns">
-            <button class="btn" id="btn-clear" style="display:none">Clear</button>
-            <button class="btn accent" id="btn-copy">Copy answers</button>
+            <button class="btn ghost" id="btn-clear" type="button" style="display:none">Clear</button>
+            <button class="btn accent" id="btn-copy" type="button">Copy</button>
           </div>
         </div>
       </div>
@@ -687,7 +715,7 @@ function renderMarkdown(text) {
     if (!line.trim()) continue;
     const p = el("div");
     p.style.marginBottom = "4px";
-    const parts = line.split(/(\`[^\`]+\`|\*\*[^*]+\*\*)/g);
+    const parts = line.split(/(\`[^\`]+\`|\\*\\*[^*]+\\*\\*)/g);
     for (const part of parts) {
       if (part.startsWith("\`") && part.endsWith("\`")) p.appendChild(el("code", "", part.slice(1, -1)));
       else if (part.startsWith("**") && part.endsWith("**")) p.appendChild(el("strong", "", part.slice(2, -2)));
@@ -746,7 +774,8 @@ function renderNode(node, page, ctx = {}) {
   }
   if (t === "Steps") {
     const d = el("div", "stack");
-    (p.steps || []).forEach((s, i) => {
+    const items = p.items || p.steps || [];
+    items.forEach((s, i) => {
       const row = el("div", "step");
       row.appendChild(el("div", "step-num", i + 1));
       const body = el("div");
@@ -789,20 +818,25 @@ function renderNode(node, page, ctx = {}) {
   }
   if (t === "SingleStackedBarChart") {
     const wrap = el("div", "stack");
-    const segs = p.segments || [];
-    const total = segs.reduce((s, x) => s + (Number(x.value) || 0), 0) || 1;
+    const segs = Array.isArray(p.labels)
+      ? p.labels.map((lbl, i) => ({ category: String(lbl), value: Number((p.values || [])[i]) || 0 }))
+      : (p.segments || []);
+    const total = segs.reduce((s, x) => s + Math.max(0, Number(x.value) || 0), 0) || 1;
     const bar = el("div");
-    bar.style.cssText = "display:flex;height:14px;border-radius:999px;overflow:hidden;gap:2px";
+    bar.style.cssText = "display:flex;height:12px;border-radius:999px;overflow:hidden;background:var(--raised)";
     const leg = el("div", "legend");
     segs.forEach((s, i) => {
       const c = PALETTE[i % PALETTE.length];
-      const seg = el("div");
-      seg.style.cssText = "height:100%;background:" + c + ";width:" + ((Number(s.value) || 0) / total * 100) + "%";
-      bar.appendChild(seg);
+      const v = Math.max(0, Number(s.value) || 0);
+      if (v > 0) {
+        const seg = el("div");
+        seg.style.cssText = "height:100%;background:" + c + ";width:" + (v / total * 100) + "%";
+        bar.appendChild(seg);
+      }
       const item = el("span");
       const dot = el("span", "legend-dot"); dot.style.background = c;
       item.appendChild(dot);
-      item.appendChild(document.createTextNode(s.category + ": " + s.value));
+      item.appendChild(document.createTextNode(s.category + ": " + v));
       leg.appendChild(item);
     });
     wrap.appendChild(bar); wrap.appendChild(leg);
@@ -878,26 +912,29 @@ function renderNode(node, page, ctx = {}) {
     return wrap;
   }
   if (t === "PieChart") {
-    const slices = p.slices || [];
-    const total = slices.reduce((s, x) => s + (Number(x.value) || 0), 0) || 1;
+    const slices = Array.isArray(p.labels)
+      ? p.labels.map((lbl, i) => ({ category: String(lbl), value: Number((p.values || [])[i]) || 0 }))
+      : (p.slices || []);
+    const total = slices.reduce((s, x) => s + Math.max(0, Number(x.value) || 0), 0) || 1;
     let acc = 0;
     const stops = slices.map((s, i) => {
       const start = (acc / total) * 100;
-      acc += Number(s.value) || 0;
+      acc += Math.max(0, Number(s.value) || 0);
       const end = (acc / total) * 100;
       return PALETTE[i % PALETTE.length] + " " + start.toFixed(1) + "% " + end.toFixed(1) + "%";
     });
     const wrap = el("div", "stack row-dir");
     wrap.style.alignItems = "center";
     const pie = el("div");
-    pie.style.cssText = "width:100px;height:100px;border-radius:50%;background:conic-gradient(" + stops.join(",") + ");flex:none";
+    pie.style.cssText = "width:100px;height:100px;border-radius:50%;background:conic-gradient(" + (stops.length ? stops.join(",") : "var(--raised) 0% 100%") + ");flex:none";
     const leg = el("div", "stack");
     leg.style.gap = "4px";
     slices.forEach((s, i) => {
+      const v = Math.max(0, Number(s.value) || 0);
       const row = el("div", "row-meta");
       const dot = el("span", "legend-dot"); dot.style.background = PALETTE[i % PALETTE.length];
       row.appendChild(dot);
-      row.appendChild(document.createTextNode(s.category + " — " + s.value + " (" + Math.round((Number(s.value) || 0) / total * 100) + "%)"));
+      row.appendChild(document.createTextNode(s.category + " — " + v + " (" + ((v / total) * 100).toFixed(1) + "%)"));
       leg.appendChild(row);
     });
     wrap.appendChild(pie); wrap.appendChild(leg);
@@ -932,9 +969,16 @@ function renderNode(node, page, ctx = {}) {
     return wrap;
   }
   if (t === "Buttons") {
-    const wrap = el("div", "btns");
-    for (const b of p.buttons || []) wrap.appendChild(renderNode(b, page, { ...ctx, ctrlKey: node._ctrlKey || ctx.ctrlKey }));
-    return wrap;
+    const outer = el("div", "stack");
+    outer.style.gap = "6px";
+    const ctrlKey = node._ctrlKey || ctx.ctrlKey;
+    const row = el("div", "btns" + (p.direction === "column" ? " col-dir" : ""));
+    for (const b of p.buttons || []) row.appendChild(renderNode(b, page, { ...ctx, ctrlKey, insideButtons: true }));
+    outer.appendChild(row);
+    if (!ctx.onFormSubmit && ctrlKey && staged.has(ctrlKey)) {
+      outer.appendChild(el("div", "staged-note", "Staged: " + staged.get(ctrlKey).message + " (click again to unstage)"));
+    }
+    return outer;
   }
   if (t === "Button") {
     const act = extractBtn(node);
@@ -948,6 +992,14 @@ function renderNode(node, page, ctx = {}) {
       if (ctx.onFormSubmit) { ctx.onFormSubmit(act); return; }
       if (ctrlKey) stageAnswer(page.pageId, ctrlKey, act.label, act.message);
     };
+    if (!ctx.insideButtons && !ctx.onFormSubmit && ctrlKey && staged.has(ctrlKey)) {
+      const wrap = el("div", "stack");
+      wrap.style.gap = "4px";
+      wrap.style.alignItems = "flex-start";
+      wrap.appendChild(b);
+      wrap.appendChild(el("div", "staged-note", "Staged: " + staged.get(ctrlKey).message + " (click again to unstage)"));
+      return wrap;
+    }
     return b;
   }
   if (t === "Form") {
@@ -967,6 +1019,9 @@ function renderNode(node, page, ctx = {}) {
     };
     for (const c of p.fields || []) wrap.appendChild(renderNode(c, page, { formKey: fkey, fmap }));
     if (p.buttons) wrap.appendChild(renderNode(p.buttons, page, { ctrlKey: fkey, onFormSubmit: submit }));
+    if (fkey && staged.has(fkey)) {
+      wrap.appendChild(el("div", "staged-box", "Staged:\\n" + staged.get(fkey).message));
+    }
     return wrap;
   }
   if (t === "FormControl") {
@@ -979,24 +1034,27 @@ function renderNode(node, page, ctx = {}) {
   if (t === "OptionCards") {
     const fmap = ctx.fmap;
     const name = p.name || "choice";
-    const multi = Boolean(p.multi);
+    const multi = p.type === "multiple" || Boolean(p.multi);
     const cur = fmap?.get(name) ?? p.defaultValue ?? (multi ? [] : "");
     const grid = el("div", "opt-cards");
-    for (const opt of p.options || []) {
+    for (const opt of (p.items || p.options || [])) {
       const op = opt?.props || {};
-      const sel = multi ? (Array.isArray(cur) && cur.includes(op.value)) : cur === op.value;
+      const val = String(op.value ?? op.title ?? "");
+      const sel = multi ? (Array.isArray(cur) && cur.includes(val)) : cur === val;
       const card = el("button", "opt-card" + (sel ? " selected" : ""));
       card.type = "button";
-      card.appendChild(el("div", "opt-card-title", op.title || op.value));
-      if (op.description) card.appendChild(el("div", "opt-card-desc", op.description));
+      card.disabled = Boolean(op.disabled);
+      card.appendChild(el("div", "opt-card-title", op.title || val));
+      const desc = op.subtitle || op.description;
+      if (desc) card.appendChild(el("div", "opt-card-desc", desc));
       card.onclick = () => {
-        if (!fmap) return;
+        if (!fmap || op.disabled) return;
         if (multi) {
           const arr = Array.isArray(cur) ? [...cur] : [];
-          const idx = arr.indexOf(op.value);
-          if (idx >= 0) arr.splice(idx, 1); else arr.push(op.value);
+          const idx = arr.indexOf(val);
+          if (idx >= 0) arr.splice(idx, 1); else arr.push(val);
           fmap.set(name, arr);
-        } else fmap.set(name, op.value);
+        } else fmap.set(name, val);
         render();
       };
       grid.appendChild(card);
@@ -1007,7 +1065,14 @@ function renderNode(node, page, ctx = {}) {
     const fmap = ctx.fmap;
     const name = p.name || "group";
     const isRadio = t === "RadioGroup";
-    const cur = fmap?.get(name) ?? p.defaultValue ?? (isRadio ? "" : {});
+    const defaults = {};
+    if (!isRadio) {
+      for (const it of p.items || []) {
+        const ip = it?.props || {};
+        if (ip.name && ip.defaultChecked) defaults[ip.name] = true;
+      }
+    }
+    const cur = fmap?.get(name) ?? (isRadio ? (p.value ?? p.defaultValue ?? "") : (p.value ?? defaults));
     const list = el("div", "choice-list");
     for (const it of p.items || []) {
       const ip = it?.props || {};
@@ -1015,7 +1080,7 @@ function renderNode(node, page, ctx = {}) {
       const lbl = el("label", "choice-item");
       const inp = el("input");
       inp.type = isRadio ? "radio" : "checkbox";
-      inp.checked = isRadio ? cur === key : Boolean(cur?.[key] ?? ip.defaultChecked);
+      inp.checked = isRadio ? cur === key : Boolean(cur?.[key]);
       inp.onchange = () => {
         if (!fmap) return;
         if (isRadio) fmap.set(name, key);
@@ -1046,7 +1111,7 @@ function renderNode(node, page, ctx = {}) {
       o.value = ip.value;
       sel.appendChild(o);
     }
-    sel.value = fmap?.get(name) ?? p.defaultValue ?? "";
+    sel.value = fmap?.get(name) ?? p.value ?? p.defaultValue ?? "";
     sel.onchange = () => { fmap?.set(name, sel.value); };
     return sel;
   }
@@ -1111,7 +1176,12 @@ function render() {
     return;
   }
 
-  hdr.textContent = page.space_name + " · " + page.agent + " (" + page.pageId + ") · updated " + ageStr(page.updated_at);
+  hdr.innerHTML = "";
+  const hdrLeft = el("div", "page-hdr-left");
+  hdrLeft.appendChild(el("span", "page-hdr-title", page.space_name + " · " + page.agent));
+  hdrLeft.appendChild(el("span", "page-hdr-tid", page.pageId));
+  hdr.appendChild(hdrLeft);
+  hdr.appendChild(el("span", "page-hdr-right", "updated " + ageStr(page.updated_at)));
   if (page.errorText) root.appendChild(el("div", "err-box", page.errorText));
   if (page.root) root.appendChild(renderNode(page.root, page));
 
@@ -1122,11 +1192,11 @@ function render() {
   const hasContent = staged.size > 0 || note.trim().length > 0;
   strip.style.display = staged.size > 0 ? "flex" : "none";
   if (staged.size > 0) {
-    document.getElementById("staged-count").textContent = staged.size + (staged.size === 1 ? " dashboard answer staged" : " dashboard answers staged");
+    document.getElementById("staged-badge").textContent = String(staged.size);
+    document.getElementById("staged-count").textContent = staged.size === 1 ? "dashboard answer staged" : "dashboard answers staged";
   }
   clearBtn.style.display = hasContent ? "inline-block" : "none";
   copyBtnEl.disabled = !hasContent;
-  copyBtnEl.style.opacity = hasContent ? "1" : "0.5";
   copyBtnEl.textContent = staged.size > 0 && note.trim() ? ("Copy " + staged.size + " + note") : staged.size > 0 ? ("Copy " + staged.size + (staged.size === 1 ? " answer" : " answers")) : "Copy";
 }
 
@@ -1138,7 +1208,6 @@ document.getElementById("composer-ta").oninput = (e) => {
   document.getElementById("btn-clear").style.display = hasContent ? "inline-block" : "none";
   const copyBtnEl = document.getElementById("btn-copy");
   copyBtnEl.disabled = !hasContent;
-  copyBtnEl.style.opacity = hasContent ? "1" : "0.5";
   copyBtnEl.textContent = staged.size > 0 && e.target.value.trim() ? ("Copy " + staged.size + " + note") : staged.size > 0 ? ("Copy " + staged.size + (staged.size === 1 ? " answer" : " answers")) : "Copy";
 };
 document.getElementById("btn-expand").onclick = () => {
