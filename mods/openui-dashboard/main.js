@@ -651,7 +651,7 @@ export default class HerdrInbox extends View {
                   props: { mode: "window" },
                 });
               })
-              .child(modIcon("popout", 13, t.muted))
+              .child(modIcon("popout", 14, t.muted))
           )
           .when(canCollapse, (el) =>
             el.child(
@@ -663,17 +663,15 @@ export default class HerdrInbox extends View {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(TYPE.sm)
-                .text_color(t.muted)
                 .cursor_pointer()
                 .tooltip(isCollapsed ? "Expand Inbox" : "Collapse Inbox")
-                .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                .hover((s) => s.bg(t.hover))
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click((_e, cx) => {
                   cx.stop_propagation();
                   toggleSidebarCollapse();
                 })
-                .child(isCollapsed ? "▸" : "▾")
+                .child(modIcon(isCollapsed ? "chevron-right" : "chevron-down", 14, t.muted))
             )
           )
       );
