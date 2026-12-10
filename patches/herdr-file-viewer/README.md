@@ -1,49 +1,48 @@
 # Optional `herdr-file-viewer` integration (`dock-main` + `viewer-pane`)
 
-`herdr-inbox` works standalone on herdr's default `main` layout (via the floating
-window and the command palette entry *"Inbox: open this space's pages"*).
+`herdr-inbox` works standalone on Herdr's default `main` layout (via the floating window and the command palette entry *"Inbox: open this space's pages"*).
 
-For users running `herdr-file-viewer`'s `dock-main` layout, these two small
-changes add:
+If you use `herdr-file-viewer`'s `dock-main` layout, these two small edits add:
 
-1. **Optional Inbox sidebar block** in `dock-main.json` (between Spaces and
-   Agents). Because it is hidden behind a layout switch option, `dock-main`
-   continues to load cleanly with zero errors when `herdr-inbox` is not installed.
-2. **"Open agent page beside" hover icon** in `viewer-pane/main.js` (right next
-   to *"Open viewer beside"*), shown on local terminal panes that don't already
-   have a `herdr-inbox` pane in the same tab.
+1. **Optional Inbox sidebar block** in `dock-main.json` (between Spaces and Agents). The block starts `"hidden": true`, while the layout switch defaults `"default": true`: when `herdr-inbox` is installed, Herdr applies the switch's `"on"` state and shows Inbox; when `herdr-inbox` is not installed, `dock-main` still loads cleanly with zero errors.
+2. **"Open agent page beside" hover icon** in `viewer-pane/main.js` (right next to *"Open viewer beside"*), shown on local terminal panes that don't already have a `herdr-inbox` pane in the same tab.
 
 ## 1. `dock-main.json`
 
-Add the `inbox` switch under root `"options"`:
+Add the `inbox` switch inside the root `"options"` object:
 
 ```json
-"inbox": {
-  "kind": "switch",
-  "label": "Inbox",
-  "description": "Show agent pages in the sidebar (requires herdr-inbox mod).",
-  "default": true,
-  "set": {
-    "on": { "inbox": { "hidden": false } },
-    "off": { "inbox": { "hidden": true } }
+"options": {
+  "...existing options...": {},
+  "inbox": {
+    "kind": "switch",
+    "label": "Inbox",
+    "description": "Show agent pages in the sidebar (requires herdr-inbox mod).",
+    "default": true,
+    "set": {
+      "on": { "inbox": { "hidden": false } },
+      "off": { "inbox": { "hidden": true } }
+    }
   }
 }
 ```
 
-Insert the optional `inbox` block in `sidebar-lists` between `spaces` and `agents`:
+Insert the `inbox` block in `sidebar-lists`'s `"children"` array between `spaces` and `agents`:
 
 ```json
+{ "id": "spaces", "...": "..." },
 {
   "id": "inbox",
   "type": "block",
   "hidden": true,
   "content": { "mod": "herdr-inbox", "props": { "mode": "sidebar" } }
-}
+},
+{ "id": "agents", "...": "..." }
 ```
 
 ## 2. `viewer-pane/main.js`
 
-Add the helper method on `Pane`:
+Add this method on the `Pane` class (`run` is already imported from `"herdr"`; `pane` is the pane ID, `p` is the pane record from `panes()`, and `p.terminal.includes("/")` skips remote `<machine>/<tid>` terminals):
 
 ```js
   inboxBeside(pane, p) {
@@ -57,7 +56,7 @@ Add the helper method on `Pane`:
   }
 ```
 
-And add the hover icon inside `.when(this.hovered, ...)` right before `ph-v-${pane}`:
+Inside `Pane.render()`'s `.when(this.hovered, ...)` chain, right before the existing `ph-v-${pane}` ("Open viewer beside") button (`all` is the existing list of panes in that method; `t` and `svg` are already in scope):
 
 ```js
         .when(
