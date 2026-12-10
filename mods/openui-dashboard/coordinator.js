@@ -129,8 +129,11 @@ function resolveLiveTerminals() {
   const allPanes = panes() ?? [];
   const allSpaces = spaces() ?? [];
   const agentSince = new Map();
+  const agentStatus = new Map();
   for (const a of agents() ?? []) {
-    if (a.address && a.since != null) agentSince.set(a.address, a.since);
+    if (!a.address) continue;
+    if (a.since != null) agentSince.set(a.address, a.since);
+    if (a.status != null) agentStatus.set(a.address, a.status);
   }
 
   const tabToSpace = new Map();
@@ -213,7 +216,7 @@ function resolveLiveTerminals() {
       address: addr,
       machine: sp?.machine ?? parsePageId(addr).machine,
       state: t.state,
-      status: t.status ?? null,
+      status: agentStatus.get(addr) ?? t.status ?? null,
       since: agentSince.get(addr) ?? t.status_ms ?? t.since ?? null,
       isLiveAgent,
       agentName,
