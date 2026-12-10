@@ -393,7 +393,11 @@ export async function applyPatches(
     if (!result.ok && sleep) {
       await sleep(150);
       const retryText = await io.readText(ppath);
-      if (retryText != null && retryText !== patchText) {
+      if (retryText == null) {
+        // Patch was already consumed or removed by another client.
+        continue;
+      }
+      if (retryText !== patchText) {
         patchText = retryText;
         result = tryMergeAndParse(ui, parser, source, patchText);
       }
@@ -407,9 +411,14 @@ export async function applyPatches(
       err = null;
       appliedAny = true;
     } else {
+      try {
+        await io.rename(ppath, `${dir}/rejected/${fname}`);
+      } catch {
+        // If another client already consumed the patch, don't write a bogus error.
+        if ((await io.readText(ppath)) == null) continue;
+      }
       err = buildErrorReport(fname, result.parsed, componentSignatures);
       await io.writeText(`${dir}/error.txt`, err);
-      await io.rename(ppath, `${dir}/rejected/${fname}`);
       rejectedAny = true;
     }
   }

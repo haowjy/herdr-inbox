@@ -69,6 +69,14 @@ async function safeWriteText(filePath, text) {
   await fs.writeFile(filePath, text);
 }
 
+async function safeAppendText(filePath, text) {
+  const lastSlash = filePath.lastIndexOf("/");
+  if (lastSlash > 0) {
+    await fs.mkdir(filePath.slice(0, lastSlash), { recursive: true });
+  }
+  await fs.appendFile(filePath, text);
+}
+
 async function safeUnlink(filePath) {
   try {
     await fs.unlink(filePath);
@@ -94,6 +102,7 @@ async function safeRename(fromPath, toPath) {
 const PATCH_IO = {
   readText: safeReadText,
   writeText: safeWriteText,
+  appendText: safeAppendText,
   unlink: safeUnlink,
   rename: safeRename,
   readdir: safeReaddir,
@@ -102,7 +111,7 @@ const PATCH_IO = {
       await fs.rm(dirPath, { recursive: true, force: true });
     } catch {
       try {
-        await exec("rm", ["-rf", dirPath]);
+        await exec("rm", ["-rf", "--", dirPath]);
       } catch {}
     }
   },
@@ -134,7 +143,7 @@ function makeIo(machine) {
     },
     async readdir(dirPath) {
       try {
-        const res = await exec("ls", ["-1", dirPath], opts);
+        const res = await exec("ls", ["-1", "--", dirPath], opts);
         if (res.code === 0) {
           return res.stdout
             .split("\n")
@@ -145,24 +154,33 @@ function makeIo(machine) {
       return null; // null distinguishes unreachable/missing vs empty
     },
     async writeText(filePath, text) {
-      const res = await exec(
-        "sh",
-        ["-c", 'mkdir -p "$(dirname "$1")" && printf "%s" "$2" > "$1"', "sh", filePath, String(text ?? "")],
-        opts
-      );
+      // Atomic write via sibling temp file + mv so concurrent local readers
+      // on the remote machine never observe a truncated file.
+      const script =
+        'dir=$(dirname -- "$1") && mkdir -p -- "$dir" || exit 1; ' +
+        'tmp="$dir/.tmp.$$.$(basename -- "$1")"; ' +
+        'printf "%s" "$2" > "$tmp" && mv -f -- "$tmp" "$1" || { rm -f -- "$tmp"; exit 1; }';
+      const res = await exec("sh", ["-c", script, "sh", filePath, String(text ?? "")], opts);
       if (res.code !== 0) {
         throw new Error(res.stderr?.trim() || `remote write failed on ${machine}`);
       }
     },
+    async appendText(filePath, text) {
+      const script = 'mkdir -p -- "$(dirname -- "$1")" && printf "%s" "$2" >> "$1"';
+      const res = await exec("sh", ["-c", script, "sh", filePath, String(text ?? "")], opts);
+      if (res.code !== 0) {
+        throw new Error(res.stderr?.trim() || `remote append failed on ${machine}`);
+      }
+    },
     async unlink(filePath) {
       try {
-        await exec("rm", ["-f", filePath], opts);
+        await exec("rm", ["-f", "--", filePath], opts);
       } catch {}
     },
     async rename(fromPath, toPath) {
       const res = await exec(
         "sh",
-        ["-c", 'mkdir -p "$(dirname "$2")" && mv "$1" "$2"', "sh", fromPath, toPath],
+        ["-c", 'mkdir -p -- "$(dirname -- "$2")" && mv -- "$1" "$2"', "sh", fromPath, toPath],
         opts
       );
       if (res.code !== 0) {
@@ -171,7 +189,7 @@ function makeIo(machine) {
     },
     async rmDir(dirPath) {
       try {
-        await exec("rm", ["-rf", dirPath], opts);
+        await exec("rm", ["-rf", "--", dirPath], opts);
       } catch {}
     },
   };
@@ -990,9 +1008,8 @@ class InboxCoordinator {
     const dir = page?.pageDir ?? (baseRoot ? `${baseRoot}/${dirName}` : null);
     if (!dir) return;
     const filePath = `${dir}/answers.jsonl`;
-    const existing = (await io.readText(filePath)) ?? "";
     const lines = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
-    await io.writeText(filePath, existing + lines);
+    await io.appendText(filePath, lines);
   }
 
   async cleanupSpacesAndEnded(readyMachines) {
