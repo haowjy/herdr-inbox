@@ -1159,17 +1159,11 @@ class InboxCoordinator {
     if (page.status === "blocked") {
       return { ok: false, error: "Agent is on a dialog." };
     }
-    let payload = text;
-    const idleMs = this.getIdleMs(page);
-    if (idleMs != null && idleMs >= LONG_IDLE_MS) {
-      payload = `(Note: this session was idle for ${formatDuration(idleMs)} before these answers arrived.)\n${text}`;
-    }
-
     if (!cx || typeof cx.write_to_clipboard !== "function") {
       return { ok: false, error: "No active window context to paste answers." };
     }
     // Runs synchronously before any await while `cx` is live.
-    cx.write_to_clipboard(payload);
+    cx.write_to_clipboard(text);
     run("agent.focus", { terminal: page.terminal });
     await new Promise((resolve) => {
       cx.spawn(async (taskCx) => {
@@ -1415,7 +1409,7 @@ class InboxCoordinator {
     }
   }
 
-  // Pop out a page into a draggable floating Herdr window (optionally closing
+  // Pop out a page into the single floating Inbox window (optionally closing
   // the split pane or standalone tab it came from so there's no duplicate).
   popOutPage(pageId, closeSource = true) {
     const page = this.pages.get(pageId);
@@ -1429,8 +1423,8 @@ class InboxCoordinator {
     openOverlay({
       mod: "herdr-inbox",
       kind: "window",
-      key: `herdr-inbox-popout-${pageId}`,
-      props: { mode: "page", page: pageId, popout: true },
+      key: "herdr-inbox-window",
+      props: { mode: "window", page: pageId },
     });
   }
 

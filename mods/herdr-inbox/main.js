@@ -102,8 +102,8 @@ export default class HerdrInbox extends View {
     this.selectedPageId = null;
     this.scope = "this"; // "this" | "all" in floating window
     this.expandedEarlier = new Set();
-    this.popoutW = 680;
-    this.popoutH = 620;
+    this.popoutW = 920;
+    this.popoutH = 660;
     this.resizeDrag = null;
     // View-owned GPUI text editors (both composer and Form inputs) so closing
     // another view never releases an entity this view still renders.
@@ -112,9 +112,18 @@ export default class HerdrInbox extends View {
     coordinator.subscribe(cx);
 
     const initialProps = props() ?? {};
+    const initialMode = initialProps.mode ?? (initialProps.page ? "page" : "window");
     const initialPage = coordinator.resolvePageId(initialProps.page, {
-      popout: Boolean(initialProps.popout),
+      popout: initialMode === "window",
     });
+    if (initialMode === "window" && initialPage) {
+      this.selectedPageId = initialPage;
+      const target = coordinator.pages.get(initialPage);
+      const activeSpace = focused()?.space ?? (spaces() ?? []).find((s) => s.active)?.id ?? null;
+      if (target?.space && activeSpace && target.space !== activeSpace) {
+        this.scope = "all";
+      }
+    }
     if (initialPage && !checking()) {
       this.createComposerState(initialPage);
     }
@@ -234,12 +243,9 @@ export default class HerdrInbox extends View {
       return this.renderImageLightbox(p.src, p.alt, p.overlay);
     }
     if (mode === "page") {
-      const resolvedPage = coordinator.resolvePageId(p.page, {
-        popout: Boolean(p.popout),
-      });
+      const resolvedPage = coordinator.resolvePageId(p.page);
       return this.renderPageView(resolvedPage, {
         split: Boolean(p.split),
-        popout: Boolean(p.popout),
         overlay: p.overlay ?? null,
         inWindow: false,
       });
@@ -807,7 +813,6 @@ export default class HerdrInbox extends View {
     const t = theme();
     const page = pageId ? coordinator.pages.get(pageId) : null;
     const isSplit = Boolean(viewOpts.split);
-    const isPopout = Boolean(viewOpts.popout);
     const inWindow = Boolean(viewOpts.inWindow);
     const overlayId = viewOpts.overlay ?? null;
 
@@ -991,7 +996,7 @@ export default class HerdrInbox extends View {
                 .child(modIcon("tab", 14, t.muted))
             )
           )
-          .when(!inWindow && !isPopout, (el) =>
+          .when(!inWindow, (el) =>
             el.child(
               div()
                 .id(`popout-page-${page.pageId}`)
@@ -1025,26 +1030,6 @@ export default class HerdrInbox extends View {
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click(() => coordinator.focusAgent(page.pageId))
                 .child(modIcon("agent", 14, t.accent))
-            )
-          )
-          .when(isPopout && Boolean(overlayId), (el) =>
-            el.child(
-              div()
-                .id(`close-popout-${page.pageId}`)
-                .w(20)
-                .h(20)
-                .rounded(RADIUS.sm)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(TYPE.xs)
-                .text_color(t.muted)
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                .tooltip("Close floating window")
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click(() => closeOverlay(overlayId))
-                .child("✕")
             )
           )
           .when(Boolean(page.errorText), (el) =>
@@ -1180,26 +1165,7 @@ export default class HerdrInbox extends View {
       .relative()
       .flex()
       .flex_col()
-      .when(isPopout, (el) =>
-        el
-          .w(this.popoutW)
-          .h(this.popoutH)
-          .on_mouse_move((e, cx) => {
-            if (!this.resizeDrag) return;
-            if (e.pressed_button !== "left") {
-              this.resizeDrag = null;
-              return;
-            }
-            const { startX, startY, startW, startH } = this.resizeDrag;
-            this.popoutW = Math.max(360, Math.min(1280, Math.round(startW + (e.position.x - startX))));
-            this.popoutH = Math.max(320, Math.min(960, Math.round(startH + (e.position.y - startY))));
-            cx.notify();
-          })
-          .on_mouse_up("left", () => {
-            this.resizeDrag = null;
-          })
-      )
-      .when(!isPopout, (el) => el.size_full())
+      .size_full()
       .bg(t.background)
       .text_color(t.foreground)
       .child(header)
@@ -1462,39 +1428,6 @@ export default class HerdrInbox extends View {
     composerDock.child(composerCard);
     root.child(composerDock);
 
-    // Bottom-right corner drag grip for resizing the floating pop-out window
-    if (isPopout) {
-      root.child(
-        div()
-          .id(`popout-resize-${page.pageId}`)
-          .absolute()
-          .right(0)
-          .bottom(0)
-          .w(16)
-          .h(16)
-          .flex()
-          .items_end()
-          .justify_end()
-          .pr(3)
-          .pb(2)
-          .cursor_nwse_resize()
-          .text_size(10)
-          .text_color(t.dim)
-          .hover((s) => s.text_color(t.foreground))
-          .tooltip("Drag to resize")
-          .on_mouse_down("left", (e, cx) => {
-            cx.stop_propagation();
-            this.resizeDrag = {
-              startX: e.position.x,
-              startY: e.position.y,
-              startW: this.popoutW,
-              startH: this.popoutH,
-            };
-          })
-          .child("◢")
-      );
-    }
-
     return root;
   }
 
@@ -1538,10 +1471,31 @@ export default class HerdrInbox extends View {
       }
     }
 
+    const isFloating = Boolean(p.overlay);
     return div()
+      .relative()
       .flex()
       .flex_col()
-      .size_full()
+      .when(isFloating, (el) =>
+        el
+          .w(this.popoutW)
+          .h(this.popoutH)
+          .on_window_mouse_move((e, cx) => {
+            if (!this.resizeDrag) return;
+            if (e.pressed_button !== "left") {
+              this.resizeDrag = null;
+              return;
+            }
+            const { startX, startY, startW, startH } = this.resizeDrag;
+            this.popoutW = Math.max(540, Math.min(1440, Math.round(startW + (e.position.x - startX))));
+            this.popoutH = Math.max(360, Math.min(1000, Math.round(startH + (e.position.y - startY))));
+            cx.notify();
+          })
+          .on_window_mouse_up("left", () => {
+            this.resizeDrag = null;
+          })
+      )
+      .when(!isFloating, (el) => el.size_full())
       .bg(t.background)
       .text_color(t.foreground)
       .child(
@@ -1628,8 +1582,39 @@ export default class HerdrInbox extends View {
             div()
               .flex_1()
               .h_full()
-              .child(this.renderPageView(this.selectedPageId, { inWindow: true }))
+              .child(this.renderPageView(this.selectedPageId, { inWindow: true, overlay: p.overlay ?? null }))
           )
+      )
+      .when(isFloating, (el) =>
+        el.child(
+          div()
+            .id("win-resize-grip")
+            .absolute()
+            .right(0)
+            .bottom(0)
+            .w(16)
+            .h(16)
+            .flex()
+            .items_end()
+            .justify_end()
+            .pr(3)
+            .pb(2)
+            .cursor_nwse_resize()
+            .text_size(10)
+            .text_color(t.dim)
+            .hover((s) => s.text_color(t.foreground))
+            .tooltip("Drag to resize")
+            .on_mouse_down("left", (e, cx) => {
+              cx.stop_propagation();
+              this.resizeDrag = {
+                startX: e.position.x,
+                startY: e.position.y,
+                startW: this.popoutW,
+                startH: this.popoutH,
+              };
+            })
+            .child("◢")
+        )
       );
   }
 }
