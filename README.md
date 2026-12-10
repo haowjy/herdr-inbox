@@ -58,18 +58,15 @@ You don't need Herdr to use this: just install the skill (`npx skills add haowjy
 
 ## How it works
 
-```text
-agent --writes new patch--> <appHome>/data/pages/<terminal>/patches/*.oui
-                                          |
-                                    folder watcher
-                                          v
-                            coordinator merges into page.oui
-                                          v
-person <--- sidebar / split / tab <--- GPUI renderer <--- lang-core runtime
-   |                                                             ^
-   +--- click / form edit ---> focus agent + paste               +--- read-only Query tools
-                               (no Enter, prefixed                    (git_status, git_diff_stat, agents)
-                                [herdr-inbox dashboard: <pageDir>])
+```mermaid
+flowchart LR
+  Agent["Coding agent"] -->|"writes .oui patch"| Patches["data/pages/{terminal}/patches/"]
+  Patches -->|"folder watcher"| Coord["Coordinator (Edit Mode merge)"]
+  Coord -->|"writes"| Page["page.oui"]
+  Page --> Runtime["lang-core runtime"]
+  Tools["Read-only Query tools (git_status, git_diff_stat, agents)"] --> Runtime
+  Runtime --> GPUI["Native GPUI renderer (sidebar / split / tab / popout)"]
+  GPUI -->|"Send: focus + paste (no Enter)"| Agent
 ```
 
 ### Store layout
