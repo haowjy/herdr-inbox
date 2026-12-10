@@ -17,22 +17,17 @@ const configPath = path.join(modDir, "config.json");
 const outPath = path.join(outDir, "PROMPT.md");
 
 const ui = { ...lc, z };
-const { components: allComponents } = createInboxLibrary(ui);
 const config = JSON.parse(await readFile(configPath, "utf8"));
-
-const enabledNames =
-  Array.isArray(config.components) && config.components.length > 0
-    ? config.components
-    : allComponents.map((c) => c.name);
-const enabledSet = new Set(enabledNames);
-if (!enabledSet.has("Stack")) enabledSet.add("Stack");
-
-const enabledComponents = allComponents.filter((c) => enabledSet.has(c.name));
+const { components: enabledComponents } = createInboxLibrary(ui, config);
 
 const result = generateProgressivePrompt(ui, enabledComponents, {
   root: "Stack",
-  coreComponents: DEFAULT_CORE_COMPONENTS,
-  groups: DEFAULT_COMPONENT_GROUPS,
+  coreComponents: Array.isArray(config.coreComponents)
+    ? config.coreComponents
+    : DEFAULT_CORE_COMPONENTS,
+  groups: Array.isArray(config.promptGroups)
+    ? config.promptGroups
+    : DEFAULT_COMPONENT_GROUPS,
   referenceDir: "reference",
   headerPrefix: "OpenUI Lang Reference",
 });

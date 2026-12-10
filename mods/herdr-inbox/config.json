@@ -1,5 +1,15 @@
 {
   "enabledGroups": ["Layout", "Content & Data", "Forms & Actions"],
   "disabledComponents": [],
-  "liveTools": ["git_status", "git_diff_stat", "agents"]
+  "coreComponents": [
+    "Stack",
+    "Card",
+    "CardHeader",
+    "TextContent",
+    "MarkDownRenderer",
+    "Callout",
+    "Buttons",
+    "Button"
+  ],
+  "liveTools": ["git_status", "git_diff_stat", "file_exists"]
 }
