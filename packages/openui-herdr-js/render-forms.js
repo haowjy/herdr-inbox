@@ -228,7 +228,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const ctrlKey = activeFormKey || page.analysis?.nodeToControlKey?.get(node) || keyId;
       const sent = page.sentMap?.get(ctrlKey) ?? null;
       const staged = page.staged?.get(ctrlKey) ?? null;
-      const disabled = controlsDisabled || Boolean(sent);
+      const disabled = controlsDisabled;
 
       const getCellVal = (rIdx, cIdx, initial) =>
         getFormField(ctrlKey, `cell:${rIdx}:${cIdx}`, String(initial ?? ""));
@@ -513,7 +513,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
       const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
-      const disabled = controlsDisabled || sent;
+      const disabled = controlsDisabled;
 
       const fallback = multi
         ? Array.isArray(p.defaultValue) ? p.defaultValue : []
@@ -624,7 +624,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
       const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
-      const disabled = controlsDisabled || sent;
+      const disabled = controlsDisabled;
 
       const fallback = multi
         ? Array.isArray(p.defaultValue)
@@ -700,7 +700,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const fieldName = String(p.name ?? keyId);
       const formKey = activeFormKey || keyId;
       const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
-      const disabled = controlsDisabled || sent;
+      const disabled = controlsDisabled;
       const min = Number.isFinite(Number(p.min)) ? Number(p.min) : 0;
       const max = Number.isFinite(Number(p.max)) && Number(p.max) > min ? Number(p.max) : min + 100;
       const step = Number(p.step) > 0 ? Number(p.step) : p.variant === "discrete" ? 1 : (max - min) / 10;
@@ -832,7 +832,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const fieldName = String(p.name ?? keyId);
       const formKey = activeFormKey || keyId;
       const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
-      const disabled = controlsDisabled || sent;
+      const disabled = controlsDisabled;
       const isRange = p.mode === "range";
       const initVal =
         typeof p.value === "string"
@@ -950,7 +950,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const fieldName = String(p.name ?? keyId);
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const disabled = controlsDisabled || (activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false);
+      const disabled = controlsDisabled;
       const current = getFormField(formKey, fieldName, p.value ?? p.defaultValue ?? null);
       return renderChoiceRows(items, {
         keyPrefix: `${keyId}-rad`,
@@ -983,7 +983,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const fieldName = String(p.name ?? keyId);
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const disabled = controlsDisabled || (activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false);
+      const disabled = controlsDisabled;
       const current = getFormField(formKey, fieldName, p.value ?? defaultCheckedMap(items));
       return renderChoiceRows(items, {
         keyPrefix: `${keyId}-chk`,
@@ -1021,7 +1021,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const fieldName = String(p.name ?? keyId);
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const disabled = controlsDisabled || (activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false);
+      const disabled = controlsDisabled;
       const current = getFormField(formKey, fieldName, p.value ?? defaultCheckedMap(items));
       return renderChoiceRows(items, {
         keyPrefix: `${keyId}-sw`,
@@ -1058,7 +1058,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
       const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
-      const disabled = controlsDisabled || sent;
+      const disabled = controlsDisabled;
       const current = getFormField(formKey, fieldName, p.value ?? null);
       const selectedItem = items.find((it) => String(it?.props?.value) === String(current));
       const displayLabel = selectedItem
@@ -1276,7 +1276,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const disabled =
         act.kind === "open_url"
           ? !interactive || !openUrl
-          : controlsDisabled || Boolean(sent);
+          : controlsDisabled;
 
       let bg = t.raised;
       let fg = t.foreground;
@@ -1388,7 +1388,7 @@ function renderButton(node, btnId, ctx) {
   const disabled =
     act.kind === "open_url"
       ? !interactive || !openUrl
-      : controlsDisabled || Boolean(sent);
+      : controlsDisabled;
 
   let bg = t.raised;
   let fg = t.foreground;

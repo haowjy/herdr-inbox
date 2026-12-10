@@ -1012,12 +1012,13 @@ class InboxCoordinator {
     // Parse sent answers from answers.jsonl
     const sentMap = parseAnswersJsonl(answersRaw);
 
-    // Preserve staged answers & form state only for controls whose key still exists and isn't sent
+    // Preserve staged answers & form state for controls whose key still exists
+    // (including previously-sent controls the user clicked again to re-send).
     const validKeys = new Set(analysis.controls.map((c) => c.key));
     const staged = new Map();
     if (existingState?.staged) {
       for (const [k, v] of existingState.staged) {
-        if (validKeys.has(k) && !sentMap.has(k)) {
+        if (validKeys.has(k)) {
           staged.set(k, v);
         }
       }
