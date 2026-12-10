@@ -90,14 +90,14 @@ As one concrete example (not a multi-task benchmark suite), we ran a single 2-tu
 
 | Approach | Prompt | Turn 1 | Turn 2 | Total written | Preview (Turn 1) |
 |---|---:|---:|---:|---:|---|
-| **Raw HTML**<br>Browser only | 0 | ~7,125 tok<br>7 ops · 1m50s | ~1,623 tok<br>15 edits · 56s | **~8,748 tok** | <img src="docs/benchmarks/raw-html.png" alt="Raw HTML" width="260"> |
-| **Plain Markdown**<br>Static `.md`, no UI | 0 | ~621 tok<br>1 write · 12s | ~525 tok<br>2 edits · 15s | **~1,146 tok** | Static checkboxes,<br>manual copy |
-| **OpenUI (flat 82)**<br>Native GPUI | ~4,499 tok | ~995 tok<br>1 write · 1m30s | ~277 tok<br>1 patch · 33s | **~1,271 tok** | <img src="docs/benchmarks/openui-flat.png" alt="OpenUI flat prompt" width="260"> |
-| **`herdr-inbox` (progressive)**<br>Native GPUI + terminal paste | ~2,590 tok* | **~775 tok**<br>1 write · 53s | **~85 tok**<br>1 patch · 4 lines | **~860 tok** | <img src="docs/benchmarks/openui-progressive.png" alt="herdr-inbox progressive" width="260"> |
+| **Raw HTML**<br>Browser only | 0 | 8,382 tok<br>7 ops · 1m50s | 1,861 tok<br>15 edits · 56s | **10,243 tok** | <img src="docs/benchmarks/raw-html.png" alt="Raw HTML" width="260"> |
+| **Plain Markdown**<br>Static `.md`, no UI | 0 | 571 tok<br>1 write · 12s | 550 tok<br>2 edits · 15s | **1,121 tok** | Static checkboxes,<br>manual copy |
+| **OpenUI (flat 82)**<br>Native GPUI | 4,620 tok | 1,010 tok<br>1 write · 1m30s | 279 tok<br>1 patch · 33s | **1,289 tok** | <img src="docs/benchmarks/openui-flat.png" alt="OpenUI flat prompt" width="260"> |
+| **`herdr-inbox` (progressive)**<br>Native GPUI + terminal paste | 2,651 tok* | **811 tok**<br>1 write · 53s | **87 tok**<br>1 patch · 4 lines | **898 tok** | <img src="docs/benchmarks/openui-progressive.png" alt="herdr-inbox progressive" width="260"> |
 
-*\*`PROMPT.md` + on-demand `reference/forms.md` (`-42%` vs flat `library.prompt({ editMode: true })`; `-62%` for core-only dashboards). `skills/herdr-inbox/SKILL.md` adds `4,180 B` (~1,045 tok) once per session. Token estimates use `chars / 4`. Both OpenUI runs parsed cleanly on the first try with zero errors.*
+*\*Measured with the `deepseek-ai/DeepSeek-V3` tokenizer (`PROMPT.md` 1,795 + `reference/forms.md` 856 = 2,651 tok, `-43%` vs flat `library.prompt({ editMode: true })`; `-61%` for core-only dashboards). `skills/herdr-inbox/SKILL.md` adds 1,178 tok once per session. Both OpenUI runs parsed cleanly on the first try with zero errors.*
 
-Across two turns, `herdr-inbox`'s progressive OpenUI workflow writes **90% fewer bytes than raw HTML** (2 file writes vs 22 write/edit operations) and **25% fewer bytes than plain Markdown**, while rendering native GPU-accelerated controls wired directly back to the agent's terminal.
+Across two turns, `herdr-inbox`'s progressive OpenUI workflow writes **91% fewer tokens than raw HTML** (898 vs 10,243 tok; 2 file writes vs 22 write/edit operations) and **20% fewer tokens than plain Markdown** (898 vs 1,121 tok), while rendering native GPU-accelerated controls wired directly back to the agent's terminal.
 
 ## Packages
 
