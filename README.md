@@ -95,7 +95,7 @@ As one concrete example (not a multi-task benchmark suite), we ran a single 2-tu
 | **OpenUI (flat 82)**<br>Native GPUI | 4,620 tok | 1,010 tok<br>1 write · 1m30s | 279 tok<br>1 patch · 33s | **1,289 tok** | <img src="docs/benchmarks/openui-flat.png" alt="OpenUI flat prompt" width="260"> |
 | **`herdr-inbox` (progressive)**<br>Native GPUI + terminal paste | 2,651 tok* | **811 tok**<br>1 write · 53s | **87 tok**<br>1 patch · 4 lines | **898 tok** | <img src="docs/benchmarks/openui-progressive.png" alt="herdr-inbox progressive" width="260"> |
 
-*\*Measured with the `deepseek-ai/DeepSeek-V3` tokenizer (`PROMPT.md` 1,795 + `reference/forms.md` 856 = 2,651 tok, `-43%` vs flat `library.prompt({ editMode: true })`; `-61%` for core-only dashboards). `skills/herdr-inbox/SKILL.md` adds 1,178 tok once per session. Both OpenUI runs parsed cleanly on the first try with zero errors.*
+*\*Measured with the `deepseek-ai/DeepSeek-V3` tokenizer on the `minimal` preset (`PROMPT.md` 1,795 + `reference/forms.md` 856 = 2,651 tok, `-43%` vs flat `library.prompt({ editMode: true })`; the default `dashboard` preset packs 30 dashboard components directly in `PROMPT.md` at 2,517 tok with zero extra reference reads). `skills/herdr-inbox/SKILL.md` adds 1,178 tok once per session. Both OpenUI runs parsed cleanly on the first try with zero errors.*
 
 Across two turns, `herdr-inbox`'s progressive OpenUI workflow writes **91% fewer tokens than raw HTML** (898 vs 10,243 tok; 2 file writes vs 22 write/edit operations) and **20% fewer tokens than plain Markdown** (898 vs 1,121 tok), while rendering native GPU-accelerated controls wired directly back to the agent's terminal.
 

@@ -32,7 +32,7 @@ Inside `$PAGE_DIR/`:
 
 ## 3. Controls & answers
 
-- Any `Buttons` group or standalone `Button` (in core), or `Form` / `IconButton` (`reference/forms.md`) or `EditableTable` (`reference/data.md`) is a **control** (`@OpenUrl` buttons do not count).
+- Any `Buttons` group, standalone `Button`, or `Form` (in the default dashboard core), as well as `IconButton` (`reference/forms.md`) or `EditableTable` (`reference/data.md`), is a **control** (`@OpenUrl` buttons do not count).
 - Clicking or editing stages the answer in the page's floating composer. When the user clicks **Send**, their staged answers (plus any note they typed) are prefixed with `[herdr-inbox dashboard: $PAGE_DIR]` and pasted into your terminal without pressing Enter (or copied to clipboard in standalone mode).
 - Answered controls stay `sent` until you patch their statement.
 

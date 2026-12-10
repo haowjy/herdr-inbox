@@ -32,47 +32,28 @@ const TOOL_ROWS = {
 
 function presetConfig(preset = "dashboard") {
   const allNames = [
-    ...DEFAULT_CORE_COMPONENTS,
-    ...COMPONENT_GROUPS.flatMap((g) => g.components),
+    ...new Set([
+      ...MINIMAL_CORE_COMPONENTS,
+      ...COMPONENT_GROUPS.flatMap((g) => g.components),
+    ]),
   ];
-  if (preset === "full") {
-    return {
-      coreComponents: allNames,
-      groups: [],
-      liveTools: Object.keys(TOOL_ROWS),
-    };
-  }
-  if (preset === "minimal") {
-    const minSet = new Set(MINIMAL_CORE_COMPONENTS);
-    const promotedBack = {
-      Forms: ["Form", "FormControl", "RadioGroup", "RadioItem", "SwitchGroup", "SwitchItem", "TextArea"],
-      Data: ["Steps", "StepsItem", "Icon", "Separator", "TextCallout"],
-      Cards: ["IconText", "MetricIndicatorInline", "OverviewCardBlock", "OverviewCardItem"],
-      Layout: ["InlineHeader", "Tabs", "TabItem"],
-    };
-    return {
-      coreComponents: [...MINIMAL_CORE_COMPONENTS],
-      groups: COMPONENT_GROUPS.map(({ name, summary, components }) => ({
-        name,
-        summary,
-        components: [
-          ...(promotedBack[name] || []),
-          ...components,
-        ].filter((n) => !minSet.has(n)),
-      })),
-      liveTools: Object.keys(TOOL_ROWS),
-    };
-  }
-  if (preset !== "dashboard") {
+  const coreByPreset = {
+    dashboard: DEFAULT_CORE_COMPONENTS,
+    minimal: MINIMAL_CORE_COMPONENTS,
+    full: allNames,
+  };
+  const core = coreByPreset[preset];
+  if (!core) {
     throw new Error(`Unknown preset "${preset}". Use: dashboard, minimal, or full.`);
   }
+  const coreSet = new Set(core);
   return {
-    coreComponents: [...DEFAULT_CORE_COMPONENTS],
+    coreComponents: [...core],
     groups: COMPONENT_GROUPS.map(({ name, summary, components }) => ({
       name,
       summary,
-      components: [...components],
-    })),
+      components: components.filter((n) => !coreSet.has(n)),
+    })).filter((g) => g.components.length > 0),
     liveTools: Object.keys(TOOL_ROWS),
   };
 }
