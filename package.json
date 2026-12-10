@@ -8,8 +8,8 @@
   "scripts": {
     "bundle": "node scripts/bundle-lang-core.mjs",
     "sync:renderer": "node scripts/sync-openui-herdr.mjs",
-    "manual": "node scripts/generate-manual.mjs",
-    "build": "npm run bundle && npm run sync:renderer && npm run manual",
+    "skill": "node scripts/generate-skill.mjs",
+    "build": "npm run bundle && npm run sync:renderer && npm run skill",
     "test": "node scripts/test-openui-herdr.mjs",
     "serve": "node bin/herdr-inbox-serve.mjs"
   },

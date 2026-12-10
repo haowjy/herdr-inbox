@@ -1,27 +1,29 @@
 ---
-name: herdr-inbox-manual
-description: Compact OpenUI Lang mechanics and core components for herdr-inbox, with progressive reference docs.
+name: herdr-inbox-ui
+description: Generated OpenUI Lang system prompt and patch mechanics for herdr-inbox, with progressive component reference docs.
 ---
 
-# herdr-inbox — Page Mechanics & Core Reference
+# herdr-inbox — OpenUI Lang Skill & Core Components
 
-> Generated from `library.js` + `config.json` (82 components, 3 live tools). Edit `config.json` and run `npm run manual` to customize.
-
-If `HC_TERMINAL_ID` is not set, skip writing a page.
+> Generated from `library.js` + `config.json` (82 components, 3 live tools). Edit `config.json` and run `npm run skill` to customize.
 
 ## Files
 
-Let `PAGE_DIR="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/pages/$HC_TERMINAL_ID"`:
+- **In Herdr (`HC_TERMINAL_ID` set):** `PAGE_DIR="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/pages/$HC_TERMINAL_ID"`
+- **Standalone fallback (no Herdr):** `PAGE_DIR="${HERDR_INBOX_DIR:-$HOME/.herdr-inbox/pages}/<session-name>"` (viewable in a browser via `npm run serve` / `herdr-inbox`)
+
+Inside `$PAGE_DIR/`:
 - **Write patches:** `$PAGE_DIR/patches/<unix-ms>-<word>.oui` (**always create a new file**; applied files are deleted immediately).
 - **Current page:** `$PAGE_DIR/page.oui` (read this after compaction/restart before patching).
 - **Errors:** check `$PAGE_DIR/error.txt` after writing; rejected patches move to `$PAGE_DIR/rejected/`.
 - **Past answers:** `$PAGE_DIR/answers.jsonl`.
 
-## Patching & controls
+## Patching, syntax & controls
 
-- Every page defines `root = Stack([...])`. Later patches send only changed statements (1–10 lines): same name replaces, new name adds, remove by re-declaring parent without it (never `x = null`).
+- Every page defines `root = Stack([...])`. Arguments are **positional** (never `key: value`), strings use double quotes, and every variable except `root` must be referenced by a parent.
+- Later patches send only changed statements (1–10 lines): same name replaces, new name adds, remove by re-declaring parent without it (never `x = null`).
 - Declare **parent before child**; no dangling references; use single `\n` in strings (not `\\n`).
-- A `Form`, `Buttons` group, or standalone `Button` (not `@OpenUrl`) is a **control**. Clicking/editing stages the answer in the page's floating composer; when the person clicks **Send**, their staged answers (plus any note they typed) are prefixed with `[herdr-inbox dashboard]` and pasted into your terminal without pressing Enter, jumping them to you to review and submit. Answered controls stay `sent` until you patch their statement.
+- A `Form`, `Buttons` group, standalone `Button` / `IconButton` (not `@OpenUrl`), or `EditableTable` is a **control**. Clicking/editing stages the answer in the page's floating composer; when the person clicks **Send**, their staged answers (plus any note they typed) are prefixed with `[herdr-inbox dashboard: $PAGE_DIR]` and pasted into your terminal without pressing Enter (or copied to clipboard in standalone mode). Answered controls stay `sent` until you patch their statement.
 
 ## Core components
 
@@ -47,7 +49,7 @@ b2 = Button("Hold off", @ToAssistant("Hold off"), "secondary")
 
 ## Additional components & live queries (read only when needed)
 
-Paths are relative to `${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/herdr-inbox/`:
+Paths are relative to this `SKILL.md`'s directory (`${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/herdr-inbox/` in Herdr, or `mods/herdr-inbox/` in the repo):
 
 | Reference file | When to read |
 |---|---|

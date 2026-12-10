@@ -29,7 +29,7 @@ Other agent-question inboxes give you a fixed notification feed or text prompt q
    ```
 3. Open it from Herdr's command palette (`Ctrl+Shift+P` → **"Inbox: open this space's pages"**) on the default `main` layout, or add the optional sidebar block + pane hover button to `herdr-file-viewer`'s `dock-main` layout (see [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md)).
 4. Give your coding agent [examples/herdr-inbox/SKILL.md](examples/herdr-inbox/SKILL.md) — a minimal skill that checks for `HC_TERMINAL_ID` + `mods/herdr-inbox/SKILL.md`, reads the generated OpenUI system prompt, and tells the agent to maintain a live dashboard of current state and questions for you.
-5. *(Optional)* Customize which OpenUI component groups, individual components, or live `Query` tools agents can use in [mods/herdr-inbox/config.json](mods/herdr-inbox/config.json), then run `npm run manual` to regenerate `mods/herdr-inbox/SKILL.md`.
+5. *(Optional)* Customize which OpenUI component groups, individual components, or live `Query` tools agents can use in [mods/herdr-inbox/config.json](mods/herdr-inbox/config.json), then run `npm run skill` to regenerate `mods/herdr-inbox/SKILL.md` and `reference/*.md`.
 
 ## Standalone fallback (no Herdr)
 

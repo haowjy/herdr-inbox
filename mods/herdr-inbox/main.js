@@ -639,7 +639,7 @@ export default class HerdrInbox extends View {
           div()
             .text_size(TYPE.sm)
             .text_color(t.muted)
-            .child(TextView.markdown(`empty-path-${pageId || "none"}`, `Manual: \`${manualPath}\``).selectable(true))
+            .child(TextView.markdown(`empty-path-${pageId || "none"}`, `Skill: \`${manualPath}\``).selectable(true))
         )
         .child(
           div()
