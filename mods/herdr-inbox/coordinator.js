@@ -430,6 +430,8 @@ class InboxCoordinator {
     this.hasSyncedRemotes = false;
     // "${machine|'local'}:${src}" -> relative appHome asset path | "loading" | "error"
     this.imageCache = new Map();
+    // relative appHome asset path -> { w, h }
+    this.imageDims = new Map();
     // Whether the optional `viewer` mod is installed locally (for remote HTML / localhost tunneling)
     this.hasViewerMod = false;
   }
@@ -1762,6 +1764,8 @@ class InboxCoordinator {
         await fs.mkdir(`${appHome()}/data/image-cache`, { recursive: true });
         if (!machine) {
           const bytes = await fs.readFile(path);
+          const dims = parseImageDimensions(bytes);
+          if (dims) this.imageDims.set(relPath, dims);
           const tmp = `${destPath}.tmp-${Date.now()}`;
           await fs.writeFile(tmp, bytes);
           await safeRename(tmp, destPath);
@@ -1791,6 +1795,8 @@ class InboxCoordinator {
             if (o < out.length) out[o++] = (triple >> 8) & 255;
             if (o < out.length) out[o++] = triple & 255;
           }
+          const dims = parseImageDimensions(out);
+          if (dims) this.imageDims.set(relPath, dims);
           const tmp = `${destPath}.tmp-${Date.now()}`;
           await fs.writeFile(tmp, out);
           await safeRename(tmp, destPath);
@@ -1840,6 +1846,43 @@ class InboxCoordinator {
       });
     }
   }
+
+  getImageDimensions(relPath) {
+    return relPath ? this.imageDims.get(relPath) ?? null : null;
+  }
+}
+
+function parseImageDimensions(bytes) {
+  if (!bytes || bytes.length < 24) return null;
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const d = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  // PNG
+  if (b[0] === 137 && b[1] === 80 && b[2] === 78 && b[3] === 71) {
+    return { w: d.getUint32(16), h: d.getUint32(20) };
+  }
+  // GIF
+  if (b[0] === 71 && b[1] === 73 && b[2] === 70) {
+    return { w: d.getUint16(6, true), h: d.getUint16(8, true) };
+  }
+  // JPEG
+  if (b[0] === 255 && b[1] === 216) {
+    let i = 2;
+    while (i + 3 < b.length) {
+      if (b[i++] !== 255) break;
+      while (b[i] === 255) i++;
+      const m = b[i++];
+      if (m === 0xd9 || m === 0xda) break;
+      if (m === 1 || (m >= 0xd0 && m <= 0xd7)) continue;
+      if (i + 2 > b.length) break;
+      const len = d.getUint16(i);
+      if (len < 2 || i + len > b.length) break;
+      if (len >= 7 && m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
+        return { w: d.getUint16(i + 5), h: d.getUint16(i + 3) };
+      }
+      i += len;
+    }
+  }
+  return null;
 }
 
 export const coordinator = new InboxCoordinator();

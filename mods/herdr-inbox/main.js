@@ -218,7 +218,9 @@ export default class HerdrInbox extends View {
     const mode = p.mode ?? (p.page ? "page" : "window");
     if (mode === "sidebar") return this.renderSidebar();
     if (mode === "menu") return this.renderContextMenu(p.page, p.overlay);
-    if (mode === "image") return this.renderImageLightbox(p.src, p.alt, p.overlay);
+    if (mode === "image") {
+      return this.renderImageLightbox(p.src, p.alt, p.overlay, p.w ?? null, p.h ?? null);
+    }
     if (mode === "page") {
       const resolvedPage = coordinator.resolvePageId(p.page, {
         popout: Boolean(p.popout),
@@ -233,12 +235,51 @@ export default class HerdrInbox extends View {
     return this.renderWindow();
   }
 
-  renderImageLightbox(src, alt, overlayId) {
+  renderImageLightbox(src, alt, overlayId, imgW = null, imgH = null) {
     const t = theme();
     const title = String(alt ?? "").trim() || "Image preview";
+    const dims = (imgW && imgH ? { w: imgW, h: imgH } : coordinator.getImageDimensions(src)) ?? null;
+    const size = this.lbSize ?? null;
+    const fitScale = () => {
+      if (!size || !dims) return 1;
+      return Math.min((size.width - 32) / dims.w, (size.height - 32) / dims.h, 2);
+    };
+    const scale = this.lbScale ?? fitScale();
+    if (size && dims && this.lbScale == null) {
+      this.lbX = (size.width - dims.w * scale) / 2;
+      this.lbY = (size.height - dims.h * scale) / 2;
+    }
+    const zoomBy = (factor, at, cx) => {
+      if (!size || !dims) return;
+      const old = this.lbScale ?? fitScale();
+      const next = Math.min(8, Math.max(0.15, old * factor));
+      const c = at ?? { x: size.width / 2, y: size.height / 2 };
+      if (this.lbScale == null) {
+        this.lbX = (size.width - dims.w * old) / 2;
+        this.lbY = (size.height - dims.h * old) / 2;
+      }
+      this.lbX = c.x - (c.x - (this.lbX ?? 0)) * (next / old);
+      this.lbY = c.y - (c.y - (this.lbY ?? 0)) * (next / old);
+      this.lbScale = next;
+      cx.notify();
+    };
+    const btn = (id, label, onClick) =>
+      div()
+        .id(id)
+        .px(7)
+        .py(3)
+        .rounded(RADIUS.sm)
+        .bg(t.raised)
+        .hover((s) => s.bg(t.hover))
+        .text_size(TYPE.xs)
+        .text_color(t.foreground)
+        .cursor_pointer()
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click(onClick)
+        .child(label);
+
     return div()
-      .w(960)
-      .h(680)
+      .size_full()
       .bg(t.surface)
       .border_1()
       .border_color(t.border)
@@ -249,7 +290,7 @@ export default class HerdrInbox extends View {
       .child(
         div()
           .h(38)
-          .px(14)
+          .px(12)
           .flex_none()
           .bg(t.chrome)
           .border_b_1()
@@ -257,8 +298,7 @@ export default class HerdrInbox extends View {
           .flex()
           .flex_row()
           .items_center()
-          .justify_between()
-          .gap(10)
+          .gap(6)
           .child(
             div()
               .min_w(0)
@@ -268,6 +308,25 @@ export default class HerdrInbox extends View {
               .text_color(t.foreground)
               .truncate()
               .child(title)
+          )
+          .when(Boolean(dims), (el) =>
+            el
+              .child(btn("lb-out", "−", (_e, cx) => zoomBy(1 / 1.25, null, cx)))
+              .child(
+                div()
+                  .w(42)
+                  .text_center()
+                  .text_size(TYPE.xs)
+                  .text_color(t.muted)
+                  .child(`${Math.round(scale * 100)}%`)
+              )
+              .child(btn("lb-in", "+", (_e, cx) => zoomBy(1.25, null, cx)))
+              .child(
+                btn("lb-fit", "Fit", (_e, cx) => {
+                  this.lbScale = null;
+                  cx.notify();
+                })
+              )
           )
           .child(
             div()
@@ -287,17 +346,56 @@ export default class HerdrInbox extends View {
       )
       .child(
         div()
+          .id("lb-canvas")
           .flex_1()
           .min_h(0)
-          .p(14)
+          .relative()
+          .overflow_hidden()
           .bg(t.canvas || t.background)
-          .flex()
-          .items_center()
-          .justify_center()
+          .on_size_change((s, cx) => {
+            this.lbSize = s;
+            cx.notify();
+          })
+          .on_mouse_down("left", (e, cx) => {
+            if (!dims) return;
+            cx.stop_propagation();
+            this.lbDrag = { x: e.position.x - (this.lbX ?? 0), y: e.position.y - (this.lbY ?? 0) };
+            cx.notify();
+          })
+          .on_mouse_up("left", (_e, cx) => {
+            this.lbDrag = null;
+            cx.notify();
+          })
+          .on_mouse_move((e, cx) => {
+            if (!this.lbDrag) return;
+            if (this.lbScale == null) this.lbScale = scale;
+            this.lbX = e.position.x - this.lbDrag.x;
+            this.lbY = e.position.y - this.lbDrag.y;
+            cx.notify();
+          })
+          .on_scroll_wheel((e, cx) => {
+            if (!dims) return;
+            if (e.modifiers.platform || e.modifiers.control) {
+              zoomBy(Math.exp(-e.delta.y / 300), e.local_position, cx);
+              return;
+            }
+            if (this.lbScale == null) this.lbScale = scale;
+            this.lbX = (this.lbX ?? 0) + e.delta.x;
+            this.lbY = (this.lbY ?? 0) + e.delta.y;
+            cx.notify();
+          })
+          .on_pinch((e, cx) => zoomBy(1 + e.delta, e.local_position, cx))
           .child(
-            src
-              ? image(src).w_full().h_full()
-              : div().text_size(TYPE.sm).text_color(t.muted).child("Image unavailable.")
+            !src
+              ? div().size_full().flex().items_center().justify_center().text_size(TYPE.sm).text_color(t.muted).child("Image unavailable.")
+              : dims && size
+                ? image(src)
+                    .absolute()
+                    .left(this.lbX ?? 0)
+                    .top(this.lbY ?? 0)
+                    .w(dims.w * scale)
+                    .h(dims.h * scale)
+                : div().size_full().p(16).flex().items_center().justify_center().child(image(src).size_full())
           )
       );
   }
@@ -680,13 +778,17 @@ export default class HerdrInbox extends View {
               compact: true,
               idPrefix: `preview-${page.pageId}`,
               resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src, this.renderCx),
-        onImageClick: (src, alt) =>
+        onImageClick: (src, alt) => {
+          const dims = coordinator.getImageDimensions(src);
           openOverlay({
             mod: "herdr-inbox",
             kind: "dialog",
+            width: 0.88,
+            height: 0.88,
             key: "herdr-inbox-image-lightbox",
-            props: { mode: "image", src, alt },
-          }),
+            props: { mode: "image", src, alt, w: dims?.w ?? null, h: dims?.h ?? null },
+          });
+        },
             })
           )
       );
@@ -1049,13 +1151,17 @@ export default class HerdrInbox extends View {
         compact: false,
         idPrefix: `full-${page.pageId}`,
         resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src, this.renderCx),
-        onImageClick: (src, alt) =>
+        onImageClick: (src, alt) => {
+          const dims = coordinator.getImageDimensions(src);
           openOverlay({
             mod: "herdr-inbox",
             kind: "dialog",
+            width: 0.88,
+            height: 0.88,
             key: "herdr-inbox-image-lightbox",
-            props: { mode: "image", src, alt },
-          }),
+            props: { mode: "image", src, alt, w: dims?.w ?? null, h: dims?.h ?? null },
+          });
+        },
         onOpenUrl: (url) => coordinator.openUrl(page, url),
         getTextState: (formKey, fieldName, spec) =>
           this.getViewFieldState(page.pageId, formKey, fieldName, spec),
