@@ -54,21 +54,7 @@ npx skills add haowjy/herdr-inbox
 
 ## Standalone fallback (no Herdr)
 
-Run the zero-dependency local web server against the same `.oui` patch format:
-
-```sh
-npm run serve   # watches ~/.herdr-inbox/pages on http://127.0.0.1:4173
-```
-
-To test it immediately, drop a patch file into `~/.herdr-inbox/pages/demo/patches/1733789123456-hello.oui`:
-
-```text
-root = Stack([hdr, card1])
-hdr = CardHeader("Demo dashboard", "1 decision waiting")
-card1 = Card([TextContent("Ready to ship?"), Buttons([Button("Ship it", @ToAssistant("Ship it"), "primary")])])
-```
-
-Open `http://127.0.0.1:4173` — it merges and validates patches with `@openuidev/lang-core`, live-reloads over SSE, renders a core component subset (unknown components show `[Name]`), and gives you a **Copy answers** bar that copies `[herdr-inbox dashboard: <pageDir>]` answers for any terminal agent.
+You don't need Herdr to use this: just install the skill (`npx skills add haowjy/herdr-inbox`). When `HC_TERMINAL_ID` isn't set, the skill tells your coding agent to write the same `.oui` patches under `~/.herdr-inbox/pages` and launch the included zero-dependency local web server (`npm run serve` / `herdr-inbox`, default `http://127.0.0.1:4173`) to render live dashboards in your browser and copy `[herdr-inbox dashboard: <pageDir>]` answers back into your terminal.
 
 ## How it works
 

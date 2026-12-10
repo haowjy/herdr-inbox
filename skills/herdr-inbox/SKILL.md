@@ -22,7 +22,7 @@ Only read the reference files `PROMPT.md`'s index table points to when you need 
 - **Standalone fallback (`HC_TERMINAL_ID` unset):**
   Pick one stable slug for this session (e.g. `api-refactor`) and reuse it:
   `PAGE_DIR="${HERDR_INBOX_DIR:-$HOME/.herdr-inbox/pages}/<session-name>"`
-  Tell the user to run `npm run serve` from the `herdr-inbox` repo root to open the live browser dashboard and copy answers back into your terminal.
+  Launch the local web server in the background (`npm run serve` from a `herdr-inbox` checkout, or `npx -y github:haowjy/herdr-inbox`) and give the user `http://127.0.0.1:4173` so they can view the live dashboard in a browser and copy answers back into your terminal.
 
 Inside `$PAGE_DIR/`:
 - **Write patches:** `$PAGE_DIR/patches/<unix-ms>-<word>.oui` — e.g. `1733789123456-status.oui` (`<word>` is a short lowercase label). **Always create a new file**; applied patches are deleted immediately.
