@@ -1,4 +1,4 @@
-# herdr-inbox Reference — KPI & Rich Card Blocks
+# OpenUI Lang Reference — KPI & Rich Card Blocks
 
 > Generated via `@openuidev/lang-core` (17 components).
 

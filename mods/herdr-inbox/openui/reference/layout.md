@@ -1,20 +1,6 @@
-# herdr-inbox Reference — Layout Containers, Overlays & Live Queries
+# OpenUI Lang Reference — Layout Containers & Overlays
 
-> Generated via `@openuidev/lang-core` (7 components + 2 live Query tools).
-
-## Live read-only `Query` tools
-
-Interval is in seconds (clamped >= 5s; paused when hidden; off when ended).
-
-| Tool | Args | Returns |
-|---|---|---|
-| `git_status` | `{}` | `{ branch, ahead, behind, modified, untracked, staged }` |
-| `git_diff_stat` | `{ ref?: string }` (default `HEAD`) | `{ files: [{ file, added, removed }], totalAdded, totalRemoved }` |
-
-```
-diff = Query("git_diff_stat", {}, { files: [] }, 5)
-tbl = Table([Col("File", diff.files.file), Col("+", diff.files.added, "number"), Col("-", diff.files.removed, "number")])
-```
+> Generated via `@openuidev/lang-core` (7 components).
 
 ## Component Signatures
 

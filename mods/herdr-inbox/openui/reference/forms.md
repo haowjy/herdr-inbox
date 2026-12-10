@@ -1,4 +1,4 @@
-# herdr-inbox Reference — Forms & Interactive Controls
+# OpenUI Lang Reference — Forms & Interactive Controls
 
 > Generated via `@openuidev/lang-core` (20 components).
 

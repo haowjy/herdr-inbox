@@ -28,8 +28,8 @@ Other agent-question inboxes give you a fixed notification feed or text prompt q
    herdr-app check ~/.config/herdr-app/mods/herdr-inbox
    ```
 3. Open it from Herdr's command palette (`Ctrl+Shift+P` → **"Inbox: open this space's pages"**) on the default `main` layout, or add the optional sidebar block + pane hover button to `herdr-file-viewer`'s `dock-main` layout (see [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md)).
-4. Give your coding agent [examples/herdr-inbox/SKILL.md](examples/herdr-inbox/SKILL.md) — a minimal skill that checks for `HC_TERMINAL_ID` + `mods/herdr-inbox/SKILL.md`, reads the generated OpenUI system prompt, and tells the agent to maintain a live dashboard of current state and questions for you.
-5. *(Optional)* Customize which OpenUI component groups, individual components, or live `Query` tools agents can use in [mods/herdr-inbox/config.json](mods/herdr-inbox/config.json), then run `npm run skill` to regenerate `mods/herdr-inbox/SKILL.md` and `reference/*.md`.
+4. Install the bundled agent skill [skills/herdr-inbox/SKILL.md](skills/herdr-inbox/SKILL.md) (via `npx skills add <owner/repo>` or `meridian mars add`) — a hand-written skill that teaches your agent the Herdr/standalone patch contract and points to the mod's generated progressive OpenUI Lang prompt (`mods/herdr-inbox/openui/PROMPT.md` + `reference/*.md`).
+5. *(Optional)* Customize which OpenUI components or live `Query` tools agents can use in [mods/herdr-inbox/config.json](mods/herdr-inbox/config.json), then run `npm run prompt` to regenerate `mods/herdr-inbox/openui/PROMPT.md` and `openui/reference/*.md`.
 
 ## Standalone fallback (no Herdr)
 
@@ -75,7 +75,7 @@ Under `${HERDR_APP_HOME:-~/.config/herdr-app}/data/pages/<HC_TERMINAL_ID>/`:
 
 ```sh
 npm install
-npm run build   # bundles mods/herdr-inbox/lang-core.js and generates mods/herdr-inbox/SKILL.md
+npm run build   # bundles lang-core.js, syncs openui-herdr-js, and generates openui/PROMPT.md + reference/*.md
 ```
 
 Run headless checks and private sandbox tests (never touches `~/.config/herdr-app`):

@@ -1,4 +1,4 @@
-# herdr-inbox Reference — Data, Tables, Media, Steps & Code
+# OpenUI Lang Reference — Data, Tables, Media, Steps & Code
 
 > Generated via `@openuidev/lang-core` (17 components).
 

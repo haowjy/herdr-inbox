@@ -19,7 +19,8 @@ A Herdr mod that renders live, agent-designed OpenUI Lang dashboards inside Herd
 
 ## Built from
 
-- **Mod folder:** `mods/herdr-inbox/` (`mod.json`, `main.js`, `coordinator.js`, `core.js`, `renderer.js`, `library.js`, `ui-tokens.js`, `lang-core.js`, `config.json`, `SKILL.md`, `reference/*.md`, `icons/*.svg`). Ships no layout of its own.
+- **Mod folder:** `mods/herdr-inbox/` (`mod.json`, `main.js`, `coordinator.js`, `core.js`, `openui-herdr-js/*.js`, `lang-core.js`, `config.json`, `openui/PROMPT.md`, `openui/reference/*.md`, `icons/*.svg`). Ships no layout of its own.
+- **Installable agent skill:** `skills/herdr-inbox/SKILL.md` (discoverable via `npx skills add` or `meridian mars add`).
 - **Props roles:** `{ mode: "sidebar" }`, `{ mode: "page", page: "<pageId>", split?: true, popout?: true }`, `{ mode: "menu", page: "<pageId>" }`, or no mode (floating window overlay).
 - **Herdr APIs:** `appHome`, `checking`, `exec`, `hc`, `machines`, `panes`, `props`, `readTextFile`, `run`, `spaces`, `terminals`, `theme`, `watchFolder`, `window`, `closeOverlay`, `fs/promises`, plus `gpui-base` (`InputState`, `Input`, `TextareaState`, `Textarea`, `TextView`).
 - **Bundled runtime:** `@openuidev/lang-core@1.3.0` + `zod@4.4.3` bundled to `lang-core.js` with a per-view `setInterval`/`clearInterval` adapter bound to `cx.timer.every`.

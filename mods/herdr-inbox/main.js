@@ -618,8 +618,8 @@ export default class HerdrInbox extends View {
     const overlayId = viewOpts.overlay ?? null;
 
     if (!page) {
-      const manualPath = `${appHome()}/mods/herdr-inbox/SKILL.md`;
-      const promptText = `Read ${manualPath} and keep a herdr-inbox page up to date with the current state, pending/open decisions, and your recommendations.`;
+      const promptPath = `${appHome()}/mods/herdr-inbox/openui/PROMPT.md`;
+      const promptText = `Use the herdr-inbox skill (and read ${promptPath} for OpenUI Lang syntax) to keep a herdr-inbox page up to date with the current state, pending/open decisions, and your recommendations.`;
       return div()
         .flex()
         .flex_col()
@@ -639,7 +639,7 @@ export default class HerdrInbox extends View {
           div()
             .text_size(TYPE.sm)
             .text_color(t.muted)
-            .child(TextView.markdown(`empty-path-${pageId || "none"}`, `Skill: \`${manualPath}\``).selectable(true))
+            .child(TextView.markdown(`empty-path-${pageId || "none"}`, `OpenUI prompt: \`${promptPath}\``).selectable(true))
         )
         .child(
           div()

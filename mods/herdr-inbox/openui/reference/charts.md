@@ -1,4 +1,4 @@
-# herdr-inbox Reference — Charts
+# OpenUI Lang Reference — Charts
 
 > Generated via `@openuidev/lang-core` (13 components).
 
