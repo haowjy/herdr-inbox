@@ -102,8 +102,8 @@ export default class HerdrInbox extends View {
     this.selectedPageId = null;
     this.scope = "this"; // "this" | "all" in floating window
     this.expandedEarlier = new Set();
-    this.popoutW = 920;
-    this.popoutH = 660;
+    this.popoutW = 940;
+    this.popoutH = 640;
     this.resizeDrag = null;
     // View-owned GPUI text editors (both composer and Form inputs) so closing
     // another view never releases an entity this view still renders.
@@ -1115,7 +1115,7 @@ export default class HerdrInbox extends View {
           .text_size(TYPE.xs)
           .text_color(t.working)
           .child(
-            `Idle for ${formatDuration(idleMs)} — Send will paste into this session with an idle note.`
+            `Idle for ${formatDuration(idleMs)} — review before sending.`
           )
       );
     }

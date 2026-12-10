@@ -1423,7 +1423,8 @@ class InboxCoordinator {
     openOverlay({
       mod: "herdr-inbox",
       kind: "window",
-      key: "herdr-inbox-window",
+      key: "herdr-inbox",
+      keep: true,
       props: { mode: "window", page: pageId },
     });
   }
