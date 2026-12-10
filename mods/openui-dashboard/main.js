@@ -13,7 +13,8 @@ function appIcon(program, size, t) {
 }
 
 function modIcon(name, size, color) {
-  return svg(`mods/openui-dashboard/icons/${name}.svg`).size(size).flex_none().text_color(color);
+  const el = svg(`mods/openui-dashboard/icons/${name}.svg`).size(size).flex_none();
+  return color ? el.text_color(color) : el;
 }
 
 function statusMark(status, ended, t) {
@@ -584,87 +585,87 @@ export default class HerdrInbox extends View {
     const header = div()
       .id("inbox-sidebar-header")
       .h(SIDEBAR_HEADER_PX)
+      .w_full()
+      .flex_none()
       .flex()
       .flex_row()
       .items_center()
-      .justify_between()
-      .px(12)
-      .gap(6)
+      .px(8)
+      .gap(4)
+      .text_size(12)
+      .bg(t.chrome)
+      .text_color(t.foreground)
       .when(canCollapse, (el) =>
         el
           .cursor_pointer()
           .hover((s) => s.bg(t.hover))
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click(() => toggleSidebarCollapse())
       )
       .child(
         div()
+          .flex_1()
+          .min_w(0)
           .flex()
           .flex_row()
           .items_center()
           .gap(6)
-          .child(div().text_size(TYPE.sm).font_medium().text_color(t.muted).child("Inbox"))
+          .child(div().font_medium().text_color(t.foreground).child("Inbox"))
           .when(totalPages > 0, (el) =>
-            el.child(div().text_size(TYPE.xs).text_color(t.dim).child(String(totalPages)))
+            el.child(div().text_color(t.dim).child(String(totalPages)))
           )
+      )
+      .when(totalWaiting > 0, (el) =>
+        el.child(
+          div()
+            .h(18)
+            .px(6)
+            .flex_none()
+            .flex()
+            .items_center()
+            .rounded(RADIUS.sm)
+            .bg(t.accent + "26")
+            .text_size(TYPE.xs)
+            .font_semibold()
+            .text_color(t.accent)
+            .child(`${totalWaiting} waiting`)
+        )
       )
       .child(
         div()
+          .id("inbox-sidebar-popout")
+          .size(26)
+          .flex_none()
+          .rounded(6)
           .flex()
-          .flex_row()
           .items_center()
-          .gap(4)
-          .when(totalWaiting > 0, (el) =>
-            el.child(
-              div()
-                .h(18)
-                .px(6)
-                .flex()
-                .items_center()
-                .rounded(RADIUS.sm)
-                .bg(t.accent + "26")
-                .text_size(TYPE.xs)
-                .font_semibold()
-                .text_color(t.accent)
-                .child(`${totalWaiting} waiting`)
-            )
-          )
-          .child(
-            div()
-              .id("inbox-sidebar-popout")
-              .w(22)
-              .h(22)
-              .rounded(RADIUS.sm)
-              .flex()
-              .items_center()
-              .justify_center()
-              .cursor_pointer()
-              .tooltip("Open floating dashboard window")
-              .hover((s) => s.bg(t.hover))
-              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-              .on_click((_e, cx) => {
-                cx.stop_propagation();
-                openOverlay({
-                  mod: "openui-dashboard",
-                  kind: "window",
-                  key: "openui-dashboard",
-                  keep: true,
-                  props: { mode: "window" },
-                });
-              })
-              .child(modIcon("popout", 14, t.muted))
-          )
-          .when(canCollapse, (el) =>
-            el.child(
-              div()
-                .w(18)
-                .h(22)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(modIcon(isCollapsed ? "chevron-right" : "chevron-down", 14, t.muted))
-            )
-          )
+          .justify_center()
+          .cursor_pointer()
+          .tooltip("Open floating dashboard window")
+          .text_color(t.muted)
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            openOverlay({
+              mod: "openui-dashboard",
+              kind: "window",
+              key: "openui-dashboard",
+              keep: true,
+              props: { mode: "window" },
+            });
+          })
+          .child(modIcon("popout", 15))
+      )
+      .when(canCollapse, (el) =>
+        el.child(
+          div()
+            .size(26)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(t.muted)
+            .child(modIcon(isCollapsed ? "chevron-right" : "chevron-down", 15))
+        )
       );
 
     return div()
