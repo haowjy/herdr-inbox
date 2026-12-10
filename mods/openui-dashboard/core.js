@@ -62,26 +62,23 @@ export function splitStatementSources(source) {
   return map;
 }
 
+export function isOpenUrlAction(node) {
+  return extractButtonAction(node).kind === "open_url";
+}
+
 export function isOpenUrlButton(node) {
   return (
     (node?.typeName === "Button" || node?.typeName === "IconButton") &&
-    extractButtonAction(node).kind === "open_url"
+    isOpenUrlAction(node)
   );
 }
 
-function hasPartialNode(node) {
-  if (!node || typeof node !== "object") return false;
-  if (node.partial === true) return true;
-  if (Array.isArray(node)) {
-    for (const item of node) {
-      if (hasPartialNode(item)) return true;
-    }
-    return false;
-  }
-  for (const val of Object.values(node)) {
-    if (val && typeof val === "object" && hasPartialNode(val)) return true;
-  }
-  return false;
+export function parseDashboardLink(rawUrl) {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed.startsWith("dashboard://")) return null;
+  const target = trimmed.slice("dashboard://".length).replace(/^\/+|\/+$/g, "");
+  return target || null;
 }
 
 const ACTION_BLOCK_TYPES = new Set([
@@ -93,13 +90,28 @@ const ACTION_BLOCK_TYPES = new Set([
   "VisualCardBlock",
 ]);
 
-function controlSignature(node, fallback) {
-  if (!node || typeof node !== "object") return fallback;
-  try {
-    return fnv1a(JSON.stringify(node, (k, v) => (k === "_ctrlKey" ? undefined : v)));
-  } catch {
-    return fallback;
+function transitiveStmtHash(rootStmt, stmtSources, fallback) {
+  const startSrc = stmtSources.get(rootStmt);
+  if (!startSrc) return fallback;
+  const seen = new Set();
+  const parts = [];
+  const queue = [rootStmt];
+  while (queue.length > 0) {
+    const name = queue.shift();
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const src = stmtSources.get(name);
+    if (!src) continue;
+    // Skip Query statements so live query definitions don't destabilize control keys.
+    if (/^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*Query\s*\(/.test(src)) continue;
+    parts.push(src);
+    const rhs = src.slice(src.indexOf("=") + 1);
+    const refs = rhs.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g) ?? [];
+    for (const ref of refs) {
+      if (!seen.has(ref) && stmtSources.has(ref)) queue.push(ref);
+    }
   }
+  return fnv1a(parts.join("\n"));
 }
 
 // Walk the parsed AST to assign deterministic control keys (`stmt#place@hash`)
@@ -108,18 +120,23 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
   const stmtSources = splitStatementSources(sourceText);
   const stmtHashes = new Map();
   for (const [name, src] of stmtSources) stmtHashes.set(name, fnv1a(src));
+  const controlHashes = new Map();
 
   const controls = [];
   const nodeToControlKey = new WeakMap();
   const formMeta = new Map(); // formKey -> { label, message, defaults: Map }
   const perStmtCount = new Map();
 
-  function nextKey(stmtId, node) {
+  function nextKey(stmtId) {
     const stmt = stmtId || "root";
     const place = perStmtCount.get(stmt) ?? 0;
     perStmtCount.set(stmt, place + 1);
-    const baseHash = stmtHashes.get(stmt) ?? fnv1a(sourceText || "");
-    const hash = node ? controlSignature(node, baseHash) : baseHash;
+    let hash = controlHashes.get(stmt);
+    if (!hash) {
+      const baseHash = stmtHashes.get(stmt) ?? fnv1a(sourceText || "");
+      hash = transitiveStmtHash(stmt, stmtSources, baseHash);
+      controlHashes.set(stmt, hash);
+    }
     return { key: `${stmt}#${place}@${hash}`, statement: stmt, place, hash };
   }
 
@@ -271,8 +288,8 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
 
     if (ACTION_BLOCK_TYPES.has(node.typeName)) {
       const act = node.props?.action;
-      if (act && typeof act === "object" && act.type !== "open_url") {
-        const ctrl = { ...nextKey(stmt, node), kind: "action" };
+      if (act && typeof act === "object" && !isOpenUrlAction(node)) {
+        const ctrl = { ...nextKey(stmt), kind: "action" };
         controls.push(ctrl);
         nodeToControlKey.set(node, ctrl.key);
         if (annotate) node._ctrlKey = ctrl.key;
@@ -330,7 +347,7 @@ export function buildErrorReport(patchName, parsed, componentSignatures = {}) {
       "  Declare referenced names in the patch (parent before child), or remove them from their parent."
     );
   }
-  if (parsed?.meta?.incomplete || hasPartialNode(parsed?.root)) {
+  if (parsed?.meta?.incomplete) {
     lines.push("- Incomplete or truncated OpenUI statement (unclosed string, bracket, or parenthesis).");
   }
   return lines.join("\n") + "\n";
@@ -344,7 +361,7 @@ export function tryMergeAndParse(ui, parser, currentSource, patchText) {
     const parsed = parser.parse(merged);
     const errs = parsed?.meta?.errors ?? [];
     const unresolved = parsed?.meta?.unresolved ?? [];
-    const partial = Boolean(parsed?.meta?.incomplete || hasPartialNode(parsed?.root));
+    const partial = Boolean(parsed?.meta?.incomplete);
     if (parsed?.root && errs.length === 0 && unresolved.length === 0 && !partial) {
       return { ok: true, merged, parsed };
     }

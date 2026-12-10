@@ -13,11 +13,14 @@ export function extractButtonAction(node) {
     action.args[0].els[0]
   ) {
     action = action.args[0].els[0];
+  } else if (Array.isArray(action.steps) && action.steps[0] && typeof action.steps[0] === "object") {
+    action = action.steps[0];
   }
   const name = action.name ?? action.type ?? "";
   if (name === "OpenUrl" || name === "open_url") {
     const url = String(
-      action.mappedProps?.url?.v ??
+      action.url ??
+        action.mappedProps?.url?.v ??
         action.params?.url ??
         action.args?.[0]?.v ??
         ""
@@ -25,7 +28,8 @@ export function extractButtonAction(node) {
     return { kind: "open_url", label, url };
   }
   const message = String(
-    action.mappedProps?.message?.v ??
+    action.message ??
+      action.mappedProps?.message?.v ??
       action.params?.message ??
       action.args?.[0]?.v ??
       label

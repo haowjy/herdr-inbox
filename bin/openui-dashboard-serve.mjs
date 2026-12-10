@@ -213,7 +213,6 @@ class StandaloneStore {
     }
 
     const sentMap = parseAnswersJsonl(answersRaw);
-    const sentKeys = [...sentMap.keys()];
     const waitingCount = controls.filter((c) => !sentMap.has(c.key)).length;
 
     this.pages.set(pageId, {
@@ -226,7 +225,6 @@ class StandaloneStore {
       root: parsed?.root ?? null,
       controls,
       formMeta,
-      sentKeys,
       waitingCount,
       errorText,
       answersRaw,
@@ -475,7 +473,7 @@ const INDEX_HTML = `<!doctype html>
   </main>
 </div>
 <script type="module">
-import { buildFormPayload, extractButtonAction as extractBtn, formatAnswers, formatDuration } from "/core.js";
+import { buildFormPayload, extractButtonAction as extractBtn, formatAnswers, formatDuration, parseDashboardLink } from "/core.js";
 const PALETTE = ["#2563eb","#16a34a","#d97706","#dc2626","#7c3aed","#0891b2"];
 let data = { pages: [], pagesDir: "", manualPath: "" };
 let selectedId = null;
@@ -880,9 +878,9 @@ function renderNode(node, page, ctx = {}) {
     b.type = "button";
     b.onclick = () => {
       if (act.kind === "open_url") {
-        if (act.url?.startsWith("dashboard://")) {
-          const targetId = act.url.slice("dashboard://".length).replace(/^\\/+|\\/+$/g, "");
-          if (data.pages.some((p) => p.pageId === targetId)) { selectedId = targetId; render(); }
+        const dashTarget = parseDashboardLink(act.url);
+        if (dashTarget) {
+          if (data.pages.some((p) => p.pageId === dashTarget)) { selectedId = dashTarget; render(); }
           return;
         }
         if (/^https?:\\/\\//i.test(act.url)) window.open(act.url, "_blank", "noopener");
@@ -1215,7 +1213,7 @@ before writing patches, then exits.`);
         return;
       }
     }
-    const url = new URL(req.url || "/", `http://${opts.host}`);
+    const url = new URL(req.url || "/", "http://localhost");
     if (url.pathname === "/core.js") {
       res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" });
       res.end(coreSource);

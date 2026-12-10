@@ -42,8 +42,15 @@ const GIT_READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "di
 function parsePageId(pageId) {
   const s = String(pageId ?? "");
   const slash = s.indexOf("/");
-  if (slash === -1) return { machine: null, dirName: s };
-  return { machine: s.slice(0, slash), dirName: s.slice(slash + 1) };
+  const machine = slash === -1 ? null : s.slice(0, slash);
+  const dirName = slash === -1 ? s : s.slice(slash + 1);
+  // Sub-dashboards live at `<tid>--<subname>` and inherit their parent
+  // terminal's liveness, space, and Send target.
+  const sep = dirName.indexOf("--");
+  const baseTerminal = sep > 0 ? dirName.slice(0, sep) : dirName;
+  const subName = sep > 0 ? dirName.slice(sep + 2) : null;
+  const terminalAddr = machine ? `${machine}/${baseTerminal}` : baseTerminal;
+  return { machine, dirName, baseTerminal, subName, terminalAddr };
 }
 
 // Unified local + remote file IO via Herdr's host APIs (`on: null` runs locally).
@@ -322,7 +329,7 @@ function buildPageTools(getPage, config) {
   return out;
 }
 
-class InboxCoordinator {
+class DashboardCoordinator {
   constructor() {
     this.subscribers = new Set();
     this.waiters = new Set();
@@ -687,7 +694,8 @@ class InboxCoordinator {
       const pageId = `${machine}/${dirName}`;
       present.add(pageId);
       const existing = this.pages.get(pageId);
-      const live = liveTerms.get(pageId) ?? null;
+      const { terminalAddr } = parsePageId(pageId);
+      const live = liveTerms.get(terminalAddr) ?? null;
 
       // Fast path: unchanged remote files, no pending patches, and no meta.json
       // fields need updating -> refresh live terminal fields in memory (0 RPCs).
@@ -706,7 +714,7 @@ class InboxCoordinator {
         const needsStarted = Boolean(live && existing.started == null);
         let reusedId = false;
         if (live && existing.started != null) {
-          const liveStarted = await this.getCreatedMs(pageId);
+          const liveStarted = await this.getCreatedMs(terminalAddr);
           reusedId = liveStarted != null && liveStarted !== existing.started;
         }
         if (!endedChanged && !spaceChanged && !agentChanged && !needsStarted && !reusedId) {
@@ -853,7 +861,7 @@ class InboxCoordinator {
     io = LOCAL_IO,
     probeInfo = null
   ) {
-    const { dirName } = parsePageId(pageId);
+    const { dirName, baseTerminal, subName, terminalAddr } = parsePageId(pageId);
     const baseRoot = root ?? this.pagesRoot();
     const dir = `${baseRoot}/${dirName}`;
     const hasFile = (name) => !probeInfo || probeInfo.files.has(name);
@@ -873,13 +881,13 @@ class InboxCoordinator {
       } catch {}
     }
 
-    // Is this folder a current terminal folder (not already renamed aside as <tid>-<started>)?
-    const live = liveTerms.get(pageId) ?? null;
+    // Is this folder a current terminal folder (or `<tid>--<subname>` sub-dashboard)?
+    const live = liveTerms.get(terminalAddr) ?? null;
 
     // Terminal ID reuse guard: if a live terminal with this ID started at a
     // different created_ms than meta.started, rename the old folder aside.
     if (live && meta?.started != null) {
-      const liveStarted = await this.getCreatedMs(pageId);
+      const liveStarted = await this.getCreatedMs(terminalAddr);
       if (liveStarted != null && liveStarted !== meta.started) {
         const archivedDir = `${dirName}-${meta.started}`;
         meta.ended = true;
@@ -904,12 +912,12 @@ class InboxCoordinator {
     // Herdr on that machine and a remote Herdr viewing it never clash).
     let metaDirty = false;
     if (!meta) {
-      const started = live ? await this.getCreatedMs(pageId) : null;
+      const started = live ? await this.getCreatedMs(terminalAddr) : null;
       meta = {
-        terminal: dirName,
+        terminal: baseTerminal,
         space: unqualifySpace(live?.space ?? null),
         space_name: live?.space_name ?? null,
-        agent: live?.agentName ?? dirName,
+        agent: subName ? `${live?.agentName ?? baseTerminal} · ${subName}` : (live?.agentName ?? dirName),
         started,
         ended: !live?.isLiveAgent,
         ended_at: live?.isLiveAgent ? null : Date.now(),
@@ -919,7 +927,7 @@ class InboxCoordinator {
     } else {
       if (live) {
         if (meta.started == null) {
-          const started = await this.getCreatedMs(pageId);
+          const started = await this.getCreatedMs(terminalAddr);
           if (started != null) {
             meta.started = started;
             metaDirty = true;
@@ -1499,7 +1507,7 @@ class InboxCoordinator {
 
     const sp = allSpaces.find((s) => s.id === targetSpace);
     const sameMachine = (sp?.machine ?? null) === (page.machine ?? null);
-    const { dirName } = parsePageId(pageId);
+    const { dirName, baseTerminal, subName, terminalAddr } = parsePageId(pageId);
     const localTabName = `Page: ${page.agent} (${dirName})`;
     const qualifiedTabName = `Page: ${page.agent} (${page.terminal})`;
     const tabName = sameMachine ? localTabName : qualifiedTabName;
@@ -1545,7 +1553,7 @@ class InboxCoordinator {
     if (agentPane) {
       run("tab.select", { id: agentPane.tab });
     }
-    const { dirName } = parsePageId(pageId);
+    const { dirName, baseTerminal, subName, terminalAddr } = parsePageId(pageId);
     const before = new Set(allPanes.map((p) => p.pane));
     run("pane.split", {
       pane: page.ownPane,
@@ -1801,4 +1809,4 @@ function parseImageDimensions(bytes) {
   return null;
 }
 
-export const coordinator = new InboxCoordinator();
+export const coordinator = new DashboardCoordinator();

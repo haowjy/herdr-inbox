@@ -2,7 +2,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { InputState, TextView, Textarea, TextareaState } from "gpui-base";
 import { appHome, checking, closeOverlay, focused, layout, openOverlay, props, run, spaces, theme } from "herdr";
 import { coordinator } from "./coordinator.js";
-import { formatDuration } from "./core.js";
+import { formatDuration, parseDashboardLink } from "./core.js";
 import { RADIUS, TYPE, renderOpenUI } from "./openui-herdr-js/index.js";
 
 function appIcon(program, size, t) {
@@ -185,12 +185,7 @@ export default class OpenUIDashboard extends View {
     });
     this.lastPropPage = initialMode === "window" ? initialPage ?? null : null;
     if (initialMode === "window" && initialPage) {
-      this.selectedPageId = initialPage;
-      const target = coordinator.pages.get(initialPage);
-      const activeSpace = focused()?.space ?? (spaces() ?? []).find((s) => s.active)?.id ?? null;
-      if (target?.space && activeSpace && target.space !== activeSpace) {
-        this.scope = "all";
-      }
+      this.selectInWindow(initialPage);
     }
     if (initialPage && !checking()) {
       this.createComposerState(initialPage);
@@ -219,6 +214,15 @@ export default class OpenUIDashboard extends View {
           taskCx.notify();
         }
       });
+    }
+  }
+
+  selectInWindow(pageId) {
+    this.selectedPageId = pageId;
+    const target = coordinator.pages.get(pageId);
+    const activeSpace = focused()?.space ?? (spaces() ?? []).find((s) => s.active)?.id ?? null;
+    if (target?.space && activeSpace && target.space !== activeSpace) {
+      this.scope = "all";
     }
   }
 
@@ -1201,18 +1205,14 @@ export default class OpenUIDashboard extends View {
         resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src, this.renderCx),
         onImageClick: openImageLightbox,
         onOpenUrl: (url) => {
-          if (typeof url === "string" && url.trim().startsWith("dashboard://")) {
-            const raw = url.trim().slice("dashboard://".length).replace(/^\/+|\/+$/g, "");
-            const targetId = coordinator.pages.has(raw)
-              ? raw
-              : page.machine && coordinator.pages.has(`${page.machine}/${raw}`)
-                ? `${page.machine}/${raw}`
-                : raw;
+          const dashTarget = parseDashboardLink(url);
+          if (dashTarget) {
+            const sameMachine = page.machine ? `${page.machine}/${dashTarget}` : null;
+            const targetId =
+              sameMachine && coordinator.pages.has(sameMachine) ? sameMachine : dashTarget;
+            if (!coordinator.pages.has(targetId)) return;
             if (inWindow) {
-              this.selectedPageId = targetId;
-              const target = coordinator.pages.get(targetId);
-              const activeSpace = focused()?.space ?? (spaces() ?? []).find((s) => s.active)?.id ?? null;
-              if (target?.space && activeSpace && target.space !== activeSpace) this.scope = "all";
+              this.selectInWindow(targetId);
               this.renderCx?.notify();
             } else {
               coordinator.openPageDefault(targetId, this.renderCx);
@@ -1524,11 +1524,7 @@ export default class OpenUIDashboard extends View {
     const propPage = coordinator.resolvePageId(p.page, { popout: true });
     if (propPage && propPage !== this.lastPropPage) {
       this.lastPropPage = propPage;
-      this.selectedPageId = propPage;
-      const target = coordinator.pages.get(propPage);
-      if (target?.space && activeSpace && target.space !== activeSpace) {
-        this.scope = "all";
-      }
+      this.selectInWindow(propPage);
     }
     const filterSpace = this.scope === "this" ? activeSpace : null;
     const groups = coordinator.getGroupedPages(filterSpace);

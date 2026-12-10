@@ -4,8 +4,6 @@
 
 ![openui-dashboard preview](preview.png)
 
-> If you also use Meridian: `meridian inbox` is for messages waiting on an agent session; `openui-dashboard` is for you — a living dashboard of what your agents are doing and what they need you to answer.
-
 ## Why
 
 When you run several coding agents in terminals, status and open decisions get buried in chat prose — *"Still waiting on X, plus your yes on Y and Z"* tacked onto the end of a long reply, forcing you to scroll back or ask *"wait, did we enable X?"*
@@ -54,7 +52,7 @@ mars add haowjy/openui-dashboard
 
 ## Standalone fallback (no Herdr)
 
-You don't need Herdr to use this: just install the skill (`npx skills add haowjy/openui-dashboard` or `mars add haowjy/openui-dashboard`). When `HC_TERMINAL_ID` isn't set, the skill tells your coding agent to write the same `.oui` patches under `~/.openui-dashboard/pages` and launch the included zero-dependency local web server (`npm run serve` / `openui-dashboard`, default `http://127.0.0.1:4173`) to render live dashboards in your browser and copy `[openui-dashboard: <pageDir>]` answers back into your terminal.
+You don't need Herdr to use this: just install the skill (`npx skills add haowjy/openui-dashboard` or `mars add haowjy/openui-dashboard`). When `HC_TERMINAL_ID` isn't set, the skill tells your coding agent to write the same `.oui` patches under `~/.openui-dashboard/pages` and launch the included local web server (`npm run serve` / `openui-dashboard`, default `http://127.0.0.1:4173`) to render live dashboards in your browser and copy `[openui-dashboard: <pageDir>]` answers back into your terminal.
 
 ## How it works
 

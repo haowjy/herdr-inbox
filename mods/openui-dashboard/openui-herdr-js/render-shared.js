@@ -80,7 +80,7 @@ export function urlOpener(url) {
   const u = url.trim();
   const handler = renderHooks.onOpenUrl;
   if (handler) {
-    return /^https?:\/\//i.test(u) || u.startsWith("/") || u.startsWith("file://")
+    return /^https?:\/\//i.test(u) || u.startsWith("/") || u.startsWith("file://") || u.startsWith("dashboard://")
       ? () => handler(u)
       : null;
   }
