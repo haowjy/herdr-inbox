@@ -474,7 +474,8 @@ function getFormMap(pageId, formKey) {
 }
 
 function formatStaged(pageId) {
-  return formatAnswers([...getStaged(pageId).values()], noteByPage.get(pageId) || "");
+  const pageDir = data.pagesDir ? data.pagesDir + "/" + pageId : "";
+  return formatAnswers([...getStaged(pageId).values()], noteByPage.get(pageId) || "", pageDir);
 }
 
 async function copyText(text) {

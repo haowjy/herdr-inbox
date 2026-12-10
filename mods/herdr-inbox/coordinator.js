@@ -984,7 +984,8 @@ class InboxCoordinator {
   formatStagedAnswers(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return "";
-    return formatAnswers([...page.staged.values()], page.composerNote);
+    const pageDir = `${this.pagesRoot()}/${page.pageId}`;
+    return formatAnswers([...page.staged.values()], page.composerNote, pageDir);
   }
 
   setComposerNote(pageId, text) {
@@ -1040,7 +1041,8 @@ class InboxCoordinator {
     if (!page) return;
     const items = [...page.staged.values()];
     const note = String(page.composerNote ?? "").trim();
-    const combinedText = formatAnswers(items, note);
+    const pageDir = `${this.pagesRoot()}/${page.pageId}`;
+    const combinedText = formatAnswers(items, note, pageDir);
     if (!combinedText) return;
 
     const res = await this.deliver(page, combinedText, cx);

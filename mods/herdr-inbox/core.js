@@ -369,11 +369,14 @@ export function buildFormPayload(meta, touchedMap, buttonLabel, buttonMessage) {
   return { label: buttonLabel || meta?.label || header, message: lines.join("\n") };
 }
 
-export function formatAnswers(items, note = "") {
+export function formatAnswers(items, note = "", pageDir = "") {
   const cleanNote = String(note ?? "").trim();
   const hasItems = Array.isArray(items) && items.length > 0;
   if (!hasItems && !cleanNote) return "";
-  const parts = ["[herdr-inbox dashboard]"];
+  const header = pageDir
+    ? `[herdr-inbox dashboard: ${pageDir}]`
+    : "[herdr-inbox dashboard]";
+  const parts = [header];
   if (hasItems) {
     const body =
       items.length === 1
