@@ -1,5 +1,5 @@
 import { View, div, image, svg } from "gpui-kit";
-import { TextView } from "gpui-base";
+import { TextView, Textarea } from "gpui-base";
 import { appHome, checking, closeOverlay, focused, props, spaces, theme } from "herdr";
 import { coordinator, formatDuration } from "./coordinator.js";
 import { renderOpenUIPage } from "./renderer.js";
@@ -651,101 +651,260 @@ export default class HerdrInbox extends View {
       .child(header)
       .child(content);
 
-    // Sticky batch bar when answers are staged (supports both Send and Copy fallback)
+    // Always-visible bottom composer dock (inspired by meridian-flow's Composer):
+    // attached staged-answers strip on top, rounded composer card with Textarea
+    // (Enter inserts newline, never auto-sends) + always-visible expand/collapse
+    // button, and bottom action row (Clear, Copy, Send -> paste no-Enter + focus).
+    const noteText = String(page.composerNote ?? "").trim();
+    const hasContent = stagedCount > 0 || noteText.length > 0;
+    const canSend = !page.ended && page.isLiveAgent && page.status !== "blocked";
+    const expanded = Boolean(page.composerExpanded);
+
+    const composerDock = div()
+      .flex()
+      .flex_col()
+      .px(14)
+      .pt(8)
+      .pb(10)
+      .bg(t.background)
+      .border_t_1()
+      .border_color(t.border);
+
+    // Attached strip for staged dashboard answers (meridian-flow `attached` pattern)
     if (stagedCount > 0) {
-      const canSend = !page.ended && page.isLiveAgent && page.status !== "blocked";
-      root.child(
+      composerDock.child(
         div()
+          .mx(6)
+          .px(10)
+          .py(5)
+          .rounded_t(8)
+          .bg(t.raised)
+          .border_t_1()
+          .border_l_1()
+          .border_r_1()
+          .border_color(t.border)
           .flex()
           .flex_row()
           .items_center()
           .justify_between()
-          .px(16)
-          .py(10)
-          .bg(t.chrome)
-          .border_t_1()
-          .border_color(t.border)
-          .child(
-            div()
-              .text_size(12)
-              .text_color(t.foreground)
-              .child(
-                `${stagedCount} ${stagedCount === 1 ? "answer" : "answers"} staged`
-              )
-          )
           .child(
             div()
               .flex()
               .flex_row()
-              .gap(8)
+              .items_center()
+              .gap(6)
               .child(
                 div()
-                  .id(`clear-staged-${page.pageId}`)
-                  .px(10)
-                  .py(6)
-                  .rounded(6)
-                  .bg(t.raised)
-                  .border_1()
-                  .border_color(t.border)
-                  .text_size(12)
-                  .text_color(t.muted)
-                  .cursor_pointer()
-                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                  .on_click((_e, cx) => {
-                    page.staged.clear();
-                    this.copiedAnswers = false;
-                    cx.notify();
-                  })
-                  .child("Clear")
+                  .h(16)
+                  .px(5)
+                  .rounded(4)
+                  .bg(t.accent + "26")
+                  .flex()
+                  .items_center()
+                  .text_size(10.5)
+                  .font_semibold()
+                  .text_color(t.accent)
+                  .child(String(stagedCount))
               )
               .child(
                 div()
-                  .id(`copy-staged-${page.pageId}`)
-                  .px(12)
-                  .py(6)
-                  .rounded(6)
-                  .bg(t.raised)
-                  .border_1()
-                  .border_color(t.border)
-                  .text_size(12)
+                  .text_size(11.5)
                   .text_color(t.foreground)
-                  .cursor_pointer()
-                  .hover((s) => s.bg(t.hover))
-                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                  .on_click((_e, cx) => {
-                    const txt = coordinator.formatStagedAnswers(page.pageId);
-                    if (txt) {
-                      cx.write_to_clipboard(txt);
-                      this.copiedAnswers = true;
-                      cx.notify();
-                    }
-                  })
-                  .child(this.copiedAnswers ? "Copied!" : "Copy answers")
+                  .child(
+                    stagedCount === 1
+                      ? "dashboard answer staged"
+                      : "dashboard answers staged"
+                  )
               )
-              .when(canSend, (el) =>
-                el.child(
-                  div()
-                    .id(`send-staged-${page.pageId}`)
-                    .px(14)
-                    .py(6)
-                    .rounded(6)
-                    .bg(t.accent)
-                    .text_size(12)
-                    .font_semibold()
-                    .text_color(t.accent_foreground)
-                    .cursor_pointer()
-                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                    .on_click((_e, cx) => {
-                      this.copiedAnswers = false;
-                      coordinator.sendStagedAnswers(page.pageId, cx);
-                    })
-                    .tooltip("Paste into agent terminal (no Enter) and jump to agent")
-                    .child(`Send ${stagedCount} ${stagedCount === 1 ? "answer" : "answers"}`)
-                )
-              )
+          )
+          .child(
+            div()
+              .id(`clear-staged-${page.pageId}`)
+              .px(6)
+              .py(2)
+              .rounded(4)
+              .text_size(11)
+              .text_color(t.muted)
+              .hover((s) => s.bg(t.hover).text_color(t.foreground))
+              .cursor_pointer()
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .on_click((_e, cx) => {
+                page.staged.clear();
+                this.copiedAnswers = false;
+                cx.notify();
+              })
+              .child("Clear staged")
           )
       );
     }
+
+    // Composer card
+    const composerCard = div()
+      .flex()
+      .flex_col()
+      .gap(6)
+      .p(8)
+      .rounded(10)
+      .bg(t.surface)
+      .border_1()
+      .border_color(t.border);
+
+    // Top row: Textarea + always-visible expand/collapse toggle
+    if (page.composerState) {
+      composerCard.child(
+        div()
+          .flex()
+          .flex_row()
+          .items_start()
+          .gap(6)
+          .child(
+            div()
+              .flex_1()
+              .min_w(0)
+              .child(Textarea.new(page.composerState))
+          )
+          .child(
+            div()
+              .id(`composer-expand-${page.pageId}`)
+              .w(24)
+              .h(24)
+              .flex_none()
+              .flex()
+              .items_center()
+              .justify_center()
+              .rounded(6)
+              .text_size(13)
+              .text_color(t.muted)
+              .hover((s) => s.bg(t.hover).text_color(t.foreground))
+              .tooltip(expanded ? "Collapse message box" : "Expand message box")
+              .cursor_pointer()
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .on_click(() => {
+                coordinator.toggleComposerExpanded(page.pageId);
+              })
+              .child(expanded ? "⤡" : "⤢")
+          )
+      );
+    }
+
+    // Bottom toolbar row inside composer card
+    const hintText = !canSend
+      ? page.ended
+        ? "Agent ended — Copy to reuse"
+        : "Agent on dialog — Copy or wait"
+      : hasContent
+      ? "Send pastes to terminal (no Enter) & jumps to agent"
+      : "Enter adds a new line";
+
+    const sendLabel =
+      stagedCount > 0 && noteText
+        ? `Send ${stagedCount} + note`
+        : stagedCount > 0
+        ? `Send ${stagedCount} ${stagedCount === 1 ? "answer" : "answers"}`
+        : "Send";
+
+    composerCard.child(
+      div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(8)
+        .child(
+          div()
+            .flex_1()
+            .min_w(0)
+            .truncate()
+            .text_size(11)
+            .text_color(t.dim)
+            .child(hintText)
+        )
+        .child(
+          div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(6)
+            .flex_none()
+            .when(hasContent, (el) =>
+              el.child(
+                div()
+                  .id(`clear-all-${page.pageId}`)
+                  .px(8)
+                  .py(4)
+                  .rounded(6)
+                  .text_size(11.5)
+                  .text_color(t.muted)
+                  .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                  .cursor_pointer()
+                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                  .on_click(() => {
+                    this.copiedAnswers = false;
+                    coordinator.clearComposerAndStaged(page.pageId);
+                  })
+                  .child("Clear")
+              )
+            )
+            .child(
+              div()
+                .id(`copy-staged-${page.pageId}`)
+                .px(10)
+                .py(4)
+                .rounded(6)
+                .bg(t.raised)
+                .border_1()
+                .border_color(t.border)
+                .text_size(11.5)
+                .text_color(hasContent ? t.foreground : t.dim)
+                .opacity(hasContent ? 1 : 0.5)
+                .when(hasContent, (el) =>
+                  el
+                    .cursor_pointer()
+                    .hover((s) => s.bg(t.hover))
+                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                    .on_click((_e, cx) => {
+                      const txt = coordinator.formatStagedAnswers(page.pageId);
+                      if (txt) {
+                        cx.write_to_clipboard(txt);
+                        this.copiedAnswers = true;
+                        cx.notify();
+                      }
+                    })
+                )
+                .child(this.copiedAnswers ? "Copied!" : "Copy")
+            )
+            .when(canSend, (el) =>
+              el.child(
+                div()
+                  .id(`send-staged-${page.pageId}`)
+                  .px(12)
+                  .py(4)
+                  .rounded(6)
+                  .bg(hasContent ? t.accent : t.raised)
+                  .border_1()
+                  .border_color(hasContent ? t.accent : t.border)
+                  .text_size(11.5)
+                  .font_semibold()
+                  .text_color(hasContent ? t.accent_foreground : t.dim)
+                  .opacity(hasContent ? 1 : 0.55)
+                  .tooltip("Paste into agent terminal (no Enter) and jump to agent")
+                  .when(hasContent, (btn) =>
+                    btn
+                      .cursor_pointer()
+                      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                      .on_click((_e, cx) => {
+                        this.copiedAnswers = false;
+                        coordinator.sendStagedAnswers(page.pageId, cx);
+                      })
+                  )
+                  .child(sendLabel)
+              )
+            )
+        )
+    );
+
+    composerDock.child(composerCard);
+    root.child(composerDock);
 
     return root;
   }

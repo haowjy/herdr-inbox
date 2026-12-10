@@ -484,7 +484,17 @@ const INDEX_HTML = `<!doctype html>
   .page-hdr { padding: 8px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
   .page-scroll { flex: 1; overflow-y: auto; padding: 20px 24px 90px; }
   .page-inner { max-width: 820px; margin: 0 auto; }
-  .bar { position: sticky; bottom: 0; background: var(--chrome); border-top: 1px solid var(--border); padding: 10px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .composer-dock { position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--border); padding: 8px 16px 10px; display: flex; flex-direction: column; }
+  .attached-strip { margin: 0 8px; padding: 5px 10px; border-radius: 8px 8px 0 0; background: var(--raised); border: 1px solid var(--border); border-bottom: none; display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; }
+  .composer-card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .composer-card:focus-within { border-color: var(--accent); }
+  .composer-top { display: flex; align-items: flex-start; gap: 6px; }
+  .composer-ta { flex: 1; border: none !important; background: transparent !important; resize: none; outline: none; padding: 2px 4px !important; min-height: 44px; max-height: 120px; font: 12.5px/1.45 var(--font); color: var(--fg); }
+  .composer-ta.expanded { min-height: 180px; max-height: 360px; }
+  .expand-btn { width: 24px; height: 24px; border: none; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; flex: none; font-size: 13px; }
+  .expand-btn:hover { background: var(--hover); color: var(--fg); }
+  .composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .composer-hint { font-size: 11px; color: var(--dim); }
   .stack { display: flex; flex-direction: column; gap: 12px; }
   .stack.row-dir { flex-direction: row; flex-wrap: wrap; }
   .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
@@ -558,11 +568,23 @@ const INDEX_HTML = `<!doctype html>
   <main class="main">
     <div class="page-hdr" id="page-hdr">Standalone fallback — Copy answers to paste into any agent</div>
     <div class="page-scroll"><div class="page-inner" id="page-root"></div></div>
-    <div class="bar" id="staged-bar" style="display:none">
-      <span id="staged-count"></span>
-      <div class="btns">
-        <button class="btn" id="btn-clear">Clear</button>
-        <button class="btn accent" id="btn-copy">Copy answers</button>
+    <div class="composer-dock" id="composer-dock" style="display:none">
+      <div class="attached-strip" id="attached-strip" style="display:none">
+        <span id="staged-count"></span>
+        <button class="btn" id="btn-clear-staged" style="padding:2px 7px;font-size:11px">Clear staged</button>
+      </div>
+      <div class="composer-card">
+        <div class="composer-top">
+          <textarea class="composer-ta" id="composer-ta" rows="2" placeholder="Add context, follow-up questions, or a note for this agent…"></textarea>
+          <button class="expand-btn" id="btn-expand" type="button" title="Expand message box">⤢</button>
+        </div>
+        <div class="composer-foot">
+          <span class="composer-hint">Enter adds a new line · Copy pastes with [herdr-inbox dashboard]</span>
+          <div class="btns">
+            <button class="btn" id="btn-clear" style="display:none">Clear</button>
+            <button class="btn accent" id="btn-copy">Copy answers</button>
+          </div>
+        </div>
       </div>
     </div>
   </main>
@@ -572,8 +594,10 @@ const PALETTE = ["#2563eb","#16a34a","#d97706","#dc2626","#7c3aed","#0891b2"];
 let data = { pages: [], pagesDir: "", manualPath: "" };
 let selectedId = null;
 const stagedByPage = new Map(); // pageId -> Map(ctrlKey, {label, message})
+const noteByPage = new Map();   // pageId -> string
 const formState = new Map();    // pageId::formKey -> Map(name, val)
 const tabState = new Map();     // tabId -> index
+let composerExpanded = false;
 
 function ageStr(ms) {
   if (!ms) return "";
@@ -597,11 +621,20 @@ function getFormMap(pageId, formKey) {
 
 function formatStaged(pageId) {
   const items = [...getStaged(pageId).values()];
-  if (!items.length) return "";
-  const body = items.length === 1
-    ? items[0].message
-    : items.map((it, i) => (i + 1) + ". " + it.message).join("\\n");
-  return "[herdr-inbox dashboard]\\n" + body;
+  const note = String(noteByPage.get(pageId) || "").trim();
+  if (!items.length && !note) return "";
+  const parts = ["[herdr-inbox dashboard]"];
+  if (items.length) {
+    const body = items.length === 1
+      ? items[0].message
+      : items.map((it, i) => (i + 1) + ". " + it.message).join("\\n");
+    parts.push(body);
+  }
+  if (note) {
+    if (items.length) parts.push("", "Additional context / questions:\\n" + note);
+    else parts.push(note);
+  }
+  return parts.join("\\n");
 }
 
 async function copyText(text) {
@@ -1054,13 +1087,17 @@ function render() {
 
   const root = document.getElementById("page-root");
   const hdr = document.getElementById("page-hdr");
-  const bar = document.getElementById("staged-bar");
+  const dock = document.getElementById("composer-dock");
+  const strip = document.getElementById("attached-strip");
+  const ta = document.getElementById("composer-ta");
+  const clearBtn = document.getElementById("btn-clear");
+  const copyBtnEl = document.getElementById("btn-copy");
   root.innerHTML = "";
 
   const page = data.pages.find((p) => p.pageId === selectedId);
   if (!page) {
     hdr.textContent = "Watching " + (data.pagesDir || "~/.herdr-inbox/pages");
-    bar.style.display = "none";
+    dock.style.display = "none";
     const empty = el("div", "empty");
     empty.appendChild(el("div", "card-hdr-title", "No agent pages yet"));
     empty.appendChild(el("div", "", "Point any coding agent at the manual and have it write OpenUI Lang patches under " + data.pagesDir + "/<session>/patches/."));
@@ -1078,18 +1115,51 @@ function render() {
   if (page.errorText) root.appendChild(el("div", "err-box", page.errorText));
   if (page.root) root.appendChild(renderNode(page.root, page));
 
+  dock.style.display = "flex";
   const staged = getStaged(page.pageId);
+  const note = String(noteByPage.get(page.pageId) || "");
+  if (ta.value !== note) ta.value = note;
+  const hasContent = staged.size > 0 || note.trim().length > 0;
+  strip.style.display = staged.size > 0 ? "flex" : "none";
   if (staged.size > 0) {
-    bar.style.display = "flex";
-    document.getElementById("staged-count").textContent = staged.size + (staged.size === 1 ? " answer staged" : " answers staged");
-  } else {
-    bar.style.display = "none";
+    document.getElementById("staged-count").textContent = staged.size + (staged.size === 1 ? " dashboard answer staged" : " dashboard answers staged");
   }
+  clearBtn.style.display = hasContent ? "inline-block" : "none";
+  copyBtnEl.disabled = !hasContent;
+  copyBtnEl.style.opacity = hasContent ? "1" : "0.5";
+  copyBtnEl.textContent = staged.size > 0 && note.trim() ? ("Copy " + staged.size + " + note") : staged.size > 0 ? ("Copy " + staged.size + (staged.size === 1 ? " answer" : " answers")) : "Copy";
 }
 
+document.getElementById("composer-ta").oninput = (e) => {
+  if (!selectedId) return;
+  noteByPage.set(selectedId, e.target.value);
+  const staged = getStaged(selectedId);
+  const hasContent = staged.size > 0 || e.target.value.trim().length > 0;
+  document.getElementById("btn-clear").style.display = hasContent ? "inline-block" : "none";
+  const copyBtnEl = document.getElementById("btn-copy");
+  copyBtnEl.disabled = !hasContent;
+  copyBtnEl.style.opacity = hasContent ? "1" : "0.5";
+  copyBtnEl.textContent = staged.size > 0 && e.target.value.trim() ? ("Copy " + staged.size + " + note") : staged.size > 0 ? ("Copy " + staged.size + (staged.size === 1 ? " answer" : " answers")) : "Copy";
+};
+document.getElementById("btn-expand").onclick = () => {
+  composerExpanded = !composerExpanded;
+  const ta = document.getElementById("composer-ta");
+  const btn = document.getElementById("btn-expand");
+  ta.classList.toggle("expanded", composerExpanded);
+  ta.rows = composerExpanded ? 9 : 2;
+  btn.textContent = composerExpanded ? "⤡" : "⤢";
+  btn.title = composerExpanded ? "Collapse message box" : "Expand message box";
+  ta.focus();
+};
+document.getElementById("btn-clear-staged").onclick = () => {
+  if (!selectedId) return;
+  getStaged(selectedId).clear();
+  render();
+};
 document.getElementById("btn-clear").onclick = () => {
   if (!selectedId) return;
   getStaged(selectedId).clear();
+  noteByPage.set(selectedId, "");
   render();
 };
 document.getElementById("btn-copy").onclick = async () => {
@@ -1098,8 +1168,9 @@ document.getElementById("btn-copy").onclick = async () => {
   if (!text) return;
   await copyText(text);
   const btn = document.getElementById("btn-copy");
+  const prev = btn.textContent;
   btn.textContent = "Copied! Paste into agent";
-  setTimeout(() => { btn.textContent = "Copy answers"; }, 1800);
+  setTimeout(() => { btn.textContent = prev; }, 1800);
 };
 
 async function refresh() {

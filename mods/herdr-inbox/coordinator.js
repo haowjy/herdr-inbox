@@ -1007,6 +1007,25 @@ class InboxCoordinator {
       }
     }
 
+    // Pre-create the always-visible bottom composer TextareaState (outside render!)
+    let composerState = existingState?.composerState ?? null;
+    let composerNote = existingState?.composerNote ?? "";
+    if (!composerState) {
+      composerState = TextareaState.new({
+        placeholder: "Add context, follow-up questions, or a note for this agent…",
+        value: composerNote,
+        rows: 2,
+      });
+      composerState.set_auto_grow(2, 5);
+      composerState.set_soft_wrap(true);
+      composerState.on("change", () => {
+        const curPage = this.pages.get(pageId);
+        if (!curPage) return;
+        curPage.composerNote = composerState.value();
+        this.notifyAll();
+      });
+    }
+
     const liveControls = analysis.controls.filter((c) => !sentMap.has(c.key));
     const isEnded = Boolean(meta.ended);
     const waitingCount = isEnded ? 0 : liveControls.length;
@@ -1041,6 +1060,9 @@ class InboxCoordinator {
       staged,
       formValues,
       fieldStates,
+      composerState,
+      composerNote,
+      composerExpanded: existingState?.composerExpanded ?? false,
       uiState: existingState?.uiState ?? new Map(),
       changedStatements,
       liveControls,
@@ -1244,22 +1266,59 @@ class InboxCoordinator {
     await this.handleControlAnswer(pageId, formKey, buttonLabel, lines.join("\n"), cx);
   }
 
-  formatAnswers(items) {
-    if (!items || items.length === 0) return "";
-    const body =
-      items.length === 1
-        ? items[0].message
-        : items.map((it, idx) => `${idx + 1}. ${it.message}`).join("\n");
-    return `[herdr-inbox dashboard]\n${body}`;
+  formatAnswers(items, note = "") {
+    const cleanNote = String(note ?? "").trim();
+    const hasItems = Array.isArray(items) && items.length > 0;
+    if (!hasItems && !cleanNote) return "";
+    const parts = ["[herdr-inbox dashboard]"];
+    if (hasItems) {
+      const body =
+        items.length === 1
+          ? items[0].message
+          : items.map((it, idx) => `${idx + 1}. ${it.message}`).join("\n");
+      parts.push(body);
+    }
+    if (cleanNote) {
+      if (hasItems) {
+        parts.push("", `Additional context / questions:\n${cleanNote}`);
+      } else {
+        parts.push(cleanNote);
+      }
+    }
+    return parts.join("\n");
   }
 
   formatStagedAnswers(pageId) {
     const page = this.pages.get(pageId);
-    if (!page || page.staged.size === 0) return "";
-    return this.formatAnswers([...page.staged.values()]);
+    if (!page) return "";
+    return this.formatAnswers([...page.staged.values()], page.composerNote);
   }
 
-  async handleControlAnswer(pageId, controlKey, label, message, cx) {
+  toggleComposerExpanded(pageId) {
+    const page = this.pages.get(pageId);
+    if (!page || !page.composerState) return;
+    page.composerExpanded = !page.composerExpanded;
+    if (page.composerExpanded) {
+      page.composerState.set_rows(10);
+    } else {
+      page.composerState.set_auto_grow(2, 5);
+    }
+    this.notifyAll();
+  }
+
+  clearComposerAndStaged(pageId) {
+    const page = this.pages.get(pageId);
+    if (!page) return;
+    page.staged.clear();
+    page.composerNote = "";
+    try {
+      page.composerState?.set_value("");
+    } catch {}
+    page.lastSendError = null;
+    this.notifyAll();
+  }
+
+  async handleControlAnswer(pageId, controlKey, label, message) {
     const page = this.pages.get(pageId);
     if (!page) return;
     if (page.sentMap.has(controlKey)) return;
@@ -1267,38 +1326,32 @@ class InboxCoordinator {
     const control = page.analysis.controls.find((c) => c.key === controlKey);
     if (!control) return;
 
-    const canSendNow = !page.ended && page.isLiveAgent && page.status !== "blocked";
-
-    // Jimmy's batching + Copy fallback rule:
-    // - Live agent + 1 live control (and nothing staged): send immediately.
-    // - Multiple controls, or ended/blocked (Copy fallback): stage locally so the
-    //   person can Send together or Copy answers to clipboard.
-    if (canSendNow && page.liveControls.length <= 1 && page.staged.size === 0) {
-      await this.sendBatch(pageId, [{ control, label, message }], cx);
+    // Always stage clicks so the user can combine answers with notes/questions
+    // in the bottom composer before clicking Send (or Copy).
+    const existing = page.staged.get(controlKey);
+    if (existing && existing.message === message) {
+      page.staged.delete(controlKey);
     } else {
-      const existing = page.staged.get(controlKey);
-      if (existing && existing.message === message) {
-        page.staged.delete(controlKey);
-      } else {
-        page.staged.set(controlKey, { control, label, message });
-      }
-      page.lastSendError = null;
-      this.notifyAll();
+      page.staged.set(controlKey, { control, label, message });
     }
+    page.lastSendError = null;
+    this.notifyAll();
   }
 
   async sendStagedAnswers(pageId, cx) {
     const page = this.pages.get(pageId);
-    if (!page || page.staged.size === 0) return;
+    if (!page) return;
     const items = [...page.staged.values()];
-    await this.sendBatch(pageId, items, cx);
+    const note = String(page.composerNote ?? "").trim();
+    if (items.length === 0 && !note) return;
+    await this.sendBatch(pageId, items, cx, note);
   }
 
-  async sendBatch(pageId, items, cx) {
+  async sendBatch(pageId, items, cx, note = "") {
     const page = this.pages.get(pageId);
-    if (!page || items.length === 0) return;
-
-    const combinedText = this.formatAnswers(items);
+    if (!page) return;
+    const combinedText = this.formatAnswers(items, note);
+    if (!combinedText) return;
 
     const res = await this.deliver(page, combinedText, cx);
     const cur = this.pages.get(pageId) ?? page;
@@ -1309,22 +1362,35 @@ class InboxCoordinator {
     }
 
     const now = Date.now();
-    const entries = items.map(({ control, message }) => ({
-      statement: control.statement,
-      place: control.place,
-      hash: control.hash,
-      message,
-      at: now,
-    }));
-    await this.appendAnswers(pageId, entries);
-    const latest = this.pages.get(pageId) ?? cur;
-    for (const e of entries) {
-      const key = `${e.statement}#${e.place}@${e.hash}`;
-      latest.sentMap.set(key, e);
-      latest.staged.delete(key);
+    if (items.length > 0) {
+      const entries = items.map(({ control, message }) => ({
+        statement: control.statement,
+        place: control.place,
+        hash: control.hash,
+        message,
+        at: now,
+      }));
+      await this.appendAnswers(pageId, entries);
+      const latest = this.pages.get(pageId) ?? cur;
+      for (const e of entries) {
+        const key = `${e.statement}#${e.place}@${e.hash}`;
+        latest.sentMap.set(key, e);
+        latest.staged.delete(key);
+      }
+      latest.liveControls = latest.analysis.controls.filter((c) => !latest.sentMap.has(c.key));
+      latest.waitingCount = latest.ended ? 0 : latest.liveControls.length;
     }
-    latest.liveControls = latest.analysis.controls.filter((c) => !latest.sentMap.has(c.key));
-    latest.waitingCount = latest.ended ? 0 : latest.liveControls.length;
+    const latest = this.pages.get(pageId) ?? cur;
+    latest.composerNote = "";
+    try {
+      latest.composerState?.set_value("");
+    } catch {}
+    if (latest.composerExpanded) {
+      latest.composerExpanded = false;
+      try {
+        latest.composerState?.set_auto_grow(2, 5);
+      } catch {}
+    }
     latest.lastSendError = null;
     this.notifyAll();
   }
