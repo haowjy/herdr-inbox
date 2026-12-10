@@ -1083,6 +1083,20 @@ export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []
   };
 }
 
+export const MINIMAL_CORE_COMPONENTS = [
+  "Stack",
+  "Card",
+  "CardHeader",
+  "TextContent",
+  "MarkDownRenderer",
+  "Callout",
+  "TagBlock",
+  "Table",
+  "Col",
+  "Buttons",
+  "Button",
+];
+
 export const DEFAULT_CORE_COMPONENTS = [
   "Stack",
   "Card",
@@ -1120,7 +1134,7 @@ export const COMPONENT_GROUPS = [
   {
     name: "Forms",
     summary:
-      "Additional form inputs: option cards, chips, checkbox groups, selects, sliders, date pickers, text inputs, icon buttons",
+      "Read when you need multi-select checkboxes, dropdown selects, visual option cards, filter chips, numeric sliders, date pickers, short text inputs, or icon buttons",
     components: [
       "Label",
       "OptionCards",
@@ -1140,7 +1154,7 @@ export const COMPONENT_GROUPS = [
   {
     name: "Data",
     summary:
-      "Editable tables, entity lists, list blocks, styled tags, images/galleries, code blocks",
+      "Read when you need inline-editable tables, key-value entity lists, structured lists, styled tags, images/galleries, or syntax-highlighted code blocks",
     components: [
       "EditableTable",
       "EntityList",
@@ -1156,7 +1170,7 @@ export const COMPONENT_GROUPS = [
   {
     name: "Cards",
     summary:
-      "Strikethrough metrics, image text blocks, and snippet/context/composite/visual card grids",
+      "Read when you need comparison/feature card grids, strikethrough before/after metrics, or image-header cards",
     components: [
       "Text",
       "BoldText",
@@ -1176,7 +1190,7 @@ export const COMPONENT_GROUPS = [
   {
     name: "Charts",
     summary:
-      "Stacked/grouped/horizontal bars, line, area, radar, pie, radial, and scatter charts",
+      "Read when comparing numbers visually: bar/stacked/horizontal bars, line/area trends, pie/donut shares, radar, radial progress, or X/Y scatter plots",
     components: [
       "SingleStackedBarChart",
       "BarChart",
@@ -1195,7 +1209,8 @@ export const COMPONENT_GROUPS = [
   },
   {
     name: "Layout",
-    summary: "Accordions, carousels, modals",
+    summary:
+      "Read when tucking dense detail into collapsible accordions, swipeable carousels, or confirmation modals",
     components: [
       "Accordion",
       "AccordionItem",

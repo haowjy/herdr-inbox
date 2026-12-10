@@ -48,7 +48,7 @@ npx skills add haowjy/herdr-inbox
    ```sh
    npm run prompt -- --mod-dir ~/.config/herdr-app/mods/herdr-inbox
    ```
-   Run `npm run config:reset` to restore the default `config.json`.
+   Run `npm run config:reset` (or `-- --preset dashboard|minimal|full`) to switch presets or restore the default `config.json`.
 
 > **Sandboxed agents:** Agents in workspace-only sandboxes (such as Codex `workspace-write`) need read/write access to `~/.config/herdr-app` (Herdr mode) or `~/.herdr-inbox` (standalone mode). In standalone mode, you can also keep pages inside your repo with `HERDR_INBOX_DIR=./.herdr-inbox/pages` and `npm run serve -- --dir ./.herdr-inbox/pages`.
 

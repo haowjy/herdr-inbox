@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   COMPONENT_GROUPS,
   DEFAULT_CORE_COMPONENTS,
+  MINIMAL_CORE_COMPONENTS,
   createOpenUIHerdrLibrary,
 } from "../packages/openui-herdr-js/library.js";
 import { generateProgressivePrompt } from "../packages/openui-progressive-prompt/index.js";
@@ -29,7 +30,42 @@ const TOOL_ROWS = {
     "| `agents` | `{}` | `{ rows: [{ address, name, space, status, age }], count }` |",
 };
 
-function defaultConfig() {
+function presetConfig(preset = "dashboard") {
+  const allNames = [
+    ...DEFAULT_CORE_COMPONENTS,
+    ...COMPONENT_GROUPS.flatMap((g) => g.components),
+  ];
+  if (preset === "full") {
+    return {
+      coreComponents: allNames,
+      groups: [],
+      liveTools: Object.keys(TOOL_ROWS),
+    };
+  }
+  if (preset === "minimal") {
+    const minSet = new Set(MINIMAL_CORE_COMPONENTS);
+    const promotedBack = {
+      Forms: ["Form", "FormControl", "RadioGroup", "RadioItem", "SwitchGroup", "SwitchItem", "TextArea"],
+      Data: ["Steps", "StepsItem", "Icon", "Separator", "TextCallout"],
+      Cards: ["IconText", "MetricIndicatorInline", "OverviewCardBlock", "OverviewCardItem"],
+      Layout: ["InlineHeader", "Tabs", "TabItem"],
+    };
+    return {
+      coreComponents: [...MINIMAL_CORE_COMPONENTS],
+      groups: COMPONENT_GROUPS.map(({ name, summary, components }) => ({
+        name,
+        summary,
+        components: [
+          ...(promotedBack[name] || []),
+          ...components,
+        ].filter((n) => !minSet.has(n)),
+      })),
+      liveTools: Object.keys(TOOL_ROWS),
+    };
+  }
+  if (preset !== "dashboard") {
+    throw new Error(`Unknown preset "${preset}". Use: dashboard, minimal, or full.`);
+  }
   return {
     coreComponents: [...DEFAULT_CORE_COMPONENTS],
     groups: COMPONENT_GROUPS.map(({ name, summary, components }) => ({
@@ -41,17 +77,25 @@ function defaultConfig() {
   };
 }
 
-if (process.argv.includes("--reset-config")) {
-  const fresh = defaultConfig();
+const presetFlagIdx = process.argv.indexOf("--preset");
+const presetName =
+  presetFlagIdx !== -1 && process.argv[presetFlagIdx + 1]
+    ? process.argv[presetFlagIdx + 1]
+    : "dashboard";
+
+if (process.argv.includes("--reset-config") || presetFlagIdx !== -1) {
+  const fresh = presetConfig(presetName);
   await writeFile(configPath, `${JSON.stringify(fresh, null, 2)}\n`);
-  console.log(`reset ${configPath} to defaults (${fresh.coreComponents.length} core, ${fresh.groups.length} groups, ${fresh.liveTools.length} liveTools)`);
+  console.log(
+    `wrote ${configPath} (preset=${presetName}: ${fresh.coreComponents.length} core, ${fresh.groups.length} groups, ${fresh.liveTools.length} liveTools)`
+  );
 }
 
 let config;
 try {
   config = JSON.parse(await readFile(configPath, "utf8"));
 } catch {
-  config = defaultConfig();
+  config = presetConfig("dashboard");
 }
 
 const ui = { ...lc, z };
@@ -68,7 +112,7 @@ const extraReferences =
         {
           file: "live-tools.md",
           title: "Live Query Tools",
-          summary: `Auto-refreshing read-only Query tools (${enabledTools.join(", ")})`,
+          summary: `Read when the page should auto-refresh live repo or workspace data (${enabledTools.join(", ")}) via Query(...)`,
           markdown: [
             "# OpenUI Lang Reference — Live Query Tools",
             "",

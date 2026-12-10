@@ -93,9 +93,9 @@ Before finishing, walk your output and verify:
 
 | Reference file | When to read |
 |---|---|
-| `reference/forms.md` | Additional form inputs: option cards, chips, checkbox groups, selects, sliders, date pickers, text inputs, icon buttons (13 components) |
-| `reference/data.md` | Editable tables, entity lists, list blocks, styled tags, images/galleries, code blocks (9 components) |
-| `reference/cards.md` | Strikethrough metrics, image text blocks, and snippet/context/composite/visual card grids (13 components) |
-| `reference/charts.md` | Stacked/grouped/horizontal bars, line, area, radar, pie, radial, and scatter charts (13 components) |
-| `reference/layout.md` | Accordions, carousels, modals (4 components) |
-| `reference/live-tools.md` | Auto-refreshing read-only Query tools (git_status, git_diff_stat, agents) |
+| `reference/forms.md` | Read when you need multi-select checkboxes, dropdown selects, visual option cards, filter chips, numeric sliders, date pickers, short text inputs, or icon buttons (13 components) |
+| `reference/data.md` | Read when you need inline-editable tables, key-value entity lists, structured lists, styled tags, images/galleries, or syntax-highlighted code blocks (9 components) |
+| `reference/cards.md` | Read when you need comparison/feature card grids, strikethrough before/after metrics, or image-header cards (13 components) |
+| `reference/charts.md` | Read when comparing numbers visually: bar/stacked/horizontal bars, line/area trends, pie/donut shares, radar, radial progress, or X/Y scatter plots (13 components) |
+| `reference/layout.md` | Read when tucking dense detail into collapsible accordions, swipeable carousels, or confirmation modals (4 components) |
+| `reference/live-tools.md` | Read when the page should auto-refresh live repo or workspace data (git_status, git_diff_stat, agents) via Query(...) |
