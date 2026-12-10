@@ -96,7 +96,86 @@ const PATCH_IO = {
   writeText: safeWriteText,
   unlink: safeUnlink,
   rename: safeRename,
+  readdir: safeReaddir,
+  rmDir: async (dirPath) => {
+    try {
+      await fs.rm(dirPath, { recursive: true, force: true });
+    } catch {
+      try {
+        await exec("rm", ["-rf", dirPath]);
+      } catch {}
+    }
+  },
 };
+
+function parsePageId(pageId) {
+  const s = String(pageId ?? "");
+  const slash = s.indexOf("/");
+  if (slash === -1) return { machine: null, dirName: s };
+  return { machine: s.slice(0, slash), dirName: s.slice(slash + 1) };
+}
+
+function isSafePageId(pageId) {
+  const { machine, dirName } = parsePageId(pageId);
+  if (!isSafeName(dirName)) return false;
+  return machine == null || isSafeName(machine);
+}
+
+function makeIo(machine) {
+  if (!machine) return PATCH_IO;
+  const opts = { on: machine, timeout: 8000 };
+  return {
+    async readText(filePath) {
+      try {
+        return await readTextFile(filePath, { on: machine });
+      } catch {
+        return null;
+      }
+    },
+    async readdir(dirPath) {
+      try {
+        const res = await exec("ls", ["-1", dirPath], opts);
+        if (res.code === 0) {
+          return res.stdout
+            .split("\n")
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+      } catch {}
+      return null; // null distinguishes unreachable/missing vs empty
+    },
+    async writeText(filePath, text) {
+      const res = await exec(
+        "sh",
+        ["-c", 'mkdir -p "$(dirname "$1")" && printf "%s" "$2" > "$1"', "sh", filePath, String(text ?? "")],
+        opts
+      );
+      if (res.code !== 0) {
+        throw new Error(res.stderr?.trim() || `remote write failed on ${machine}`);
+      }
+    },
+    async unlink(filePath) {
+      try {
+        await exec("rm", ["-f", filePath], opts);
+      } catch {}
+    },
+    async rename(fromPath, toPath) {
+      const res = await exec(
+        "sh",
+        ["-c", 'mkdir -p "$(dirname "$2")" && mv "$1" "$2"', "sh", fromPath, toPath],
+        opts
+      );
+      if (res.code !== 0) {
+        throw new Error(res.stderr?.trim() || `remote rename failed on ${machine}`);
+      }
+    },
+    async rmDir(dirPath) {
+      try {
+        await exec("rm", ["-rf", dirPath], opts);
+      } catch {}
+    },
+  };
+}
 
 function cleanTitle(s) {
   return String(s ?? "")
@@ -118,11 +197,11 @@ function resolveLiveTerminals() {
 
   const tabToSpace = new Map();
   for (const s of allSpaces) {
-    if (s.machine != null) continue;
     for (const t of s.tabs ?? []) {
       tabToSpace.set(t.id, {
         space: s.id,
         space_name: s.name,
+        machine: s.machine ?? null,
         tab_name: t.name,
         tab_named: Boolean(t.named),
       });
@@ -130,13 +209,13 @@ function resolveLiveTerminals() {
   }
   const termToPane = new Map();
   for (const p of allPanes) {
-    if (p.terminal && !String(p.terminal).includes("/")) {
+    if (p.terminal) {
       termToPane.set(p.terminal, p);
     }
   }
   const termByAddr = new Map();
   for (const t of allTerms) {
-    if (t.address && !String(t.address).includes("/")) {
+    if (t.address) {
       termByAddr.set(t.address, t);
     }
   }
@@ -194,6 +273,7 @@ function resolveLiveTerminals() {
 
     out.set(addr, {
       address: addr,
+      machine: sp?.machine ?? parsePageId(addr).machine,
       state: t.state,
       status: t.status ?? null,
       since: agentSince.get(addr) ?? t.status_ms ?? t.since ?? null,
@@ -220,6 +300,7 @@ function buildPageTools(getPage, config) {
       if (!cwd) throw new Error("No working directory for this terminal");
       const res = await exec("git", [...GIT_READ, "status", "--porcelain=v2", "--branch"], {
         cwd,
+        on: p?.machine ?? null,
         timeout: 8000,
       });
       if (res.code !== 0) {
@@ -257,6 +338,7 @@ function buildPageTools(getPage, config) {
       if (!cwd) throw new Error("No working directory for this terminal");
       const res = await exec("git", [...GIT_READ, "diff", "--numstat"], {
         cwd,
+        on: p?.machine ?? null,
         timeout: 8000,
       });
       if (res.code !== 0) {
@@ -322,6 +404,8 @@ class InboxCoordinator {
     this.runtimes = new Map();
     // terminal -> created_ms cache (evicted when terminal leaves liveTerms)
     this.createdMsCache = new Map();
+    // machine -> resolved remote pages root ("~/.config/herdr-app/data/pages")
+    this.remotePagesRoots = new Map();
   }
 
   rebuildLibrary(config) {
@@ -345,6 +429,26 @@ class InboxCoordinator {
 
   pagesRoot() {
     return `${appHome()}/data/pages`;
+  }
+
+  async resolvePagesRoot(machine) {
+    if (!machine) return this.pagesRoot();
+    if (this.remotePagesRoots.has(machine)) {
+      return this.remotePagesRoots.get(machine);
+    }
+    try {
+      const res = await exec(
+        "sh",
+        ["-c", 'printf "%s" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/pages"'],
+        { on: machine, timeout: 8000 }
+      );
+      if (res.code === 0 && res.stdout.trim()) {
+        const root = res.stdout.trim();
+        this.remotePagesRoots.set(machine, root);
+        return root;
+      }
+    } catch {}
+    return null;
   }
 
   subscribe(cx) {
@@ -586,25 +690,60 @@ class InboxCoordinator {
       for (const tid of [...this.createdMsCache.keys()]) {
         if (!liveTerms.has(tid)) this.createdMsCache.delete(tid);
       }
-      const dirs = (await safeReaddir(root)).filter(isSafeName);
-      const presentIds = new Set(dirs);
 
-      // Remove deleted folders from memory
-      for (const id of [...this.pages.keys()]) {
-        if (!presentIds.has(id)) {
+      // Collect local + connected remote machines
+      const machineStates = new Map();
+      for (const m of machines() ?? []) {
+        machineStates.set(m.name ?? null, m.layout);
+      }
+      if (!machineStates.has(null)) machineStates.set(null, "loading");
+      for (const s of spaces() ?? []) {
+        if (s.machine && !machineStates.has(s.machine)) {
+          machineStates.set(s.machine, "ready");
+        }
+      }
+
+      // Scan local machine
+      const localDirs = (await safeReaddir(root)).filter(isSafeName);
+      const presentByMachine = new Map();
+      presentByMachine.set(null, new Set(localDirs));
+
+      for (const dirName of localDirs) {
+        await this.syncPageFolder(dirName, liveTerms, cx, null, root, PATCH_IO);
+      }
+
+      // Scan each available remote machine
+      for (const [machine, layout] of machineStates) {
+        if (!machine || layout === "unavailable") continue;
+        const remoteRoot = await this.resolvePagesRoot(machine);
+        if (!remoteRoot) continue;
+        const io = makeIo(machine);
+        const listed = await io.readdir(remoteRoot);
+        if (listed == null) continue; // unreachable or no pages dir yet; keep existing state
+        const remoteDirs = listed.filter(isSafeName);
+        presentByMachine.set(machine, new Set(remoteDirs.map((d) => `${machine}/${d}`)));
+        for (const dirName of remoteDirs) {
+          await this.syncPageFolder(`${machine}/${dirName}`, liveTerms, cx, machine, remoteRoot, io);
+        }
+      }
+
+      // Remove deleted folders from memory only for machines we listed cleanly
+      for (const [id, page] of [...this.pages.entries()]) {
+        const m = page.machine ?? parsePageId(id).machine;
+        const present = presentByMachine.get(m);
+        if (present && !present.has(id)) {
           this.disposeRuntime(id);
           this.pages.delete(id);
         }
       }
 
-      for (const pageId of dirs) {
-        await this.syncPageFolder(pageId, liveTerms, cx);
+      // Space cleanup only for machines whose layout is ready
+      const readyMachines = new Set();
+      for (const [m, layout] of machineStates) {
+        if (layout === "ready") readyMachines.add(m);
       }
-
-      // Space cleanup only after local machine layout is ready
-      const localMachine = (machines() ?? []).find((m) => m.name === null);
-      if (localMachine?.layout === "ready") {
-        await this.cleanupSpacesAndEnded();
+      if (readyMachines.size > 0) {
+        await this.cleanupSpacesAndEnded(readyMachines);
       }
 
       this.notifyAll();
@@ -617,10 +756,12 @@ class InboxCoordinator {
     }
   }
 
-  async syncPageFolder(pageId, liveTerms, cx) {
-    const dir = `${this.pagesRoot()}/${pageId}`;
+  async syncPageFolder(pageId, liveTerms, cx, machine = null, root = null, io = PATCH_IO) {
+    const { dirName } = parsePageId(pageId);
+    const baseRoot = root ?? this.pagesRoot();
+    const dir = `${baseRoot}/${dirName}`;
     let meta = null;
-    const metaRaw = await safeReadText(`${dir}/meta.json`);
+    const metaRaw = await io.readText(`${dir}/meta.json`);
     if (metaRaw) {
       try {
         meta = JSON.parse(metaRaw);
@@ -635,25 +776,33 @@ class InboxCoordinator {
     if (live && meta?.started != null) {
       const liveStarted = await this.getCreatedMs(pageId);
       if (liveStarted != null && liveStarted !== meta.started) {
-        const archivedId = `${pageId}-${meta.started}`;
+        const archivedDir = `${dirName}-${meta.started}`;
         meta.ended = true;
         meta.ended_at = meta.ended_at ?? Date.now();
-        await safeWriteText(`${dir}/meta.json`, JSON.stringify(meta, null, 2));
-        await safeRename(dir, `${this.pagesRoot()}/${archivedId}`);
+        await io.writeText(`${dir}/meta.json`, JSON.stringify(meta, null, 2));
+        await io.rename(dir, `${baseRoot}/${archivedDir}`);
         this.pages.delete(pageId);
         return;
       }
     }
 
-    // Initialize or update meta
+    const qualifySpace = (sid) =>
+      sid && machine && !String(sid).includes("/") ? `${machine}/${sid}` : sid ?? null;
+    const unqualifySpace = (sid) =>
+      sid && machine && String(sid).startsWith(`${machine}/`)
+        ? String(sid).slice(machine.length + 1)
+        : sid ?? null;
+
+    // Initialize or update meta (keep meta.json unqualified on disk so a local
+    // Herdr on that machine and a remote Herdr viewing it never clash).
     let metaDirty = false;
     if (!meta) {
       const started = live ? await this.getCreatedMs(pageId) : null;
       meta = {
-        terminal: pageId,
-        space: live?.space ?? null,
+        terminal: dirName,
+        space: unqualifySpace(live?.space ?? null),
         space_name: live?.space_name ?? null,
-        agent: live?.agentName ?? pageId,
+        agent: live?.agentName ?? dirName,
         started,
         ended: !live?.isLiveAgent,
         ended_at: live?.isLiveAgent ? null : Date.now(),
@@ -669,8 +818,9 @@ class InboxCoordinator {
             metaDirty = true;
           }
         }
-        if (live.space && (meta.space !== live.space || meta.space_name !== live.space_name)) {
-          meta.space = live.space;
+        const diskSpace = unqualifySpace(live.space);
+        if (diskSpace && (meta.space !== diskSpace || meta.space_name !== live.space_name)) {
+          meta.space = diskSpace;
           meta.space_name = live.space_name;
           metaDirty = true;
         }
@@ -696,16 +846,17 @@ class InboxCoordinator {
     }
 
     // Load current page.oui
-    let currentSource = (await safeReadText(`${dir}/page.oui`)) ?? "";
-    let errorText = (await safeReadText(`${dir}/error.txt`)) ?? null;
+    let currentSource = (await io.readText(`${dir}/page.oui`)) ?? "";
+    let errorText = (await io.readText(`${dir}/error.txt`)) ?? null;
 
     // Apply any waiting patches in filename order via shared core.js
     const patchDir = `${dir}/patches`;
-    const patchFiles = (await safeReaddir(patchDir))
+    const patchList = (await io.readdir(patchDir)) ?? [];
+    const patchFiles = patchList
       .filter((f) => f.endsWith(".oui") && isSafeName(f))
       .sort();
 
-    const patchRes = await applyPatches(dir, currentSource, errorText, patchFiles, PATCH_IO, {
+    const patchRes = await applyPatches(dir, currentSource, errorText, patchFiles, io, {
       ui: this.ui,
       parser: this.parser,
       componentSignatures: this.componentSignatures,
@@ -720,7 +871,7 @@ class InboxCoordinator {
     }
 
     if (metaDirty) {
-      await safeWriteText(`${dir}/meta.json`, JSON.stringify(meta, null, 2));
+      await io.writeText(`${dir}/meta.json`, JSON.stringify(meta, null, 2));
     }
 
     // Parse current page.oui
@@ -757,7 +908,7 @@ class InboxCoordinator {
     }
 
     // Load sent answers from answers.jsonl
-    const sentMap = await this.readSentAnswers(`${dir}/answers.jsonl`);
+    const sentMap = await this.readSentAnswers(`${dir}/answers.jsonl`, io);
 
     // Preserve staged answers & form state only for controls whose key still exists and isn't sent
     const validKeys = new Set(analysis.controls.map((c) => c.key));
@@ -784,8 +935,10 @@ class InboxCoordinator {
 
     this.pages.set(pageId, {
       pageId,
-      terminal: meta.terminal,
-      space: meta.space,
+      machine: machine ?? null,
+      pageDir: dir,
+      terminal: pageId,
+      space: qualifySpace(meta.space),
       space_name: meta.space_name || "Unassigned",
       agent: meta.agent || meta.terminal,
       detail: live?.detail ?? existingState?.detail ?? null,
@@ -824,23 +977,32 @@ class InboxCoordinator {
     this.ensurePageRuntime(pageId, currentSource, parsed, isEnded);
   }
 
-  async readSentAnswers(filePath) {
-    return parseAnswersJsonl(await safeReadText(filePath));
+  async readSentAnswers(filePath, io = PATCH_IO) {
+    return parseAnswersJsonl(await io.readText(filePath));
   }
 
   async appendAnswers(pageId, entries) {
-    const filePath = `${this.pagesRoot()}/${pageId}/answers.jsonl`;
-    const existing = (await safeReadText(filePath)) ?? "";
+    const page = this.pages.get(pageId);
+    const { machine, dirName } = parsePageId(pageId);
+    const m = page?.machine ?? machine;
+    const io = makeIo(m);
+    const baseRoot = page?.pageDir ? null : await this.resolvePagesRoot(m);
+    const dir = page?.pageDir ?? (baseRoot ? `${baseRoot}/${dirName}` : null);
+    if (!dir) return;
+    const filePath = `${dir}/answers.jsonl`;
+    const existing = (await io.readText(filePath)) ?? "";
     const lines = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
-    await safeWriteText(filePath, existing + lines);
+    await io.writeText(filePath, existing + lines);
   }
 
-  async cleanupSpacesAndEnded() {
+  async cleanupSpacesAndEnded(readyMachines) {
     const validSpaceIds = new Set(
-      (spaces() ?? []).filter((s) => s.machine == null).map((s) => s.id)
+      (spaces() ?? []).filter((s) => readyMachines.has(s.machine ?? null)).map((s) => s.id)
     );
-    // Remove pages belonging to deleted spaces
+    // Remove pages belonging to deleted spaces (only on ready machines)
     for (const page of [...this.pages.values()]) {
+      const m = page.machine ?? parsePageId(page.pageId).machine;
+      if (!readyMachines.has(m)) continue;
       if (page.space && !validSpaceIds.has(page.space)) {
         await this.dismissPage(page.pageId);
       }
@@ -863,16 +1025,17 @@ class InboxCoordinator {
   }
 
   async dismissPage(pageId) {
-    if (!isSafeName(pageId)) return;
-    const dir = `${this.pagesRoot()}/${pageId}`;
+    if (!isSafePageId(pageId)) return;
+    const page = this.pages.get(pageId);
+    const { machine, dirName } = parsePageId(pageId);
+    const m = page?.machine ?? machine;
+    const io = makeIo(m);
+    const baseRoot = page?.pageDir ? null : await this.resolvePagesRoot(m);
+    const dir = page?.pageDir ?? (baseRoot ? `${baseRoot}/${dirName}` : null);
     this.disposeRuntime(pageId);
     this.pages.delete(pageId);
-    try {
-      await fs.rm(dir, { recursive: true, force: true });
-    } catch {
-      try {
-        await exec("rm", ["-rf", dir]);
-      } catch {}
+    if (dir) {
+      await io.rmDir(dir);
     }
     this.notifyAll();
   }
@@ -978,7 +1141,7 @@ class InboxCoordinator {
   formatStagedAnswers(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return "";
-    const pageDir = `${this.pagesRoot()}/${page.pageId}`;
+    const pageDir = page.pageDir ?? `${this.pagesRoot()}/${page.pageId}`;
     return formatAnswers([...page.staged.values()], page.composerNote, pageDir);
   }
 
@@ -1028,7 +1191,7 @@ class InboxCoordinator {
     if (!page) return;
     const items = [...page.staged.values()];
     const note = String(page.composerNote ?? "").trim();
-    const pageDir = `${this.pagesRoot()}/${page.pageId}`;
+    const pageDir = page.pageDir ?? `${this.pagesRoot()}/${page.pageId}`;
     const combinedText = formatAnswers(items, note, pageDir);
     if (!combinedText) return;
 
@@ -1085,7 +1248,6 @@ class InboxCoordinator {
       allPanes.filter((p) => p.mod === "herdr-inbox").map((p) => p.tab)
     );
     for (const s of spaces() ?? []) {
-      if (s.machine != null) continue;
       const existing = s.tabs?.find((t) => t.name === tabName && modTabIds.has(t.id));
       if (existing) {
         const p = allPanes.find((x) => x.tab === existing.id && x.mod === "herdr-inbox");
@@ -1234,9 +1396,8 @@ class InboxCoordinator {
     const spaceOrder = new Map();
     const spaceNames = new Map();
     for (const s of spaces() ?? []) {
-      if (s.machine != null) continue;
       spaceOrder.set(s.id, s.index);
-      spaceNames.set(s.id, s.name);
+      spaceNames.set(s.id, s.machine ? `${s.name} · ${s.machine}` : s.name);
     }
 
     const groups = new Map();
