@@ -1,6 +1,4 @@
 {
-  "enabledGroups": ["Forms", "Data", "Cards", "Charts", "Layout"],
-  "disabledComponents": [],
   "coreComponents": [
     "Stack",
     "Card",
@@ -13,6 +11,119 @@
     "Col",
     "Buttons",
     "Button"
+  ],
+  "groups": [
+    {
+      "name": "Forms",
+      "file": "forms.md",
+      "title": "Forms & Interactive Controls",
+      "summary": "Forms, option cards, chips, radio/checkbox/switch groups, selects, sliders, date pickers, inputs, icon buttons",
+      "components": [
+        "Form",
+        "FormControl",
+        "Label",
+        "OptionCards",
+        "OptionCard",
+        "Chips",
+        "ChipItem",
+        "RadioGroup",
+        "RadioItem",
+        "CheckBoxGroup",
+        "CheckBoxItem",
+        "SwitchGroup",
+        "SwitchItem",
+        "Select",
+        "SelectItem",
+        "Slider",
+        "DatePicker",
+        "Input",
+        "TextArea",
+        "IconButton"
+      ]
+    },
+    {
+      "name": "Data",
+      "file": "data.md",
+      "title": "Data, Tables, Media, Steps & Code",
+      "summary": "Editable tables, entity lists, lists, steps, rich tags, icons, images, code blocks, separators, inline callouts",
+      "components": [
+        "EditableTable",
+        "EntityList",
+        "ListBlock",
+        "ListItem",
+        "Steps",
+        "StepsItem",
+        "Tag",
+        "Icon",
+        "Image",
+        "ImageBlock",
+        "ImageGallery",
+        "CodeBlock",
+        "Separator",
+        "TextCallout"
+      ]
+    },
+    {
+      "name": "Cards",
+      "file": "cards.md",
+      "title": "KPI & Rich Card Blocks",
+      "summary": "Metric indicators, icon/image text blocks, and snippet/overview/context/composite/visual card grids",
+      "components": [
+        "Text",
+        "BoldText",
+        "IconText",
+        "ImageText",
+        "ImageTextLarge",
+        "MetricIndicatorInline",
+        "MetricIndicatorWithStrikethrough",
+        "SnippetCardBlock",
+        "SnippetCardItem",
+        "OverviewCardBlock",
+        "OverviewCardItem",
+        "ContextCardBlock",
+        "ContextCardItem",
+        "CompositeCardBlock",
+        "CompositeCardItem",
+        "VisualCardBlock",
+        "VisualCardItem"
+      ]
+    },
+    {
+      "name": "Charts",
+      "file": "charts.md",
+      "title": "Charts",
+      "summary": "Stacked/grouped/horizontal bars, line, area, radar, pie, radial, and scatter charts",
+      "components": [
+        "SingleStackedBarChart",
+        "BarChart",
+        "HorizontalBarChart",
+        "LineChart",
+        "AreaChart",
+        "RadarChart",
+        "PieChart",
+        "RadialChart",
+        "Series",
+        "Slice",
+        "Point",
+        "ScatterSeries",
+        "ScatterChart"
+      ]
+    },
+    {
+      "name": "Layout",
+      "file": "layout.md",
+      "title": "Layout Containers & Overlays",
+      "summary": "Inline headers, tabbed dashboards, accordions, carousels, modals",
+      "components": [
+        "InlineHeader",
+        "Tabs",
+        "TabItem",
+        "Accordion",
+        "AccordionItem",
+        "Carousel",
+        "Modal"
+      ]
+    }
   ],
   "liveTools": ["git_status", "git_diff_stat", "agents"]
 }
