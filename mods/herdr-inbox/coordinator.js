@@ -717,7 +717,7 @@ class InboxCoordinator {
       'if [ -f "$d/$f" ]; then c=$(cksum "$d/$f" 2>/dev/null); printf "F\\t%s\\t%s\\n" "$f" "$c"; fi; ' +
       'done; ' +
       'if [ -d "$d/patches" ]; then ' +
-      'for p in "$d/patches"/*.oui; do [ -f "$p" ] && printf "P\\t%s\\n" "${p##*/}"; done; ' +
+      'for p in "$d/patches"/*.oui; do if [ -f "$p" ]; then printf "P\\t%s\\n" "${p##*/}"; fi; done; ' +
       'fi; ' +
       'done';
     try {
