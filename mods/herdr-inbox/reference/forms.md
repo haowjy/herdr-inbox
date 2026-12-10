@@ -1,4 +1,4 @@
-# herdr-inbox Reference — Forms & Inputs
+# herdr-inbox Reference — Forms & Interactive Controls
 
 > Generated from `library.js` + `config.json`.
 
@@ -6,8 +6,11 @@
 
 - `Form(name: string, buttons: Buttons, fields: FormControl[])`
 - `FormControl(label: string, input: Input|TextArea|OptionCards|RadioGroup|CheckBoxGroup, hint?: string)`
+- `Label(text: string)`
 - `OptionCards(name: string, type?: "single"|"multiple", items: OptionCard[], rules?, defaultValue?)`
 - `OptionCard(value: string, title: string, subtitle?: string, topContent?, disabled?: boolean)`
+- `Chips(name: string, type?: "single"|"multiple", items: ChipItem[], rules?, defaultValue?)`
+- `ChipItem(value: string, label: string, icon?, disabled?: boolean)`
 - `RadioGroup(name: string, items: RadioItem[], defaultValue?: string, rules?, value?)`
 - `RadioItem(label: string, description: string, value: string)`
 - `CheckBoxGroup(name: string, items: CheckBoxItem[], rules?, value?)`
@@ -16,8 +19,11 @@
 - `SwitchItem(label?, description?, name: string, defaultChecked?: boolean)`
 - `Select(name: string, items: SelectItem[], placeholder?, rules?, value?, size?)`
 - `SelectItem(value: string, label: string)`
+- `Slider(name: string, variant: "continuous"|"discrete", min: number, max: number, step?: number, defaultValue?: number[], label?, rules?, value?)`
+- `DatePicker(name: string, mode?: "single"|"range", rules?, value?)`
 - `Input(name: string, placeholder?: string, type?: "text"|"email"|"password"|"number"|"url", rules?, value?)`
 - `TextArea(name: string, placeholder?: string, rows?: number, rules?, value?)`
+- `IconButton(name: string, icon: Icon, action?, variant?: "primary"|"secondary"|"tertiary", size?, shape?: "square"|"circle")`
 
 ## OpenUI Lang details
 
@@ -53,6 +59,12 @@ CheckBoxGroup(name: string, items: CheckBoxItem[], rules?: any, value?: Record<s
 CheckBoxItem(label: string, description: string, name: string, defaultChecked?: boolean) — One checkbox inside CheckBoxGroup: label, description, name, optional defaultChecked.
 Input(name: string, placeholder?: string, type?: "text" | "email" | "password" | "number" | "url", rules?: any, value?: string) — Single-line text input inside a FormControl.
 TextArea(name: string, placeholder?: string, rows?: number, rules?: any, value?: string) — Multi-line text area inside a FormControl.
+Label(text: string) — Text label.
+IconButton(name: string, icon: any, action?: any, variant?: "primary" | "secondary" | "tertiary", size?: "extra-small" | "small" | "medium" | "large", shape?: "square" | "circle") — Icon-only button. name is the accessible/action label; icon is an Icon; action fires on click.
+ChipItem(value: string, label: string, icon?: any, disabled?: boolean) — One selectable chip inside Chips: value, label, optional icon, disabled.
+Chips(name: string, type?: "single" | "multiple", items?: any[], rules?: any, defaultValue?: string | string[]) — Compact selectable pill chips. type: "single"|"multiple" (default "multiple").
+Slider(name: string, variant: "continuous" | "discrete", min: number, max: number, step?: number, defaultValue?: number[], label?: string, rules?: any, value?: any) — Numeric slider input: name, variant ("continuous"|"discrete"), min, max, optional step, defaultValue, label.
+DatePicker(name: string, mode?: "single" | "range", rules?: any, value?: any) — Date picker input: name, optional mode ("single"|"range"), rules, value.
 
 ## Hoisting & Streaming (CRITICAL)
 

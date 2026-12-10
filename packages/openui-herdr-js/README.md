@@ -4,8 +4,8 @@ Native GPUI renderer and component library for [OpenUI Lang](https://openui.com)
 
 ## What it provides
 
-- `library.js` — 43 OpenUI component schemas (`Stack`, `Card`, `CardHeader`, `TextContent`, `MarkDownRenderer`, `Callout`, `TextCallout`, `Steps`, `TagBlock`, `Table`, `ListBlock`, `CodeBlock`, `Separator`, `SingleStackedBarChart`, `BarChart`, `HorizontalBarChart`, `LineChart`, `PieChart`, `Tabs`, `Accordion`, `Form`, `OptionCards`, `RadioGroup`, `CheckBoxGroup`, `SwitchGroup`, `Select`, `Input`, `TextArea`, `Buttons`, `Button`) built with `@openuidev/lang-core`.
-- `renderer.js` — pure GPUI renderer (`gpui-kit` + `gpui-base`) with zero app-specific coupling. State, form edits, and actions are wired through a plain `callbacks` object.
+- `library.js` — 82 OpenUI component schemas (full parity with `@openuidev/react-ui`'s `openuiLibrary`) built with `@openuidev/lang-core`.
+- `renderer.js` + `render-{shared,layout,content,cards,charts,forms}.js` — modular pure GPUI renderer (`gpui-kit` + `gpui-base`) with zero app-specific coupling. State, form edits, and actions are wired through a plain `callbacks` object.
 - `ui-tokens.js` — Herdr typography (`TYPE`, `COMPACT_TYPE`) and radius (`RADIUS`) scale.
 
 ## Usage in a Herdr mod

@@ -1,4 +1,4 @@
-// Copies packages/openui-herdr-js runtime files into mods/herdr-inbox/openui-herdr-js/
+// Copies all packages/openui-herdr-js/*.js runtime files into mods/herdr-inbox/openui-herdr-js/
 // so mods/herdr-inbox/ remains a self-contained Herdr mod folder (no npm install required).
 
 import fs from "node:fs";
@@ -11,7 +11,8 @@ const srcDir = path.join(root, "packages", "openui-herdr-js");
 const dstDir = path.join(root, "mods", "herdr-inbox", "openui-herdr-js");
 
 fs.mkdirSync(dstDir, { recursive: true });
-for (const file of ["index.js", "library.js", "renderer.js", "ui-tokens.js"]) {
+const files = fs.readdirSync(srcDir).filter((f) => f.endsWith(".js")).sort();
+for (const file of files) {
   fs.copyFileSync(path.join(srcDir, file), path.join(dstDir, file));
 }
-console.log(`synced packages/openui-herdr-js -> mods/herdr-inbox/openui-herdr-js`);
+console.log(`synced ${files.length} files: packages/openui-herdr-js -> mods/herdr-inbox/openui-herdr-js`);

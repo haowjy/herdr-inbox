@@ -59,7 +59,7 @@ export function splitStatementSources(source) {
 }
 
 export function extractButtonAction(node) {
-  const label = String(node?.props?.label ?? "Click");
+  const label = String(node?.props?.label ?? node?.props?.name ?? "Click");
   let action = node?.props?.action;
   if (!action || typeof action !== "object") {
     return { kind: "to_assistant", label, message: label };
@@ -87,7 +87,10 @@ export function extractButtonAction(node) {
 }
 
 export function isOpenUrlButton(node) {
-  return node?.typeName === "Button" && extractButtonAction(node).kind === "open_url";
+  return (
+    (node?.typeName === "Button" || node?.typeName === "IconButton") &&
+    extractButtonAction(node).kind === "open_url"
+  );
 }
 
 // Walk the parsed AST to assign deterministic control keys (`stmt#place@hash`)
@@ -122,6 +125,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
     if (
       node.typeName === "OptionCards" ||
+      node.typeName === "Chips" ||
       node.typeName === "RadioGroup" ||
       node.typeName === "Select"
     ) {
@@ -129,6 +133,30 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
       const defVal = p.defaultValue ?? p.value;
       if (fieldName && defVal != null && defVal !== "") {
         defaults.set(fieldName, defVal);
+      }
+      return;
+    }
+    if (node.typeName === "Slider") {
+      const fieldName = String(p.name ?? "");
+      const defVal = p.value ?? p.defaultValue;
+      if (fieldName && defVal != null) {
+        if (Array.isArray(defVal) && defVal.length > 0) {
+          defaults.set(fieldName, defVal);
+        } else if (typeof defVal === "number" && Number.isFinite(defVal)) {
+          defaults.set(fieldName, defVal);
+        }
+      }
+      return;
+    }
+    if (node.typeName === "DatePicker") {
+      const fieldName = String(p.name ?? "");
+      if (fieldName && p.value != null) {
+        if (typeof p.value === "string" && p.value.trim()) {
+          defaults.set(fieldName, p.value.trim());
+        } else if (typeof p.value === "object") {
+          const formatted = [p.value.from, p.value.to].filter(Boolean).join(" to ");
+          if (formatted) defaults.set(fieldName, formatted);
+        }
       }
       return;
     }
@@ -178,13 +206,21 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
       return;
     }
 
-    if (node.typeName === "Button" && !insideButtons) {
+    if ((node.typeName === "Button" || node.typeName === "IconButton") && !insideButtons) {
       if (!isOpenUrlButton(node)) {
         const ctrl = { ...nextKey(stmt), kind: "button" };
         controls.push(ctrl);
         nodeToControlKey.set(node, ctrl.key);
         if (annotate) node._ctrlKey = ctrl.key;
       }
+      return;
+    }
+
+    if (node.typeName === "EditableTable") {
+      const ctrl = { ...nextKey(stmt), kind: "editable_table" };
+      controls.push(ctrl);
+      nodeToControlKey.set(node, ctrl.key);
+      if (annotate) node._ctrlKey = ctrl.key;
       return;
     }
 
@@ -210,6 +246,9 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
 
     const props = node.props;
     if (!props || typeof props !== "object") return;
+    if (node.typeName === "CompositeCardItem" && props.footer?.button) {
+      walk(props.footer.button, stmt, insideButtons);
+    }
     for (const val of Object.values(props)) {
       if (Array.isArray(val)) {
         for (const item of val) walk(item, stmt, insideButtons);

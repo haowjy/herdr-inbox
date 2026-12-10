@@ -1,0 +1,512 @@
+import { div, image } from "gpui-kit";
+import { TextView } from "gpui-base";
+import { exec } from "herdr";
+import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
+
+export const GAP_PX = {
+  none: 0,
+  xs: 4,
+  s: 6,
+  m: 10,
+  l: 14,
+  xl: 20,
+  "2xl": 28,
+};
+
+export function resolveGap(gapProp, fallback = 10) {
+  if (typeof gapProp === "number" && Number.isFinite(gapProp)) return Math.max(0, gapProp);
+  if (typeof gapProp === "string") {
+    if (GAP_PX[gapProp] != null) return GAP_PX[gapProp];
+    const parsed = parseFloat(gapProp);
+    if (Number.isFinite(parsed)) return Math.max(0, parsed);
+  }
+  return fallback;
+}
+
+export function applyFlexProps(el, props, defaultDir = "column", defaultGap = "m") {
+  const dir = props?.direction === "row" ? "row" : defaultDir;
+  el = el.flex()[dir === "row" ? "flex_row" : "flex_col"]();
+  const gap = GAP_PX[props?.gap ?? defaultGap] ?? 10;
+  el = el.gap(gap);
+
+  if (props?.wrap) el = el.flex_wrap();
+
+  switch (props?.align) {
+    case "start": el = el.items_start(); break;
+    case "center": el = el.items_center(); break;
+    case "end": el = el.items_end(); break;
+    default: break;
+  }
+
+  switch (props?.justify) {
+    case "start": el = el.justify_start(); break;
+    case "center": el = el.justify_center(); break;
+    case "end": el = el.justify_end(); break;
+    case "between": el = el.justify_between(); break;
+    case "around": el = el.justify_around(); break;
+    default: break;
+  }
+  return el;
+}
+
+export function isSafeHttpUrl(url) {
+  return typeof url === "string" && /^https?:\/\//i.test(url.trim());
+}
+
+export function isSafeImageSrc(src) {
+  if (typeof src !== "string") return false;
+  const s = src.trim();
+  if (!s) return false;
+  return /^https?:\/\//i.test(s) || s.startsWith("/") || s.startsWith("file://");
+}
+
+export function openExternalUrl(url) {
+  if (!isSafeHttpUrl(url)) return;
+  exec("xdg-open", [url.trim()]).catch(() => {});
+}
+
+export function selectableText(id, text, interactive) {
+  if (!interactive) return String(text ?? "");
+  try {
+    return TextView.markdown(id, String(text ?? "")).selectable(true);
+  } catch {
+    return String(text ?? "");
+  }
+}
+
+export function extractButtonAction(node) {
+  const label = String(node?.props?.label ?? node?.props?.name ?? "Click");
+  let action = node?.props?.action;
+  if (!action || typeof action !== "object") {
+    return { kind: "to_assistant", label, message: label };
+  }
+  if (action.name === "Action" && Array.isArray(action.args?.[0]?.els) && action.args[0].els[0]) {
+    action = action.args[0].els[0];
+  }
+  const name = action.name ?? action.type ?? "";
+  if (name === "OpenUrl" || name === "open_url") {
+    const url = String(
+      action.mappedProps?.url?.v ?? action.params?.url ?? action.args?.[0]?.v ?? ""
+    );
+    return { kind: "open_url", label, url };
+  }
+  const message = String(
+    action.mappedProps?.message?.v ?? action.params?.message ?? action.args?.[0]?.v ?? label
+  );
+  return { kind: "to_assistant", label, message };
+}
+
+export function variantColor(variant, t) {
+  switch (variant) {
+    case "danger":
+    case "error":
+      return t.blocked;
+    case "warning":
+      return t.working;
+    case "success":
+      return t.done;
+    case "info":
+      return t.accent;
+    default:
+      return t.muted;
+  }
+}
+
+export function chartPalette(t) {
+  return [
+    t.accent,
+    t.ansi2 || t.done,
+    t.working,
+    t.blocked,
+    t.ansi5 || t.muted,
+    t.ansi6 || t.dim,
+  ];
+}
+
+export function renderChartLegend(items, t, compact, shape = "circle") {
+  const radius = shape === "square" ? RADIUS.sm : RADIUS.full;
+  return div()
+    .flex()
+    .flex_row()
+    .flex_wrap()
+    .gap(compact ? 6 : 10)
+    .children(
+      items.map((it) =>
+        div()
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(5)
+          .child(div().w(8).h(8).rounded(radius).bg(it.color))
+          .child(
+            div()
+              .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
+              .text_color(t.muted)
+              .child(it.value != null ? `${it.label}: ${it.value}` : String(it.label))
+          )
+      )
+    );
+}
+
+const LUCIDE_GLYPHS = {
+  // Status & checks
+  "check": "✓",
+  "check-circle": "✓",
+  "check-circle-2": "✓",
+  "circle-check": "✓",
+  "circle-check-big": "✓",
+  "check-square": "☑",
+  "x": "✕",
+  "x-circle": "✕",
+  "circle-x": "✕",
+  "alert-circle": "!",
+  "circle-alert": "!",
+  "alert-triangle": "▲",
+  "triangle-alert": "▲",
+  "info": "i",
+  "help-circle": "?",
+  "circle-help": "?",
+  "ban": "⊘",
+  "shield": "⛨",
+  "shield-check": "✓",
+  "shield-alert": "!",
+  // Navigation & arrows
+  "arrow-up": "↑",
+  "arrow-down": "↓",
+  "arrow-left": "←",
+  "arrow-right": "→",
+  "arrow-up-right": "↗",
+  "arrow-down-right": "↘",
+  "chevron-up": "▴",
+  "chevron-down": "▾",
+  "chevron-left": "‹",
+  "chevron-right": "›",
+  "chevrons-left": "«",
+  "chevrons-right": "»",
+  "external-link": "↗",
+  "refresh-cw": "↻",
+  "rotate-cw": "↻",
+  "rotate-ccw": "↺",
+  "undo": "↶",
+  "redo": "↷",
+  // Actions & UI
+  "plus": "+",
+  "plus-circle": "+",
+  "circle-plus": "+",
+  "minus": "−",
+  "search": "⌕",
+  "filter": "▽",
+  "sliders": "≡",
+  "sliders-horizontal": "≡",
+  "settings": "⚙",
+  "cog": "⚙",
+  "wrench": "⚒",
+  "edit": "✎",
+  "edit-2": "✎",
+  "pencil": "✎",
+  "trash": "⌫",
+  "trash-2": "⌫",
+  "copy": "❐",
+  "clipboard": "❐",
+  "download": "↓",
+  "upload": "↑",
+  "share": "↗",
+  "share-2": "↗",
+  "send": "➤",
+  "play": "▶",
+  "pause": "⏸",
+  "square": "■",
+  "eye": "◉",
+  "eye-off": "◌",
+  "lock": "⚿",
+  "unlock": "⚿",
+  "key": "⚷",
+  "link": "∞",
+  "link-2": "∞",
+  "pin": "⌖",
+  "bookmark": "⚑",
+  "flag": "⚑",
+  "star": "★",
+  "heart": "♥",
+  "thumbs-up": "▲",
+  "thumbs-down": "▼",
+  "bell": "◉",
+  "bell-ring": "◉",
+  "more-horizontal": "⋯",
+  "more-vertical": "⋮",
+  "menu": "☰",
+  "maximize": "⤢",
+  "minimize": "⤡",
+  // Files, code & dev
+  "file": "▤",
+  "file-text": "▤",
+  "file-code": "⟨⟩",
+  "folder": "▣",
+  "folder-open": "▣",
+  "code": "⟨⟩",
+  "code-2": "⟨⟩",
+  "terminal": ">_",
+  "command": "⌘",
+  "git-branch": "⑂",
+  "git-commit": "◉",
+  "git-merge": "⑂",
+  "git-pull-request": "⑂",
+  "bug": "✦",
+  "cpu": "⊞",
+  "database": "⛁",
+  "server": "▤",
+  "cloud": "☁",
+  "globe": "◎",
+  "wifi": "◔",
+  "package": "◫",
+  "box": "◫",
+  "layers": "◫",
+  "layout": "⊞",
+  "grid": "⊞",
+  "list": "☰",
+  "table": "⊞",
+  // Charts & finance
+  "trending-up": "↗",
+  "trending-down": "↘",
+  "bar-chart": "▮",
+  "bar-chart-2": "▮",
+  "bar-chart-3": "▮",
+  "line-chart": "∿",
+  "pie-chart": "◔",
+  "activity": "∿",
+  "gauge": "◔",
+  "dollar-sign": "$",
+  "credit-card": "▭",
+  "wallet": "▭",
+  "percent": "%",
+  "hash": "#",
+  // Time, calendar & communication
+  "clock": "◷",
+  "timer": "◷",
+  "calendar": "▦",
+  "calendar-days": "▦",
+  "mail": "✉",
+  "inbox": "✉",
+  "message-square": "◫",
+  "message-circle": "◎",
+  "phone": "☎",
+  // People & objects
+  "user": "●",
+  "users": "●●",
+  "user-check": "✓",
+  "building": "▥",
+  "building-2": "▥",
+  "home": "⌂",
+  "map-pin": "⌖",
+  "compass": "◎",
+  "rocket": "▲",
+  "zap": "⚡",
+  "flame": "▲",
+  "sparkles": "✦",
+  "sun": "☀",
+  "moon": "☾",
+  "image": "▣",
+  "camera": "◉",
+  "video": "▶",
+  "music": "♪",
+  "book": "▤",
+  "book-open": "▤",
+  "tag": "◈",
+  "tags": "◈",
+  "award": "★",
+  "trophy": "★",
+  "target": "◎",
+};
+
+const CATEGORY_GLYPHS = {
+  status: "●",
+  navigation: "→",
+  action: "▸",
+  media: "▣",
+  chart: "▮",
+  finance: "$",
+  communication: "✉",
+  development: "⟨⟩",
+  code: "⟨⟩",
+  file: "▤",
+  files: "▤",
+  user: "●",
+  users: "●●",
+  time: "◷",
+  calendar: "▦",
+  security: "⛨",
+  weather: "☀",
+  location: "⌖",
+  alert: "!",
+};
+
+export function extractIconSpec(iconProp) {
+  if (!iconProp) return { name: "", category: "" };
+  if (typeof iconProp === "string") return { name: iconProp, category: "" };
+  const p = iconProp.props ?? iconProp;
+  return {
+    name: String(p.name ?? ""),
+    category: String(p.category ?? ""),
+  };
+}
+
+export function iconGlyph(name, category = "") {
+  const key = String(name ?? "").trim().toLowerCase().replace(/[_\s]+/g, "-");
+  if (key && LUCIDE_GLYPHS[key]) return LUCIDE_GLYPHS[key];
+  // Partial token match for compound Lucide names like "arrow-big-up" or "file-plus"
+  if (key) {
+    const parts = key.split("-");
+    for (const part of parts) {
+      if (LUCIDE_GLYPHS[part]) return LUCIDE_GLYPHS[part];
+    }
+  }
+  const cat = String(category ?? "").trim().toLowerCase();
+  if (cat && CATEGORY_GLYPHS[cat]) return CATEGORY_GLYPHS[cat];
+  if (key) return key[0].toUpperCase();
+  return "◈";
+}
+
+export function renderIconBadge(iconProp, opts, t) {
+  const { name, category } = extractIconSpec(iconProp);
+  const glyph = iconGlyph(name, category);
+  const variant = opts?.variant ?? "neutral";
+  const size = opts?.size ?? "m";
+
+  const boxPx =
+    size === "xs"
+      ? 20
+      : size === "s" || size === "sm"
+      ? 24
+      : size === "l" || size === "lg"
+      ? 36
+      : size === "xl"
+      ? 42
+      : 30;
+  const fontSize =
+    size === "xs"
+      ? COMPACT_TYPE.xs
+      : size === "s" || size === "sm"
+      ? TYPE.xs
+      : size === "l" || size === "lg" || size === "xl"
+      ? TYPE.lg
+      : TYPE.sm;
+
+  let bg = t.raised;
+  let fg = t.foreground;
+  let border = t.border;
+
+  if (variant === "info") {
+    bg = t.accent + "1a";
+    fg = t.accent;
+    border = t.accent + "44";
+  } else if (variant === "success") {
+    bg = t.done + "1a";
+    fg = t.done;
+    border = t.done + "44";
+  } else if (variant === "warning") {
+    bg = t.working + "1a";
+    fg = t.working;
+    border = t.working + "44";
+  } else if (variant === "danger") {
+    bg = t.blocked + "1a";
+    fg = t.blocked;
+    border = t.blocked + "44";
+  } else if (variant === "inverted" || variant === "filled") {
+    bg = t.solid;
+    fg = t.solid_foreground;
+    border = t.solid;
+  } else if (variant === "soft") {
+    bg = t.accent + "14";
+    fg = t.accent;
+    border = t.border;
+  }
+
+  return div()
+    .w(boxPx)
+    .h(boxPx)
+    .flex_none()
+    .rounded(RADIUS.md)
+    .bg(bg)
+    .border_1()
+    .border_color(border)
+    .flex()
+    .items_center()
+    .justify_center()
+    .text_size(fontSize)
+    .font_semibold()
+    .text_color(fg)
+    .child(glyph);
+}
+
+export function renderTag(text, variant, size, t, iconProp = null) {
+  const px = size === "sm" ? 6 : size === "lg" ? 10 : 8;
+  const py = size === "sm" ? 2 : size === "lg" ? 4 : 3;
+  const fontSize = size === "sm" ? COMPACT_TYPE.xs : size === "lg" ? TYPE.sm : TYPE.xs;
+  const fg = variantColor(variant, t);
+  const spec = iconProp ? extractIconSpec(iconProp) : null;
+  const glyph = spec && (spec.name || spec.category) ? iconGlyph(spec.name, spec.category) : null;
+
+  return div()
+    .flex()
+    .flex_row()
+    .items_center()
+    .gap(4)
+    .px(px)
+    .py(py)
+    .rounded(RADIUS.full)
+    .bg(t.raised)
+    .border_1()
+    .border_color(t.border)
+    .text_size(fontSize)
+    .text_color(fg)
+    .when(Boolean(glyph), (el) => el.child(div().text_size(fontSize).text_color(fg).child(glyph)))
+    .child(text);
+}
+
+export function renderSafeImage(src, alt, opts, t) {
+  const { width = null, height = 140, radius = RADIUS.md, canvasBg = t.background } = opts ?? {};
+  const cleanSrc = typeof src === "string" ? src.trim() : "";
+  const cleanAlt = String(alt ?? "").trim();
+
+  if (isSafeImageSrc(cleanSrc)) {
+    try {
+      let frame = div()
+        .rounded(radius)
+        .bg(canvasBg)
+        .border_1()
+        .border_color(t.border)
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .justify_center();
+      if (width != null) frame = frame.w(width).flex_none();
+      else frame = frame.w_full();
+      if (height != null) frame = frame.h(height);
+      const imgEl = image(cleanSrc).w_full().h_full();
+      return frame.child(imgEl);
+    } catch {
+      // Fall through to clean alt-text placeholder
+    }
+  }
+
+  let placeholder = div()
+    .rounded(radius)
+    .bg(t.raised)
+    .border_1()
+    .border_color(t.border)
+    .px(10)
+    .py(8)
+    .flex()
+    .flex_col()
+    .items_center()
+    .justify_center()
+    .gap(4);
+  if (width != null) placeholder = placeholder.w(width).flex_none();
+  else placeholder = placeholder.w_full();
+  if (height != null) placeholder = placeholder.h(Math.min(height, 84));
+  return placeholder
+    .child(div().text_size(TYPE.md).text_color(t.dim).child("▣"))
+    .when(Boolean(cleanAlt), (el) =>
+      el.child(div().text_size(TYPE.xs).text_color(t.muted).child(cleanAlt))
+    );
+}

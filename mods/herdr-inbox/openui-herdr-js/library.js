@@ -473,6 +473,481 @@ export function createInboxLibrary(ui, config = null) {
       "Interactive form (counts as one control). Positional args: Form(name, buttons, fields). Submitting sends the button message followed by one `field: value` line per filled field.",
   });
 
+  // ── Additional Layout & Content (Full OpenUI Parity) ──
+
+  const InlineHeader = defineComponent({
+    name: "InlineHeader",
+    props: z.object({
+      heading: z.string(),
+      description: z.string().optional(),
+    }),
+    description: "Compact section heading with an optional one-line description, for use inside cards.",
+  });
+
+  const Label = defineComponent({
+    name: "Label",
+    props: z.object({
+      text: z.string(),
+    }),
+    description: "Text label.",
+  });
+
+  const Icon = defineComponent({
+    name: "Icon",
+    props: z.object({
+      name: z.string(),
+      category: z.string().optional(),
+    }),
+    description: "Lucide icon by kebab-case name (e.g. 'circle-check', 'rocket'). Optional category for topical fallback.",
+  });
+
+  const IconButton = defineComponent({
+    name: "IconButton",
+    props: z.object({
+      name: z.string(),
+      icon: z.any(),
+      action: z.any().optional(),
+      variant: z.enum(["primary", "secondary", "tertiary"]).optional(),
+      size: z.enum(["extra-small", "small", "medium", "large"]).optional(),
+      shape: z.enum(["square", "circle"]).optional(),
+    }),
+    description: "Icon-only button. name is the accessible/action label; icon is an Icon; action fires on click.",
+  });
+
+  const EntityListRowSchema = z.object({
+    left: z.string(),
+    right: z.string(),
+    rightVariant: z.enum(["text", "number"]).optional(),
+  });
+
+  const EntityList = defineComponent({
+    name: "EntityList",
+    props: z.object({
+      rows: z.array(EntityListRowSchema).optional(),
+      size: z.enum(["small", "default"]).optional(),
+      header: EntityListRowSchema.optional(),
+      footer: EntityListRowSchema.optional(),
+    }),
+    description: 'Two-column key/value rows ({ left, right, rightVariant?: "text"|"number" }). size "default" supports optional header/footer.',
+  });
+
+  const Modal = defineComponent({
+    name: "Modal",
+    props: z.object({
+      title: z.string(),
+      open: z.any().optional(),
+      children: z.array(z.any()),
+      size: z.enum(["sm", "md", "lg"]).optional(),
+    }),
+    description: "Modal dialog. open is a boolean/$variable; children render inside the modal panel.",
+  });
+
+  const Carousel = defineComponent({
+    name: "Carousel",
+    props: z.object({
+      children: z.array(z.array(z.any())),
+      variant: z.enum(["card", "sunk"]).optional(),
+    }),
+    description: "Horizontal scrollable carousel of slide arrays.",
+  });
+
+  const Image = defineComponent({
+    name: "Image",
+    props: z.object({
+      alt: z.string(),
+      src: z.string().optional(),
+    }),
+    description: "Image with alt text and optional URL or local path.",
+  });
+
+  const ImageBlock = defineComponent({
+    name: "ImageBlock",
+    props: z.object({
+      src: z.string(),
+      alt: z.string().optional(),
+    }),
+    description: "Standalone image block with caption/alt fallback.",
+  });
+
+  const ImageGallery = defineComponent({
+    name: "ImageGallery",
+    props: z.object({
+      images: z.array(
+        z.object({
+          src: z.string(),
+          alt: z.string().optional(),
+          details: z.string().optional(),
+        })
+      ),
+    }),
+    description: "Responsive grid gallery of images ({ src, alt?, details? }).",
+  });
+
+  // ── Additional Form Inputs & EditableTable ──
+
+  const ChipItem = defineComponent({
+    name: "ChipItem",
+    props: z.object({
+      value: z.string(),
+      label: z.string(),
+      icon: z.any().optional(),
+      disabled: z.boolean().optional(),
+    }),
+    description: "One selectable chip inside Chips: value, label, optional icon, disabled.",
+  });
+
+  const Chips = defineComponent({
+    name: "Chips",
+    props: z.object({
+      name: z.string(),
+      type: z.enum(["single", "multiple"]).optional(),
+      items: z.array(z.any()).optional(),
+      rules: rulesSchema,
+      defaultValue: z.union([z.string(), z.array(z.string())]).optional(),
+    }),
+    description: 'Compact selectable pill chips. type: "single"|"multiple" (default "multiple").',
+  });
+
+  const Slider = defineComponent({
+    name: "Slider",
+    props: z.object({
+      name: z.string(),
+      variant: z.enum(["continuous", "discrete"]),
+      min: z.number(),
+      max: z.number(),
+      step: z.number().optional(),
+      defaultValue: z.array(z.number()).optional(),
+      label: z.string().optional(),
+      rules: rulesSchema,
+      value: z.any().optional(),
+    }),
+    description: 'Numeric slider input: name, variant ("continuous"|"discrete"), min, max, optional step, defaultValue, label.',
+  });
+
+  const DatePicker = defineComponent({
+    name: "DatePicker",
+    props: z.object({
+      name: z.string(),
+      mode: z.enum(["single", "range"]).optional(),
+      rules: rulesSchema,
+      value: z.any().optional(),
+    }),
+    description: 'Date picker input: name, optional mode ("single"|"range"), rules, value.',
+  });
+
+  const EditableTable = defineComponent({
+    name: "EditableTable",
+    props: z.object({
+      name: z.string().optional(),
+      columns: z
+        .array(
+          z.object({
+            type: z.enum(["text", "number", "date-single", "select", "url"]),
+            key: z.string().optional(),
+            header: z.string().optional(),
+            width: z.number().optional(),
+            options: z.array(z.object({ value: z.string(), label: z.string() })).optional(),
+          })
+        )
+        .optional(),
+      data: z
+        .array(
+          z.object({
+            id: z.string(),
+            values: z.array(z.union([z.string(), z.number()])),
+          })
+        )
+        .optional(),
+    }),
+    description: "Inline editable spreadsheet-style table; edits stage as a form/control answer.",
+  });
+
+  // ── Additional Charts ──
+
+  const AreaChart = defineComponent({
+    name: "AreaChart",
+    props: z.object({
+      labels: z.array(z.string()),
+      series: z.array(z.any()),
+      variant: z.enum(["linear", "natural", "step"]).optional(),
+      xLabel: z.string().optional(),
+      yLabel: z.string().optional(),
+      height: z.number().optional(),
+    }),
+    description: "Filled area chart for cumulative totals or volume trends over time.",
+  });
+
+  const RadarChart = defineComponent({
+    name: "RadarChart",
+    props: z.object({
+      labels: z.array(z.string()),
+      series: z.array(z.any()),
+    }),
+    description: "Multi-axis comparison chart across entities.",
+  });
+
+  const RadialChart = defineComponent({
+    name: "RadialChart",
+    props: z.object({
+      labels: z.array(z.string()),
+      values: z.array(z.number()),
+    }),
+    description: "Radial progress bars: RadialChart(labels, values).",
+  });
+
+  const Slice = defineComponent({
+    name: "Slice",
+    props: z.object({
+      category: z.string(),
+      value: z.number(),
+    }),
+    description: "One slice with category label and numeric value.",
+  });
+
+  const Point = defineComponent({
+    name: "Point",
+    props: z.object({
+      x: z.number(),
+      y: z.number(),
+      z: z.number().optional(),
+    }),
+    description: "Data point with numeric x, y, and optional z coordinates.",
+  });
+
+  const ScatterSeries = defineComponent({
+    name: "ScatterSeries",
+    props: z.object({
+      name: z.string(),
+      points: z.array(z.any()),
+    }),
+    description: "Named scatter dataset of Point items.",
+  });
+
+  const ScatterChart = defineComponent({
+    name: "ScatterChart",
+    props: z.object({
+      datasets: z.array(z.any()),
+      xLabel: z.string().optional(),
+      yLabel: z.string().optional(),
+    }),
+    description: "X/Y scatter plot for correlations and distributions.",
+  });
+
+  // ── Card Building Blocks & Rich Card Blocks ──
+
+  const Text = defineComponent({
+    name: "Text",
+    props: z.object({
+      variant: z.enum(["text", "number"]).optional(),
+      value: z.string(),
+      subtext: z.string().optional(),
+      subtextVariant: z.enum(["text", "number", "metric"]).optional(),
+      size: z.enum(["xs", "sm", "md", "lg"]).optional(),
+    }),
+    description: 'Plain text line with optional subtext; subtextVariant "metric" colors +/- green/red.',
+  });
+
+  const BoldText = defineComponent({
+    name: "BoldText",
+    props: z.object({
+      variant: z.enum(["text", "number"]).optional(),
+      value: z.string(),
+      subtext: z.string().optional(),
+      subtextVariant: z.enum(["text", "number", "metric"]).optional(),
+      size: z.enum(["xs", "sm", "md", "lg"]).optional(),
+    }),
+    description: 'Bold text line with optional subtext; subtextVariant "metric" colors +/- green/red.',
+  });
+
+  const IconText = defineComponent({
+    name: "IconText",
+    props: z.object({
+      icon: z.any(),
+      iconVariant: z
+        .enum(["neutral", "info", "success", "warning", "danger", "inverted", "filled", "soft"])
+        .optional(),
+      iconSize: z.enum(["xs", "s", "m", "l", "xl", "sm", "md", "lg"]).optional(),
+      title: z.string(),
+      subtitle: z.string().optional(),
+      bold: z.boolean().optional(),
+      layout: z.enum(["horizontal", "vertical"]).optional(),
+    }),
+    description: "Icon badge with title and optional subtitle.",
+  });
+
+  const ImageText = defineComponent({
+    name: "ImageText",
+    props: z.object({
+      src: z.string(),
+      alt: z.string().optional(),
+      title: z.string(),
+      subtitle: z.string().optional(),
+      bold: z.boolean().optional(),
+      layout: z.enum(["horizontal", "vertical"]).optional(),
+      imageSize: z.number().optional(),
+    }),
+    description: "Square thumbnail/avatar with title and optional subtitle.",
+  });
+
+  const ImageTextLarge = defineComponent({
+    name: "ImageTextLarge",
+    props: z.object({
+      src: z.string(),
+      alt: z.string().optional(),
+      title: z.string(),
+      subtitle: z.string().optional(),
+      bold: z.boolean().optional(),
+    }),
+    description: "Banner image above bold title and optional subtitle.",
+  });
+
+  const TrendSchema = z.object({
+    direction: z.enum(["up", "down"]),
+    value: z.number(),
+  });
+
+  const MetricIndicatorInline = defineComponent({
+    name: "MetricIndicatorInline",
+    props: z.object({
+      value: z.string(),
+      subtext: z.string().optional(),
+      trend: TrendSchema.optional(),
+    }),
+    description: "Headline metric value with optional +/- trend and subtext on one line.",
+  });
+
+  const MetricIndicatorWithStrikethrough = defineComponent({
+    name: "MetricIndicatorWithStrikethrough",
+    props: z.object({
+      value: z.string(),
+      subtext: z.string().optional(),
+      previousValue: z.string().optional(),
+      trend: TrendSchema.optional(),
+    }),
+    description: "Headline metric value with optional struck-through previousValue, trend, and subtext.",
+  });
+
+  const SnippetCardItem = defineComponent({
+    name: "SnippetCardItem",
+    props: z.object({
+      id: z.string().optional(),
+      lhs: z.any(),
+      rhs: z.any().optional(),
+    }),
+    description: "Row-style snippet card: lhs (IconText|ImageText) and optional rhs (Text|BoldText).",
+  });
+
+  const SnippetCardBlock = defineComponent({
+    name: "SnippetCardBlock",
+    props: z.object({
+      items: z.array(z.any()),
+      layout: z.enum(["grid"]).optional(),
+      responsive: z.boolean().optional(),
+      action: z.any().optional(),
+      gap: z.union([z.number(), z.string()]).optional(),
+    }),
+    description: "Grid of SnippetCardItem key/value fact cards.",
+  });
+
+  const OverviewCardItem = defineComponent({
+    name: "OverviewCardItem",
+    props: z.object({
+      id: z.string().optional(),
+      top: z.any(),
+      bottom: z.any().optional(),
+    }),
+    description: "KPI overview card: top (IconText|ImageText|Text) and optional bottom MetricIndicatorInline.",
+  });
+
+  const OverviewCardBlock = defineComponent({
+    name: "OverviewCardBlock",
+    props: z.object({
+      items: z.array(z.any()),
+      layout: z.enum(["grid", "carousel"]).optional(),
+      responsive: z.boolean().optional(),
+      action: z.any().optional(),
+      gap: z.union([z.number(), z.string()]).optional(),
+    }),
+    description: "Grid/carousel of OverviewCardItem KPI cards.",
+  });
+
+  const ContextCardItem = defineComponent({
+    name: "ContextCardItem",
+    props: z.object({
+      id: z.string().optional(),
+      title: z.union([z.string(), z.any()]),
+      body: z.string().optional(),
+      bgColor: z.enum(["gray"]).optional(),
+      bgImageSrc: z.string().optional(),
+      bgImageAlt: z.string().optional(),
+    }),
+    description: "Summary card with title (string|Tag), optional markdown body, and optional tint/background.",
+  });
+
+  const ContextCardBlock = defineComponent({
+    name: "ContextCardBlock",
+    props: z.object({
+      items: z.array(z.any()),
+      layout: z.enum(["grid", "carousel"]).optional(),
+      responsive: z.boolean().optional(),
+      action: z.any().optional(),
+      gap: z.union([z.number(), z.string()]).optional(),
+    }),
+    description: "Grid/carousel of ContextCardItem summary cards.",
+  });
+
+  const CompositeCardItem = defineComponent({
+    name: "CompositeCardItem",
+    props: z.object({
+      id: z.string().optional(),
+      header: z.any().optional(),
+      body: z.array(z.any()).optional(),
+      footer: z
+        .object({
+          price: z.any().optional(),
+          button: z.any().optional(),
+        })
+        .optional(),
+    }),
+    description: "Rich card with optional header, body array (text/metrics/charts/lists/tags), and optional price/button footer.",
+  });
+
+  const CompositeCardBlock = defineComponent({
+    name: "CompositeCardBlock",
+    props: z.object({
+      items: z.array(z.any()),
+      layout: z.enum(["grid", "carousel"]).optional(),
+      responsive: z.boolean().optional(),
+      action: z.any().optional(),
+      gap: z.union([z.number(), z.string()]).optional(),
+    }),
+    description: "Grid/carousel of CompositeCardItem cards.",
+  });
+
+  const VisualCardItem = defineComponent({
+    name: "VisualCardItem",
+    props: z.object({
+      body: z.any(),
+      id: z.string().optional(),
+      bgImageSrc: z.string().optional(),
+      tag: z.any().optional(),
+      bgImageAlt: z.string().optional(),
+    }),
+    description: "Visual card with BoldText body, optional Tag, and optional background image.",
+  });
+
+  const VisualCardBlock = defineComponent({
+    name: "VisualCardBlock",
+    props: z.object({
+      items: z.array(z.any()),
+      layout: z.enum(["grid", "carousel"]).optional(),
+      responsive: z.boolean().optional(),
+      action: z.any().optional(),
+      gap: z.union([z.number(), z.string()]).optional(),
+    }),
+    description: "Grid/carousel of VisualCardItem cards.",
+  });
+
   const allComponents = [
     Stack,
     Card,
@@ -517,10 +992,64 @@ export function createInboxLibrary(ui, config = null) {
     CheckBoxItem,
     Input,
     TextArea,
+    InlineHeader,
+    Label,
+    Icon,
+    IconButton,
+    EntityList,
+    Modal,
+    Carousel,
+    Image,
+    ImageBlock,
+    ImageGallery,
+    ChipItem,
+    Chips,
+    Slider,
+    DatePicker,
+    EditableTable,
+    AreaChart,
+    RadarChart,
+    RadialChart,
+    Slice,
+    Point,
+    ScatterSeries,
+    ScatterChart,
+    Text,
+    BoldText,
+    IconText,
+    ImageText,
+    ImageTextLarge,
+    MetricIndicatorInline,
+    MetricIndicatorWithStrikethrough,
+    SnippetCardItem,
+    SnippetCardBlock,
+    OverviewCardItem,
+    OverviewCardBlock,
+    ContextCardItem,
+    ContextCardBlock,
+    CompositeCardItem,
+    CompositeCardBlock,
+    VisualCardItem,
+    VisualCardBlock,
   ];
 
   const allGroups = [
-    { name: "Layout", components: ["Stack", "Card", "CardHeader", "Tabs", "TabItem", "Accordion", "AccordionItem", "Separator"] },
+    {
+      name: "Layout",
+      components: [
+        "Stack",
+        "Card",
+        "CardHeader",
+        "InlineHeader",
+        "Tabs",
+        "TabItem",
+        "Accordion",
+        "AccordionItem",
+        "Carousel",
+        "Modal",
+        "Separator",
+      ],
+    },
     {
       name: "Content & Data",
       components: [
@@ -532,8 +1061,14 @@ export function createInboxLibrary(ui, config = null) {
         "StepsItem",
         "TagBlock",
         "Tag",
+        "Icon",
+        "Image",
+        "ImageBlock",
+        "ImageGallery",
         "Table",
         "Col",
+        "EditableTable",
+        "EntityList",
         "ListBlock",
         "ListItem",
         "CodeBlock",
@@ -541,8 +1076,32 @@ export function createInboxLibrary(ui, config = null) {
         "BarChart",
         "HorizontalBarChart",
         "LineChart",
+        "AreaChart",
+        "RadarChart",
         "PieChart",
+        "RadialChart",
+        "Slice",
+        "ScatterChart",
+        "ScatterSeries",
+        "Point",
         "Series",
+        "Text",
+        "BoldText",
+        "IconText",
+        "ImageText",
+        "ImageTextLarge",
+        "MetricIndicatorInline",
+        "MetricIndicatorWithStrikethrough",
+        "SnippetCardBlock",
+        "SnippetCardItem",
+        "OverviewCardBlock",
+        "OverviewCardItem",
+        "ContextCardBlock",
+        "ContextCardItem",
+        "CompositeCardBlock",
+        "CompositeCardItem",
+        "VisualCardBlock",
+        "VisualCardItem",
       ],
     },
     {
@@ -550,8 +1109,11 @@ export function createInboxLibrary(ui, config = null) {
       components: [
         "Form",
         "FormControl",
+        "Label",
         "OptionCards",
         "OptionCard",
+        "Chips",
+        "ChipItem",
         "RadioGroup",
         "RadioItem",
         "CheckBoxGroup",
@@ -560,10 +1122,13 @@ export function createInboxLibrary(ui, config = null) {
         "SwitchItem",
         "Select",
         "SelectItem",
+        "Slider",
+        "DatePicker",
         "Input",
         "TextArea",
         "Buttons",
         "Button",
+        "IconButton",
       ],
     },
   ];
@@ -643,4 +1208,43 @@ export const COMPONENT_SIGNATURES = {
   CheckBoxItem: "CheckBoxItem(label: string, description: string, name: string, defaultChecked?: boolean)",
   Input: 'Input(name: string, placeholder?: string, type?: "text"|"email"|"password"|"number"|"url", rules?, value?)',
   TextArea: "TextArea(name: string, placeholder?: string, rows?: number, rules?, value?)",
+  InlineHeader: "InlineHeader(heading: string, description?: string)",
+  Label: "Label(text: string)",
+  Icon: "Icon(name: string, category?: string)",
+  IconButton: 'IconButton(name: string, icon: Icon, action?, variant?: "primary"|"secondary"|"tertiary", size?, shape?: "square"|"circle")',
+  EntityList: 'EntityList(rows: {left, right, rightVariant?}[], size?: "small"|"default", header?, footer?)',
+  Modal: 'Modal(title: string, open?: boolean, children: Component[], size?: "sm"|"md"|"lg")',
+  Carousel: 'Carousel(children: Component[][], variant?: "card"|"sunk")',
+  Image: "Image(alt: string, src?: string)",
+  ImageBlock: "ImageBlock(src: string, alt?: string)",
+  ImageGallery: "ImageGallery(images: {src, alt?, details?}[])",
+  Chips: 'Chips(name: string, type?: "single"|"multiple", items: ChipItem[], rules?, defaultValue?)',
+  ChipItem: "ChipItem(value: string, label: string, icon?, disabled?: boolean)",
+  Slider: 'Slider(name: string, variant: "continuous"|"discrete", min: number, max: number, step?: number, defaultValue?: number[], label?, rules?, value?)',
+  DatePicker: 'DatePicker(name: string, mode?: "single"|"range", rules?, value?)',
+  EditableTable: "EditableTable(name?: string, columns: {type, key?, header?, width?, options?}[], data: {id, values}[])",
+  AreaChart: 'AreaChart(labels: string[], series: Series[], variant?: "linear"|"natural"|"step", xLabel?, yLabel?, height?)',
+  RadarChart: "RadarChart(labels: string[], series: Series[])",
+  RadialChart: "RadialChart(labels: string[], values: number[])",
+  Slice: "Slice(category: string, value: number)",
+  Point: "Point(x: number, y: number, z?: number)",
+  ScatterSeries: "ScatterSeries(name: string, points: Point[])",
+  ScatterChart: "ScatterChart(datasets: ScatterSeries[], xLabel?, yLabel?)",
+  Text: 'Text(variant?: "text"|"number", value: string, subtext?, subtextVariant?: "text"|"number"|"metric", size?: "xs"|"sm"|"md"|"lg")',
+  BoldText: 'BoldText(variant?: "text"|"number", value: string, subtext?, subtextVariant?: "text"|"number"|"metric", size?: "xs"|"sm"|"md"|"lg")',
+  IconText: 'IconText(icon: Icon, iconVariant?, iconSize?, title: string, subtitle?, bold?, layout?: "horizontal"|"vertical")',
+  ImageText: 'ImageText(src: string, alt?, title: string, subtitle?, bold?, layout?: "horizontal"|"vertical", imageSize?)',
+  ImageTextLarge: "ImageTextLarge(src: string, alt?, title: string, subtitle?, bold?)",
+  MetricIndicatorInline: "MetricIndicatorInline(value: string, subtext?, trend?: {direction, value})",
+  MetricIndicatorWithStrikethrough: "MetricIndicatorWithStrikethrough(value: string, subtext?, previousValue?, trend?: {direction, value})",
+  SnippetCardBlock: "SnippetCardBlock(items: SnippetCardItem[], layout?, responsive?, action?, gap?)",
+  SnippetCardItem: "SnippetCardItem(id?, lhs: IconText|ImageText, rhs?: Text|BoldText)",
+  OverviewCardBlock: 'OverviewCardBlock(items: OverviewCardItem[], layout?: "grid"|"carousel", responsive?, action?, gap?)',
+  OverviewCardItem: "OverviewCardItem(id?, top: IconText|ImageText|Text, bottom?: MetricIndicatorInline)",
+  ContextCardBlock: 'ContextCardBlock(items: ContextCardItem[], layout?: "grid"|"carousel", responsive?, action?, gap?)',
+  ContextCardItem: 'ContextCardItem(id?, title: string|Tag, body?, bgColor?: "gray", bgImageSrc?, bgImageAlt?)',
+  CompositeCardBlock: 'CompositeCardBlock(items: CompositeCardItem[], layout?: "grid"|"carousel", responsive?, action?, gap?)',
+  CompositeCardItem: "CompositeCardItem(id?, header?, body: Component[], footer?: {price?, button?})",
+  VisualCardBlock: 'VisualCardBlock(items: VisualCardItem[], layout?: "grid"|"carousel", responsive?, action?, gap?)',
+  VisualCardItem: "VisualCardItem(body: BoldText, id?, bgImageSrc?, tag?, bgImageAlt?)",
 };

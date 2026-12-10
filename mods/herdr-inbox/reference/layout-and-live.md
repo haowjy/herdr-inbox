@@ -1,13 +1,16 @@
-# herdr-inbox Reference — Tabs, Accordions & Live Queries
+# herdr-inbox Reference — Headers, Tabs, Accordions, Carousels, Modals & Live Queries
 
 > Generated from `library.js` + `config.json`.
 
 ## Signatures
 
+- `InlineHeader(heading: string, description?: string)`
 - `Tabs(items: TabItem[])`
 - `TabItem(value: string, trigger: string, content: Component[])`
 - `Accordion(items: AccordionItem[])`
 - `AccordionItem(value: string, trigger: string, content: Component[])`
+- `Carousel(children: Component[][], variant?: "card"|"sunk")`
+- `Modal(title: string, open?: boolean, children: Component[], size?: "sm"|"md"|"lg")`
 
 ## Live read-only `Query` tools
 
@@ -48,6 +51,9 @@ Tabs(items: TabItem[]) — Tabbed sections for organizing dense dashboards witho
 TabItem(value: string, trigger: string, content: any[]) — One tab inside Tabs: value (unique id), trigger (tab label), content (Component[]).
 Accordion(items: AccordionItem[]) — Expandable/collapsible sections for background context and details on demand.
 AccordionItem(value: string, trigger: string, content: any[]) — Collapsible section inside Accordion: value (unique id), trigger (title), content (Component[]).
+InlineHeader(heading: string, description?: string) — Compact section heading with an optional one-line description, for use inside cards.
+Modal(title: string, open?: any, children: any[], size?: "sm" | "md" | "lg") — Modal dialog. open is a boolean/$variable; children render inside the modal panel.
+Carousel(children: any[][], variant?: "card" | "sunk") — Horizontal scrollable carousel of slide arrays.
 
 ## Hoisting & Streaming (CRITICAL)
 

@@ -1,4 +1,4 @@
-# herdr-inbox Reference — Data, Tables, Steps & Code
+# herdr-inbox Reference — Data, Tables, Media, Steps & Code
 
 > Generated from `library.js` + `config.json`.
 
@@ -6,12 +6,18 @@
 
 - `Table(columns: Col[])`
 - `Col(label: string, data: any[], type?: "string"|"number"|"action")`
+- `EditableTable(name?: string, columns: {type, key?, header?, width?, options?}[], data: {id, values}[])`
+- `EntityList(rows: {left, right, rightVariant?}[], size?: "small"|"default", header?, footer?)`
 - `ListBlock(items: ListItem[], variant?: "number"|"image", size?: "default"|"small")`
 - `ListItem(title: string, subtitle?: string, image?, actionLabel?: string, action?)`
 - `Steps(items: StepsItem[])`
 - `StepsItem(title: string, details: string)`
 - `TagBlock(tags: string[], size?: "sm"|"md"|"lg")`
 - `Tag(text: string, icon?, size?: "sm"|"md"|"lg", variant?: "neutral"|"info"|"success"|"warning"|"danger")`
+- `Icon(name: string, category?: string)`
+- `Image(alt: string, src?: string)`
+- `ImageBlock(src: string, alt?: string)`
+- `ImageGallery(images: {src, alt?, details?}[])`
 - `CodeBlock(language: string, codeString: string)`
 - `Separator(orientation?: "horizontal"|"vertical", decorative?: boolean)`
 - `TextCallout(variant?: "neutral"|"info"|"warning"|"success"|"danger", title?, description?)`
@@ -47,6 +53,12 @@ ListItem(title: string, subtitle?: string, image?: {src: string, alt: string}, a
 CodeBlock(language: string, codeString: string) — Monospace code block with language label.
 Separator(orientation?: "horizontal" | "vertical", decorative?: boolean) — Visual divider line. orientation: "horizontal" (default) | "vertical".
 TextCallout(variant?: "neutral" | "info" | "warning" | "success" | "danger", title?: string, description?: string) — Compact inline callout. variant: "neutral"|"info"|"warning"|"success"|"danger".
+Icon(name: string, category?: string) — Lucide icon by kebab-case name (e.g. 'circle-check', 'rocket'). Optional category for topical fallback.
+EntityList(rows?: {left: string, right: string, rightVariant?: "text" | "number"}[], size?: "small" | "default", header?: {left: string, right: string, rightVariant?: "text" | "number"}, footer?: {left: string, right: string, rightVariant?: "text" | "number"}) — Two-column key/value rows ({ left, right, rightVariant?: "text"|"number" }). size "default" supports optional header/footer.
+Image(alt: string, src?: string) — Image with alt text and optional URL or local path.
+ImageBlock(src: string, alt?: string) — Standalone image block with caption/alt fallback.
+ImageGallery(images: {src: string, alt?: string, details?: string}[]) — Responsive grid gallery of images ({ src, alt?, details? }).
+EditableTable(name?: string, columns?: {type: "text" | "number" | "date-single" | "select" | "url", key?: string, header?: string, width?: number, options?: {value: string, label: string}[]}[], data?: {id: string, values: (string | number)[]}[]) — Inline editable spreadsheet-style table; edits stage as a form/control answer.
 
 ## Hoisting & Streaming (CRITICAL)
 
