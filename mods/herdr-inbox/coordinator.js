@@ -1150,8 +1150,6 @@ class InboxCoordinator {
       mod: "herdr-inbox",
       kind: "window",
       key: `herdr-inbox-popout-${pageId}`,
-      width: 680,
-      height: 620,
       props: { mode: "page", page: pageId, popout: true },
     });
   }

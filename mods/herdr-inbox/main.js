@@ -90,6 +90,9 @@ export default class HerdrInbox extends View {
     this.selectedPageId = null;
     this.scope = "this"; // "this" | "all" in floating window
     this.expandedEarlier = new Set();
+    this.popoutW = 680;
+    this.popoutH = 620;
+    this.resizeDrag = null;
     // View-owned GPUI text editors (both composer and Form inputs) so closing
     // another view never releases an entity this view still renders.
     this.textStates = new Map(); // key -> { state, resetSeq? }
@@ -966,9 +969,29 @@ export default class HerdrInbox extends View {
     );
 
     const root = div()
+      .relative()
       .flex()
       .flex_col()
-      .size_full()
+      .when(isPopout, (el) =>
+        el
+          .w(this.popoutW)
+          .h(this.popoutH)
+          .on_mouse_move((e, cx) => {
+            if (!this.resizeDrag) return;
+            if (e.pressed_button !== "left") {
+              this.resizeDrag = null;
+              return;
+            }
+            const { startX, startY, startW, startH } = this.resizeDrag;
+            this.popoutW = Math.max(360, Math.min(1280, Math.round(startW + (e.position.x - startX))));
+            this.popoutH = Math.max(320, Math.min(960, Math.round(startH + (e.position.y - startY))));
+            cx.notify();
+          })
+          .on_mouse_up("left", () => {
+            this.resizeDrag = null;
+          })
+      )
+      .when(!isPopout, (el) => el.size_full())
       .bg(t.background)
       .text_color(t.foreground)
       .child(header)
@@ -1011,92 +1034,54 @@ export default class HerdrInbox extends View {
           .border_r_1()
           .border_color(t.border)
           .flex()
-          .flex_col()
+          .flex_row()
+          .flex_wrap()
+          .items_center()
           .gap(5)
           .child(
             div()
+              .h(16)
+              .px(5)
+              .rounded(RADIUS.sm)
+              .bg(t.accent + "26")
               .flex()
-              .flex_row()
               .items_center()
-              .justify_between()
-              .gap(8)
-              .child(
-                div()
-                  .flex()
-                  .flex_row()
-                  .items_center()
-                  .gap(6)
-                  .child(
-                    div()
-                      .h(16)
-                      .px(5)
-                      .rounded(RADIUS.sm)
-                      .bg(t.accent + "26")
-                      .flex()
-                      .items_center()
-                      .text_size(TYPE.xs)
-                      .font_semibold()
-                      .text_color(t.accent)
-                      .child(progressText)
-                  )
-              )
-              .child(
-                div()
-                  .id(`clear-staged-${page.pageId}`)
-                  .px(6)
-                  .py(2)
-                  .rounded(RADIUS.sm)
-                  .text_size(TYPE.xs)
-                  .text_color(t.muted)
-                  .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                  .cursor_pointer()
-                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                  .on_click(() => {
-                    this.copiedAnswers = false;
-                    this.copiedAnswersSeq += 1;
-                    coordinator.clearStaged(page.pageId);
-                  })
-                  .child("Clear staged")
-              )
+              .text_size(TYPE.xs)
+              .font_semibold()
+              .text_color(t.accent)
+              .child(progressText)
           )
-          .child(
-            div()
-              .flex()
-              .flex_row()
-              .flex_wrap()
-              .gap(4)
-              .children(
-                stagedEntries.map(([ctrlKey, item], idx) => {
-                  const rawChip = String(item.label || item.message || "").split("\n")[0];
-                  const chipLabel =
-                    rawChip.length > 36 ? rawChip.slice(0, 33) + "…" : rawChip;
-                  return div()
-                    .id(`staged-chip-${page.pageId}-${idx}`)
-                    .px(7)
-                    .py(2)
-                    .rounded(RADIUS.full)
-                    .bg(t.surface)
-                    .border_1()
-                    .border_color(t.border)
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(5)
-                    .text_size(TYPE.xs)
-                    .text_color(t.foreground)
-                    .hover((s) => s.bg(t.hover))
-                    .cursor_pointer()
-                    .tooltip("Click to unstage")
-                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                    .on_click(() => {
-                      this.copiedAnswers = false;
-                      this.copiedAnswersSeq += 1;
-                      coordinator.unstage(page.pageId, ctrlKey);
-                    })
-                    .child(`${idx + 1}. ${chipLabel}`)
-                    .child(div().text_color(t.dim).child("×"));
+          .children(
+            stagedEntries.map(([ctrlKey, item], idx) => {
+              const rawChip = String(item.label || item.message || "").split("\n")[0];
+              const chipLabel =
+                rawChip.length > 36 ? rawChip.slice(0, 33) + "…" : rawChip;
+              return div()
+                .id(`staged-chip-${page.pageId}-${idx}`)
+                .px(7)
+                .py(2)
+                .rounded(RADIUS.full)
+                .bg(t.surface)
+                .border_1()
+                .border_color(t.border)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(5)
+                .text_size(TYPE.xs)
+                .text_color(t.foreground)
+                .hover((s) => s.bg(t.hover))
+                .cursor_pointer()
+                .tooltip("Click to unstage")
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click(() => {
+                  this.copiedAnswers = false;
+                  this.copiedAnswersSeq += 1;
+                  coordinator.unstage(page.pageId, ctrlKey);
                 })
-              )
+                .child(`${idx + 1}. ${chipLabel}`)
+                .child(div().text_color(t.dim).child("×"));
+            })
           )
       );
     }
@@ -1191,43 +1176,45 @@ export default class HerdrInbox extends View {
                   .child("Clear")
               )
             )
-            .child(
-              div()
-                .id(`copy-staged-${page.pageId}`)
-                .h(26)
-                .px(10)
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(RADIUS.md)
-                .bg(t.raised)
-                .border_1()
-                .border_color(t.border)
-                .text_size(TYPE.sm)
-                .text_color(hasContent ? t.foreground : t.dim)
-                .opacity(hasContent ? 1 : 0.5)
-                .when(hasContent, (el) =>
-                  el
-                    .cursor_pointer()
-                    .hover((s) => s.bg(t.hover))
-                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                    .on_click((_e, cx) => {
-                      const txt = coordinator.formatStagedAnswers(page.pageId);
-                      if (txt) {
-                        cx.write_to_clipboard(txt);
-                        this.copiedAnswers = true;
-                        const seq = ++this.copiedAnswersSeq;
-                        cx.notify();
-                        cx.timer.after(1800, () => {
-                          if (this.alive && this.copiedAnswersSeq === seq) {
-                            this.copiedAnswers = false;
-                            this.cx?.notify();
-                          }
-                        });
-                      }
-                    })
-                )
-                .child(this.copiedAnswers ? "Copied!" : "Copy")
+            .when(!canSend, (el) =>
+              el.child(
+                div()
+                  .id(`copy-staged-${page.pageId}`)
+                  .h(26)
+                  .px(10)
+                  .flex()
+                  .items_center()
+                  .justify_center()
+                  .rounded(RADIUS.md)
+                  .bg(t.raised)
+                  .border_1()
+                  .border_color(t.border)
+                  .text_size(TYPE.sm)
+                  .text_color(hasContent ? t.foreground : t.dim)
+                  .opacity(hasContent ? 1 : 0.5)
+                  .when(hasContent, (btn) =>
+                    btn
+                      .cursor_pointer()
+                      .hover((s) => s.bg(t.hover))
+                      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                      .on_click((_e, cx) => {
+                        const txt = coordinator.formatStagedAnswers(page.pageId);
+                        if (txt) {
+                          cx.write_to_clipboard(txt);
+                          this.copiedAnswers = true;
+                          const seq = ++this.copiedAnswersSeq;
+                          cx.notify();
+                          cx.timer.after(1800, () => {
+                            if (this.alive && this.copiedAnswersSeq === seq) {
+                              this.copiedAnswers = false;
+                              this.cx?.notify();
+                            }
+                          });
+                        }
+                      })
+                  )
+                  .child(this.copiedAnswers ? "Copied!" : "Copy")
+              )
             )
             .when(canSend, (el) =>
               el.child(
@@ -1266,6 +1253,39 @@ export default class HerdrInbox extends View {
 
     composerDock.child(composerCard);
     root.child(composerDock);
+
+    // Bottom-right corner drag grip for resizing the floating pop-out window
+    if (isPopout) {
+      root.child(
+        div()
+          .id(`popout-resize-${page.pageId}`)
+          .absolute()
+          .right(0)
+          .bottom(0)
+          .w(16)
+          .h(16)
+          .flex()
+          .items_end()
+          .justify_end()
+          .pr(3)
+          .pb(2)
+          .cursor_nwse_resize()
+          .text_size(10)
+          .text_color(t.dim)
+          .hover((s) => s.text_color(t.foreground))
+          .tooltip("Drag to resize")
+          .on_mouse_down("left", (e, cx) => {
+            cx.stop_propagation();
+            this.resizeDrag = {
+              startX: e.position.x,
+              startY: e.position.y,
+              startW: this.popoutW,
+              startH: this.popoutH,
+            };
+          })
+          .child("◢")
+      );
+    }
 
     return root;
   }
