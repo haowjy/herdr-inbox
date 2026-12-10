@@ -4,36 +4,36 @@
 
 If you use `herdr-file-viewer`'s `dock-main` layout, these two small edits add:
 
-1. **Optional Dashboards sidebar block** in `dock-main.json` (right after `agents`, above `notes` if present). The block keeps `"id": "inbox"` for compatibility and starts `"hidden": true`, while the layout switch defaults `"default": true`: when `openui-dashboard` is installed, Herdr applies the switch's `"on"` state and shows Dashboards; when `openui-dashboard` is not installed, `dock-main` still loads cleanly with zero errors.
+1. **Optional Dashboards sidebar block** in `dock-main.json` (right after `agents`, above `notes` if present). The block starts `"hidden": true`, while the layout switch defaults `"default": true`: when `openui-dashboard` is installed, Herdr applies the switch's `"on"` state and shows Dashboards; when `openui-dashboard` is not installed, `dock-main` still loads cleanly with zero errors.
 2. **"Open agent page beside" hover icon** in `viewer-pane/main.js` (right next to *"Open viewer beside"*), shown on any local or remote terminal pane.
 
 ## 1. `dock-main.json`
 
-Add the `inbox` switch inside the root `"options"` object:
+Add the `dashboards` switch inside the root `"options"` object:
 
 ```json
 "options": {
   "...existing options...": {},
-  "inbox": {
+  "dashboards": {
     "kind": "switch",
     "label": "Dashboards",
     "description": "Show agent pages in the sidebar (requires openui-dashboard mod).",
     "default": true,
     "set": {
-      "on": { "inbox": { "hidden": false } },
-      "off": { "inbox": { "hidden": true } }
+      "on": { "dashboards": { "hidden": false } },
+      "off": { "dashboards": { "hidden": true } }
     }
   }
 }
 ```
 
-Insert the `inbox` block in `sidebar-lists`'s `"children"` array right after `agents` (and above `notes`, if present):
+Insert the `dashboards` block in `sidebar-lists`'s `"children"` array right after `agents` (and above `notes`, if present):
 
 ```json
 { "id": "spaces", "...": "..." },
 { "id": "agents", "...": "..." },
 {
-  "id": "inbox",
+  "id": "dashboards",
   "type": "block",
   "min": 32,
   "hidden": true,

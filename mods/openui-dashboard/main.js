@@ -130,7 +130,7 @@ function findLayoutNode(node, id) {
 }
 
 function toggleSidebarCollapse() {
-  const node = findLayoutNode(layout(), "inbox");
+  const node = findLayoutNode(layout(), "dashboards");
   if (!node) return;
   if (node.size?.px === SIDEBAR_HEADER_PX) {
     let saved = { weight: 1 };
@@ -158,7 +158,7 @@ function openImageLightbox(src, alt) {
   });
 }
 
-export default class HerdrInbox extends View {
+export default class OpenUIDashboard extends View {
   init(_props, cx) {
     this.cx = cx;
     this.alive = true;
@@ -588,7 +588,7 @@ export default class HerdrInbox extends View {
     );
 
     const body = div()
-      .id("inbox-sidebar-scroll")
+      .id("dashboards-sidebar-scroll")
       .flex()
       .flex_col()
       .flex_1()
@@ -613,12 +613,12 @@ export default class HerdrInbox extends View {
     }
 
     const totalPages = groups.reduce((sum, g) => sum + g.active.length, 0);
-    const layoutBlock = findLayoutNode(layout(), "inbox");
+    const layoutBlock = findLayoutNode(layout(), "dashboards");
     const canCollapse = Boolean(layoutBlock);
     const isCollapsed = layoutBlock?.size?.px === SIDEBAR_HEADER_PX;
 
     const header = div()
-      .id("inbox-sidebar-header")
+      .id("dashboards-sidebar-header")
       .h(SIDEBAR_HEADER_PX)
       .w_full()
       .flex_none()
@@ -667,7 +667,7 @@ export default class HerdrInbox extends View {
       )
       .child(
         div()
-          .id("inbox-sidebar-popout")
+          .id("dashboards-sidebar-popout")
           .size(26)
           .flex_none()
           .rounded(6)
@@ -727,7 +727,7 @@ export default class HerdrInbox extends View {
     );
 
     for (const page of group.active) {
-      sec.child(this.renderInboxCard(page, { inWindow }));
+      sec.child(this.renderDashboardCard(page, { inWindow }));
     }
 
     if (group.ended.length > 0) {
@@ -758,7 +758,7 @@ export default class HerdrInbox extends View {
       );
       if (open) {
         for (const page of group.ended) {
-          sec.child(this.renderInboxCard(page, { inWindow }));
+          sec.child(this.renderDashboardCard(page, { inWindow }));
         }
       }
     }
@@ -766,7 +766,7 @@ export default class HerdrInbox extends View {
     return sec;
   }
 
-  renderInboxCard(page, { inWindow }) {
+  renderDashboardCard(page, { inWindow }) {
     const t = theme();
     const isSelected = inWindow && this.selectedPageId === page.pageId;
     const iconEl = appIcon(page.program, 14, t);
@@ -850,7 +850,7 @@ export default class HerdrInbox extends View {
           .when(!page.ended && page.isLiveAgent, (el) =>
             el.child(
               iconBtn(
-                `inbox-jump-${page.pageId}`,
+                `dashboards-jump-${page.pageId}`,
                 "agent",
                 "Go to agent",
                 () => coordinator.focusAgent(page.pageId),
@@ -863,7 +863,7 @@ export default class HerdrInbox extends View {
       );
 
     const card = div()
-      .id(`inbox-card-${page.pageId}`)
+      .id(`dashboards-card-${page.pageId}`)
       .flex()
       .flex_col()
       .gap(3)
