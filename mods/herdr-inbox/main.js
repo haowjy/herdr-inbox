@@ -12,6 +12,10 @@ function appIcon(program, size, t) {
     : image(program.icon).size(size).flex_none();
 }
 
+function modIcon(name, size, color) {
+  return svg(`mods/herdr-inbox/icons/${name}.svg`).size(size).flex_none().text_color(color);
+}
+
 function statusMark(status, ended, t) {
   if (ended) {
     return div().w(14).flex_none().flex().items_center().justify_center().child(
@@ -427,17 +431,15 @@ export default class HerdrInbox extends View {
                 .items_center()
                 .justify_center()
                 .rounded(RADIUS.sm)
-                .text_size(TYPE.md)
-                .text_color(t.muted)
                 .tooltip("Go to agent")
-                .hover((s) => s.bg(t.raised).text_color(t.foreground))
+                .hover((s) => s.bg(t.raised))
                 .cursor_pointer()
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click((_e, cx) => {
                   cx.stop_propagation();
                   coordinator.focusAgent(page.pageId);
                 })
-                .child("↗")
+                .child(modIcon("agent", 13, t.muted))
             )
           )
           .child(statusMark(page.status, page.ended, t))
@@ -661,69 +663,74 @@ export default class HerdrInbox extends View {
             el.child(
               div()
                 .id(`attach-agent-${page.pageId}`)
-                .px(6)
-                .py(2)
+                .w(22)
+                .h(22)
                 .rounded(RADIUS.sm)
-                .text_size(TYPE.xs)
-                .text_color(t.muted)
+                .flex()
+                .items_center()
+                .justify_center()
                 .cursor_pointer()
-                .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                .tooltip("Move this page beside its agent")
+                .hover((s) => s.bg(t.hover))
+                .tooltip("Attach beside agent")
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click((_e, cx) =>
                   coordinator.attachBesideAgent(page.pageId, cx, overlayId)
                 )
-                .child("Attach to agent")
+                .child(modIcon("split", 14, t.muted))
             )
           )
           .when(!inWindow && (isSplit || isPopout), (el) =>
             el.child(
               div()
                 .id(`move-tab-${page.pageId}`)
-                .px(6)
-                .py(2)
+                .w(22)
+                .h(22)
                 .rounded(RADIUS.sm)
-                .text_size(TYPE.xs)
-                .text_color(t.muted)
+                .flex()
+                .items_center()
+                .justify_center()
                 .cursor_pointer()
-                .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                .tooltip("Move this page to its own tab")
+                .hover((s) => s.bg(t.hover))
+                .tooltip("Move to tab")
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click(() => coordinator.moveToTab(page.pageId, overlayId))
-                .child("Move to tab")
+                .child(modIcon("tab", 14, t.muted))
             )
           )
           .when(!inWindow && !isPopout, (el) =>
             el.child(
               div()
                 .id(`popout-page-${page.pageId}`)
-                .px(6)
-                .py(2)
+                .w(22)
+                .h(22)
                 .rounded(RADIUS.sm)
-                .text_size(TYPE.xs)
-                .text_color(t.muted)
+                .flex()
+                .items_center()
+                .justify_center()
                 .cursor_pointer()
-                .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                .tooltip("Pop out into a floating window")
+                .hover((s) => s.bg(t.hover))
+                .tooltip("Pop out into floating window")
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click(() => coordinator.popOutPage(page.pageId, true))
-                .child("Pop out")
+                .child(modIcon("popout", 14, t.muted))
             )
           )
           .when(!page.ended && page.isLiveAgent, (el) =>
             el.child(
               div()
                 .id(`jump-agent-${page.pageId}`)
-                .px(6)
-                .py(2)
+                .w(22)
+                .h(22)
                 .rounded(RADIUS.sm)
-                .text_size(TYPE.xs)
-                .text_color(t.accent)
+                .flex()
+                .items_center()
+                .justify_center()
                 .cursor_pointer()
                 .hover((s) => s.bg(t.hover))
+                .tooltip("Go to agent")
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click(() => coordinator.focusAgent(page.pageId))
-                .child("Go to agent ↗")
+                .child(modIcon("agent", 14, t.accent))
             )
           )
           .when(isPopout && Boolean(overlayId), (el) =>
@@ -1042,8 +1049,6 @@ export default class HerdrInbox extends View {
               .bg(t.raised)
               .border_1()
               .border_color(t.border)
-              .text_size(16)
-              .text_color(t.foreground)
               .hover((s) => s.bg(t.hover))
               .tooltip(expanded ? "Collapse message box" : "Expand message box")
               .cursor_pointer()
@@ -1051,7 +1056,7 @@ export default class HerdrInbox extends View {
               .on_click(() => {
                 coordinator.toggleComposerExpanded(page.pageId);
               })
-              .child(expanded ? "⤡" : "⤢")
+              .child(modIcon(expanded ? "collapse" : "expand", 15, t.foreground))
           )
       );
     }
