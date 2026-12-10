@@ -25,6 +25,90 @@ function clampStep(val, min, max, step) {
   return Number(Math.min(max, Math.max(min, snapped)).toFixed(4));
 }
 
+function defaultCheckedMap(items) {
+  const defaults = {};
+  for (const it of items) {
+    if (it?.props?.name && it.props.defaultChecked) {
+      defaults[it.props.name] = true;
+    }
+  }
+  return defaults;
+}
+
+function renderChoiceRows(items, opts) {
+  const {
+    keyPrefix,
+    t,
+    canvasBg,
+    disabled,
+    align = "start",
+    trailingIndicator = false,
+    accentRow = true,
+    descSize = TYPE.sm,
+    getItemKey,
+    isSelected,
+    renderIndicator,
+    onSelect,
+  } = opts;
+
+  const list = div().w_full().min_w(0).flex().flex_col().gap(6);
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]?.props ?? {};
+    const itemKey = getItemKey(item, i);
+    const active = isSelected(itemKey, item, i);
+    const indicator = renderIndicator(active);
+    const body = div()
+      .flex()
+      .flex_col()
+      .gap(1)
+      .flex_1()
+      .min_w(0)
+      .child(
+        div()
+          .text_size(TYPE.md)
+          .font_medium()
+          .text_color(t.foreground)
+          .child(String(item.label ?? itemKey))
+      )
+      .when(Boolean(item.description), (el) =>
+        el.child(
+          div()
+            .text_size(descSize)
+            .text_color(t.muted)
+            .child(String(item.description))
+        )
+      );
+
+    let row = div()
+      .id(`${keyPrefix}-${i}`)
+      .flex()
+      .flex_row()
+      [align === "center" ? "items_center" : "items_start"]()
+      .when(trailingIndicator, (el) => el.justify_between())
+      .gap(trailingIndicator ? 10 : 8)
+      .px(10)
+      .py(7)
+      .rounded(RADIUS.md)
+      .bg(accentRow && active ? t.accent + "18" : canvasBg)
+      .border_1()
+      .border_color(accentRow && active ? t.accent : t.border);
+
+    row = trailingIndicator ? row.child(body).child(indicator) : row.child(indicator).child(body);
+
+    if (disabled) {
+      row = row.opacity(0.6);
+    } else {
+      row = row
+        .cursor_pointer()
+        .when(!(accentRow && active), (el) => el.hover((s) => s.bg(t.hover)))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click(() => onSelect(itemKey, active));
+    }
+    list.child(row);
+  }
+  return list;
+}
+
 export function renderFormNode(node, keyId, activeFormKey, ctx) {
   const {
     t,
@@ -867,260 +951,107 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const fieldName = String(p.name ?? keyId);
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
-      const disabled = controlsDisabled || sent;
+      const disabled = controlsDisabled || (activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false);
       const current = getFormField(formKey, fieldName, p.value ?? p.defaultValue ?? null);
-
-      const list = div().w_full().min_w(0).flex().flex_col().gap(6);
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]?.props ?? {};
-        const val = String(item.value ?? item.label ?? i);
-        const selected = current === val;
-        let row = div()
-          .id(`${keyId}-rad-${i}`)
-          .flex()
-          .flex_row()
-          .items_start()
-          .gap(8)
-          .px(10)
-          .py(7)
-          .rounded(RADIUS.md)
-          .bg(selected ? t.accent + "18" : canvasBg)
-          .border_1()
-          .border_color(selected ? t.accent : t.border)
-          .child(
-            div()
-              .w(14)
-              .h(14)
-              .mt(2)
-              .flex_none()
-              .flex()
-              .items_center()
-              .justify_center()
-              .rounded(RADIUS.full)
-              .border_1()
-              .border_color(selected ? t.accent : t.muted)
-              .bg(selected ? t.accent : t.surface)
-              .when(selected, (el) =>
-                el.child(div().w(6).h(6).rounded(RADIUS.full).bg(t.accent_foreground))
-              )
-          )
-          .child(
-            div()
-              .flex()
-              .flex_col()
-              .gap(1)
-              .flex_1()
-              .min_w(0)
-              .child(
-                div()
-                  .text_size(TYPE.md)
-                  .font_medium()
-                  .text_color(t.foreground)
-                  .child(String(item.label ?? val))
-              )
-              .when(Boolean(item.description), (el) =>
-                el.child(
-                  div()
-                    .text_size(TYPE.sm)
-                    .text_color(t.muted)
-                    .child(String(item.description))
-                )
-              )
-          );
-        if (disabled) {
-          row = row.opacity(0.6);
-        } else {
-          row = row
-            .cursor_pointer()
-            .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click(() => setFormField(formKey, fieldName, val));
-        }
-        list.child(row);
-      }
-      return list;
+      return renderChoiceRows(items, {
+        keyPrefix: `${keyId}-rad`,
+        t,
+        canvasBg,
+        disabled,
+        getItemKey: (item, i) => String(item.value ?? item.label ?? i),
+        isSelected: (val) => current === val,
+        renderIndicator: (selected) =>
+          div()
+            .w(14)
+            .h(14)
+            .mt(2)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(RADIUS.full)
+            .border_1()
+            .border_color(selected ? t.accent : t.muted)
+            .bg(selected ? t.accent : t.surface)
+            .when(selected, (el) =>
+              el.child(div().w(6).h(6).rounded(RADIUS.full).bg(t.accent_foreground))
+            ),
+        onSelect: (val) => setFormField(formKey, fieldName, val),
+      });
     }
 
     case "CheckBoxGroup": {
       const fieldName = String(p.name ?? keyId);
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
-      const disabled = controlsDisabled || sent;
-
-      const defaults = {};
-      for (const it of items) {
-        if (it?.props?.name && it.props.defaultChecked) {
-          defaults[it.props.name] = true;
-        }
-      }
-      const current = getFormField(formKey, fieldName, p.value ?? defaults);
-
-      const list = div().w_full().min_w(0).flex().flex_col().gap(6);
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]?.props ?? {};
-        const itemName = String(item.name ?? item.label ?? i);
-        const checked = Boolean(current && current[itemName]);
-        let row = div()
-          .id(`${keyId}-chk-${i}`)
-          .flex()
-          .flex_row()
-          .items_start()
-          .gap(8)
-          .px(10)
-          .py(7)
-          .rounded(RADIUS.md)
-          .bg(checked ? t.accent + "18" : canvasBg)
-          .border_1()
-          .border_color(checked ? t.accent : t.border)
-          .child(
-            div()
-              .w(14)
-              .h(14)
-              .mt(2)
-              .flex_none()
-              .flex()
-              .items_center()
-              .justify_center()
-              .rounded(RADIUS.sm)
-              .border_1()
-              .border_color(checked ? t.accent : t.muted)
-              .bg(checked ? t.accent : t.surface)
-              .when(checked, (el) =>
-                el
-                  .text_size(COMPACT_TYPE.xs)
-                  .font_semibold()
-                  .text_color(t.accent_foreground)
-                  .child("✓")
-              )
-          )
-          .child(
-            div()
-              .flex()
-              .flex_col()
-              .gap(1)
-              .flex_1()
-              .min_w(0)
-              .child(
-                div()
-                  .text_size(TYPE.md)
-                  .font_medium()
-                  .text_color(t.foreground)
-                  .child(String(item.label ?? itemName))
-              )
-              .when(Boolean(item.description), (el) =>
-                el.child(
-                  div()
-                    .text_size(TYPE.sm)
-                    .text_color(t.muted)
-                    .child(String(item.description))
-                )
-              )
-          );
-        if (disabled) {
-          row = row.opacity(0.6);
-        } else {
-          row = row
-            .cursor_pointer()
-            .when(!checked, (el) => el.hover((s) => s.bg(t.hover)))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click(() => {
-              const next = { ...(current || {}), [itemName]: !checked };
-              setFormField(formKey, fieldName, next);
-            });
-        }
-        list.child(row);
-      }
-      return list;
+      const disabled = controlsDisabled || (activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false);
+      const current = getFormField(formKey, fieldName, p.value ?? defaultCheckedMap(items));
+      return renderChoiceRows(items, {
+        keyPrefix: `${keyId}-chk`,
+        t,
+        canvasBg,
+        disabled,
+        getItemKey: (item, i) => String(item.name ?? item.label ?? i),
+        isSelected: (itemName) => Boolean(current && current[itemName]),
+        renderIndicator: (checked) =>
+          div()
+            .w(14)
+            .h(14)
+            .mt(2)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(RADIUS.sm)
+            .border_1()
+            .border_color(checked ? t.accent : t.muted)
+            .bg(checked ? t.accent : t.surface)
+            .when(checked, (el) =>
+              el
+                .text_size(COMPACT_TYPE.xs)
+                .font_semibold()
+                .text_color(t.accent_foreground)
+                .child("✓")
+            ),
+        onSelect: (itemName, checked) =>
+          setFormField(formKey, fieldName, { ...(current || {}), [itemName]: !checked }),
+      });
     }
 
     case "SwitchGroup": {
       const fieldName = String(p.name ?? keyId);
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const sent = activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false;
-      const disabled = controlsDisabled || sent;
-
-      const defaults = {};
-      for (const it of items) {
-        if (it?.props?.name && it.props.defaultChecked) {
-          defaults[it.props.name] = true;
-        }
-      }
-      const current = getFormField(formKey, fieldName, p.value ?? defaults);
-
-      const list = div().w_full().min_w(0).flex().flex_col().gap(6);
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]?.props ?? {};
-        const itemName = String(item.name ?? item.label ?? i);
-        const on = Boolean(current && current[itemName]);
-        let row = div()
-          .id(`${keyId}-sw-${i}`)
-          .flex()
-          .flex_row()
-          .items_center()
-          .justify_between()
-          .gap(10)
-          .px(10)
-          .py(7)
-          .rounded(RADIUS.md)
-          .bg(canvasBg)
-          .border_1()
-          .border_color(t.border)
-          .child(
-            div()
-              .flex()
-              .flex_col()
-              .gap(1)
-              .flex_1()
-              .min_w(0)
-              .child(
-                div()
-                  .text_size(TYPE.md)
-                  .font_medium()
-                  .text_color(t.foreground)
-                  .child(String(item.label ?? itemName))
-              )
-              .when(Boolean(item.description), (el) =>
-                el.child(
-                  div()
-                    .text_size(TYPE.xs)
-                    .text_color(t.muted)
-                    .child(String(item.description))
-                )
-              )
-          )
-          .child(
-            div()
-              .w(30)
-              .h(16)
-              .flex_none()
-              .rounded(RADIUS.full)
-              .bg(on ? t.accent : t.raised)
-              .border_1()
-              .border_color(on ? t.accent : t.border)
-              .flex()
-              .items_center()
-              .px(2)
-              [on ? "justify_end" : "justify_start"]()
-              .child(div().w(10).h(10).rounded(RADIUS.full).bg(on ? t.accent_foreground : t.muted))
-          );
-        if (disabled) {
-          row = row.opacity(0.6);
-        } else {
-          row = row
-            .cursor_pointer()
-            .hover((s) => s.bg(t.hover))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click(() => {
-              const next = { ...(current || {}), [itemName]: !on };
-              setFormField(formKey, fieldName, next);
-            });
-        }
-        list.child(row);
-      }
-      return list;
+      const disabled = controlsDisabled || (activeFormKey ? Boolean(page.sentMap?.get(activeFormKey)) : false);
+      const current = getFormField(formKey, fieldName, p.value ?? defaultCheckedMap(items));
+      return renderChoiceRows(items, {
+        keyPrefix: `${keyId}-sw`,
+        t,
+        canvasBg,
+        disabled,
+        align: "center",
+        trailingIndicator: true,
+        accentRow: false,
+        descSize: TYPE.xs,
+        getItemKey: (item, i) => String(item.name ?? item.label ?? i),
+        isSelected: (itemName) => Boolean(current && current[itemName]),
+        renderIndicator: (on) =>
+          div()
+            .w(30)
+            .h(16)
+            .flex_none()
+            .rounded(RADIUS.full)
+            .bg(on ? t.accent : t.raised)
+            .border_1()
+            .border_color(on ? t.accent : t.border)
+            .flex()
+            .items_center()
+            .px(2)
+            [on ? "justify_end" : "justify_start"]()
+            .child(div().w(10).h(10).rounded(RADIUS.full).bg(on ? t.accent_foreground : t.muted)),
+        onSelect: (itemName, on) =>
+          setFormField(formKey, fieldName, { ...(current || {}), [itemName]: !on }),
+      });
     }
 
     case "Select": {

@@ -1060,11 +1060,17 @@ schema as the Herdr mod, and serves a live browser dashboard with "Copy answers"
   const poll = setInterval(() => store.sync(), 1500);
 
   const coreSource = fs.readFileSync(path.join(MOD_DIR, "core.js"), "utf8");
+  const actionsSource = fs.readFileSync(path.join(MOD_DIR, "openui-herdr-js", "actions.js"), "utf8");
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || "/", `http://${opts.host}`);
     if (url.pathname === "/core.js") {
       res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" });
       res.end(coreSource);
+      return;
+    }
+    if (url.pathname === "/openui-herdr-js/actions.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(actionsSource);
       return;
     }
     if (url.pathname === "/api/pages") {

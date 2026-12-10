@@ -1,3 +1,7 @@
+import { extractButtonAction } from "./openui-herdr-js/actions.js";
+
+export { extractButtonAction };
+
 // Pure-JS shared store core for herdr-inbox (zero Herdr or Node imports).
 // Used by the Herdr mod (coordinator.js), the standalone server
 // (bin/herdr-inbox-serve.mjs), and the standalone browser UI (/core.js).
@@ -56,34 +60,6 @@ export function splitStatementSources(source) {
   }
   flush();
   return map;
-}
-
-export function extractButtonAction(node) {
-  const label = String(node?.props?.label ?? node?.props?.name ?? "Click");
-  let action = node?.props?.action;
-  if (!action || typeof action !== "object") {
-    return { kind: "to_assistant", label, message: label };
-  }
-  if (action.name === "Action" && Array.isArray(action.args?.[0]?.els) && action.args[0].els[0]) {
-    action = action.args[0].els[0];
-  }
-  const name = action.name ?? action.type ?? "";
-  if (name === "OpenUrl" || name === "open_url") {
-    const url = String(
-      action.mappedProps?.url?.v ??
-        action.params?.url ??
-        action.args?.[0]?.v ??
-        ""
-    );
-    return { kind: "open_url", label, url };
-  }
-  const message = String(
-    action.mappedProps?.message?.v ??
-      action.params?.message ??
-      action.args?.[0]?.v ??
-      label
-  );
-  return { kind: "to_assistant", label, message };
 }
 
 export function isOpenUrlButton(node) {
