@@ -88,12 +88,12 @@ OpenUI's upstream benchmarks compare OpenUI Lang against JSON UI formats (`-45%`
 
 As one concrete example (not a multi-task benchmark suite), we ran a single 2-turn PR review task (Turn 1: initial dashboard with status, 2 open decisions, flags, and notes; Turn 2: remove Decision 1 after an answer and update test count to 16 passing) with the same model (`opencode/deepseek-v4.1-flash-free`):
 
-| Approach | Prompt read | Turn 1 output (time, ops) | Turn 2 update (time, ops) | 2-turn written | Interactive native UI? | Preview (Turn 1) |
-|---|---:|---:|---:|---:|---|---|
-| **Raw HTML** (`dashboard.html`) | 0 B | 28,498 B / ~7,125 tok (`1m 50s`, 7 ops) | 6,493 B diff / ~1,623 tok (`56s`, 15 edits) | **34,991 B (~8,748 tok)** | Browser only; composer overlapped content | ![Raw HTML](docs/benchmarks/raw-html.png) |
-| **Plain Markdown** (`dashboard.md`) | 0 B | 2,485 B / ~621 tok (`12s`, 1 write) | 2,100 B diff / ~525 tok (`15s`, 2 edits) | **4,585 B (~1,146 tok)** | No — static checkboxes, manual copy | Plain text `.md` |
-| **OpenUI — Full flat prompt** (82 comps) | 17,995 B (~4,499 tok) | 3,979 B / ~995 tok (`1m 30s`, 1 write) | 1,106 B / ~277 tok (`33s`, 1 patch) | **5,085 B (~1,271 tok)** | Native GPUI + 3-up KPI row + table | ![OpenUI flat prompt](docs/benchmarks/openui-flat.png) |
-| **`herdr-inbox` OpenUI — Progressive** | 10,360 B (~2,590 tok)* | **3,100 B / ~775 tok (`53s`, 1 write)** | **341 B / ~85 tok (1 patch, 4 lines)** | **3,441 B (~860 tok)** | Native GPUI + floating composer + terminal paste | ![herdr-inbox progressive](docs/benchmarks/openui-progressive.png) |
+| Approach | Prompt | Turn 1 | Turn 2 | Total written | Preview (Turn 1) |
+|---|---:|---:|---:|---:|---|
+| **Raw HTML**<br>Browser only | 0 | ~7,125 tok<br>7 ops · 1m50s | ~1,623 tok<br>15 edits · 56s | **~8,748 tok** | <img src="docs/benchmarks/raw-html.png" alt="Raw HTML" width="260"> |
+| **Plain Markdown**<br>Static `.md`, no UI | 0 | ~621 tok<br>1 write · 12s | ~525 tok<br>2 edits · 15s | **~1,146 tok** | Static checkboxes,<br>manual copy |
+| **OpenUI (flat 82)**<br>Native GPUI | ~4,499 tok | ~995 tok<br>1 write · 1m30s | ~277 tok<br>1 patch · 33s | **~1,271 tok** | <img src="docs/benchmarks/openui-flat.png" alt="OpenUI flat prompt" width="260"> |
+| **`herdr-inbox` (progressive)**<br>Native GPUI + terminal paste | ~2,590 tok* | **~775 tok**<br>1 write · 53s | **~85 tok**<br>1 patch · 4 lines | **~860 tok** | <img src="docs/benchmarks/openui-progressive.png" alt="herdr-inbox progressive" width="260"> |
 
 *\*`PROMPT.md` + on-demand `reference/forms.md` (`-42%` vs flat `library.prompt({ editMode: true })`; `-62%` for core-only dashboards). `skills/herdr-inbox/SKILL.md` adds `4,180 B` (~1,045 tok) once per session. Token estimates use `chars / 4`. Both OpenUI runs parsed cleanly on the first try with zero errors.*
 
