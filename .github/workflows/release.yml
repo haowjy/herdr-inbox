@@ -124,6 +124,8 @@ jobs:
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm run build
           npm test
+          node --check bin/openui-dashboard-serve.mjs
+          npm pack --dry-run
 
       - name: Commit version bump and push tag
         if: steps.ver.outputs.skip != 'true'
