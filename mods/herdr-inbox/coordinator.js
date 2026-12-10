@@ -22,14 +22,11 @@ import {
   analyzeControls,
   applyPatches,
   buildFormPayload,
-  extractButtonAction,
   formatAnswers,
   formatDuration,
   isSafeName,
   parseAnswersJsonl,
 } from "./core.js";
-
-export { extractButtonAction, formatDuration };
 
 const LONG_IDLE_MS = 30 * 60 * 1000; // 30 minutes
 const HIGHLIGHT_MS = 2500;
@@ -978,10 +975,6 @@ class InboxCoordinator {
     this.notifyAll();
   }
 
-  submitForm(pageId, formKey, buttonLabel, buttonMessage) {
-    this.stageForm(pageId, formKey, buttonLabel, buttonMessage);
-  }
-
   formatStagedAnswers(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return "";
@@ -1000,13 +993,6 @@ class InboxCoordinator {
     const page = this.pages.get(pageId);
     if (!page || !page.staged.has(controlKey)) return;
     page.staged.delete(controlKey);
-    this.notifyAll();
-  }
-
-  clearStaged(pageId) {
-    const page = this.pages.get(pageId);
-    if (!page) return;
-    page.staged.clear();
     this.notifyAll();
   }
 

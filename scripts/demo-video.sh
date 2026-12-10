@@ -19,10 +19,9 @@ fi
 ROOT=$("$SB" root)
 
 # Install current mods/herdr-inbox
-mkdir -p "$ROOT/home/mods/herdr-inbox/icons" "$ROOT/home/mods/herdr-inbox/reference"
-cp "$repo/mods/herdr-inbox/"{mod.json,main.js,coordinator.js,renderer.js,library.js,lang-core.js,config.json,SKILL.md} "$ROOT/home/mods/herdr-inbox/"
-cp "$repo/mods/herdr-inbox/icons/inbox.svg" "$ROOT/home/mods/herdr-inbox/icons/"
-cp "$repo/mods/herdr-inbox/reference/"*.md "$ROOT/home/mods/herdr-inbox/reference/"
+rm -rf "$ROOT/home/mods/herdr-inbox"
+mkdir -p "$ROOT/home/mods"
+cp -r "$repo/mods/herdr-inbox" "$ROOT/home/mods/herdr-inbox"
 
 # Layout with optional Inbox block in sidebar
 python3 -c '

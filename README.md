@@ -14,9 +14,9 @@ When you run several coding agents in terminals, status and open decisions get b
 
 - **Free-form, agent-designed dashboards:** The mod has no fixed layout and no content rules. Each agent renders whatever its own skills lead it to — current state, live git diffs, progress steps, decision cards, or multi-field forms — as native GPU-accelerated GPUI inside Herdr.
 - **Small live patches, not full rewrites:** Built on `@openuidev/lang-core` Edit Mode (`mergeStatements`). Agents drop small `.oui` patch files (1–10 lines); each patch merges and redraws immediately with changed parts highlighted.
-- **Native answers straight back to the agent:** Clicking buttons or editing form fields stages your answers in the floating bottom composer alongside any extra context or questions you type. Clicking **Send** pastes the combined `[herdr-inbox dashboard]` bundle straight into that agent's terminal **without pressing Enter** and jumps you to the agent, so you can review or add a quick note before submitting (with a **Copy** fallback and an idle-gap notice on long-idle sessions).
+- **Native answers straight back to the agent:** Clicking buttons or editing form fields stages your answers in the floating bottom composer alongside any extra context or questions you type. Clicking **Send** pastes the combined `[herdr-inbox dashboard: <pageDir>]` bundle straight into that agent's terminal **without pressing Enter** and jumps you to the agent, so you can review or add a quick note before submitting (with a **Copy** fallback and an idle-gap notice on long-idle sessions).
 - **Live read-only data:** Pages can declare reactive `Query` statements (`git_status`, `git_diff_stat`, `agents`) that refresh automatically on `cx.timer` (clamped ≥ 5s, paused when hidden, off when the agent ends).
-- **No Herdr? Standalone web fallback included:** Run `npm run serve` (`node bin/herdr-inbox-serve.mjs`) to watch the exact same `.oui` patch folders, render live dashboards in your browser, and copy `[herdr-inbox dashboard]` answers into any terminal agent.
+- **No Herdr? Standalone web fallback included:** Run `npm run serve` (`node bin/herdr-inbox-serve.mjs`) to watch the exact same `.oui` patch folders, render a core subset of live dashboards in your browser, and copy `[herdr-inbox dashboard: <pageDir>]` answers into any terminal agent.
 
 Other agent-question inboxes give you a fixed notification feed or text prompt queue. Here the agent draws the actual UI — option cards with a recommendation, forms, tables, live git diffs — natively inside Herdr, and your answer lands straight in that agent's terminal.
 
@@ -39,7 +39,7 @@ If you don't use Herdr, you can run the included zero-dependency local web serve
 npm run serve   # or: node bin/herdr-inbox-serve.mjs --dir ~/.herdr-inbox/pages --port 4173
 ```
 
-Open `http://127.0.0.1:4173` — it watches `<pages-dir>/<session>/patches/*.oui`, merges and validates patches with the same `@openuidev/lang-core` schema, live-reloads over SSE, and gives you a **Copy answers** bar that copies `[herdr-inbox dashboard]` answers to paste into any coding agent.
+Open `http://127.0.0.1:4173` — it watches `<pages-dir>/<session>/patches/*.oui`, merges and validates patches with the same `@openuidev/lang-core` schema, live-reloads over SSE, renders a core component subset (unknown components show `[Name]`), and gives you a **Copy answers** bar that copies `[herdr-inbox dashboard: <pageDir>]` answers to paste into any coding agent.
 
 ## How it works
 
@@ -55,7 +55,7 @@ person <--- sidebar inbox / tab / split <--- GPUI renderer <--- lang-core runtim
    |                                                                   ^
    +--- click / form submit ---> deliver(page, text, cx)               +--- read-only tools
                                   = agent.focus + terminal.paste            (git_status, git_diff_stat, agents)
-                                    (no Enter, prefixed [herdr-inbox dashboard])
+                                    (no Enter, prefixed [herdr-inbox dashboard: <pageDir>])
 ```
 
 ### Store layout
@@ -71,14 +71,21 @@ Under `${HERDR_APP_HOME:-~/.config/herdr-app}/data/pages/<HC_TERMINAL_ID>/`:
 | `answers.jsonl` | Mod | Append-only log of sent answers (`{statement, place, hash, message, at}`) |
 | `meta.json` | Mod | Page metadata (`terminal`, `space`, `space_name`, `agent`, `started`, `ended`) |
 
+## Packages
+
+- [`packages/openui-herdr-js`](packages/openui-herdr-js/README.md) — reusable native GPUI renderer and 82-component OpenUI library for Herdr mods (full parity with `@openuidev/react-ui`).
+- [`packages/openui-progressive-prompt`](packages/openui-progressive-prompt/README.md) — standalone, zero-dependency progressive OpenUI Lang prompt generator that splits any `@openuidev/lang-core` library into a compact core prompt + on-demand `reference/*.md` files.
+
 ## Development
 
 ```sh
 npm install
-npm run build   # bundles lang-core.js, syncs openui-herdr-js, and generates openui/PROMPT.md + reference/*.md
+npm run build         # bundles lang-core.js, syncs openui-herdr-js, and generates openui/PROMPT.md + reference/*.md
+npm test              # exercises all 82 OpenUI components, patch merging, controls, and progressive prompt generation
+npm run config:reset  # resets mods/herdr-inbox/config.json to defaults and regenerates prompts
 ```
 
-Run headless checks and private sandbox tests (never touches `~/.config/herdr-app`):
+Run headless checks and private sandbox tests (never touches `~/.config/herdr-app`; input automation in `./scripts/sandbox click|type` needs `HERDR_APP_REF` pointing to a `herdr-app` checkout):
 
 ```sh
 WAYLAND_DISPLAY="" xvfb-run -a herdr-app check mods/herdr-inbox

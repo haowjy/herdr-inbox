@@ -1,7 +1,8 @@
 import { View, div, image, svg } from "gpui-kit";
 import { InputState, TextView, Textarea, TextareaState } from "gpui-base";
 import { appHome, checking, closeOverlay, focused, openOverlay, props, spaces, theme } from "herdr";
-import { coordinator, formatDuration } from "./coordinator.js";
+import { coordinator } from "./coordinator.js";
+import { formatDuration } from "./core.js";
 import { RADIUS, TYPE, renderOpenUI } from "./openui-herdr-js/index.js";
 
 function appIcon(program, size, t) {
@@ -972,7 +973,7 @@ export default class HerdrInbox extends View {
           setFormField: (formKey, fieldName, value) =>
             coordinator.setFormField(page.pageId, formKey, fieldName, value),
           onFormSubmit: (formKey, label, message) =>
-            coordinator.submitForm(page.pageId, formKey, label, message),
+            coordinator.stageForm(page.pageId, formKey, label, message),
           onAction: (ctrlKey, label, message) =>
             coordinator.handleControlAnswer(page.pageId, ctrlKey, label, message),
         },

@@ -1037,35 +1037,23 @@ export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []
     ? config.coreComponents
     : DEFAULT_CORE_COMPONENTS;
 
-  const enabledGroupSet = Array.isArray(config?.enabledGroups)
-    ? new Set(config.enabledGroups)
-    : null;
-  const disabledSet = new Set(
-    Array.isArray(config?.disabledComponents) ? config.disabledComponents : []
-  );
-  disabledSet.delete("Stack"); // Stack is always required as root
-
   const baseGroups = Array.isArray(config?.groups)
     ? config.groups
     : COMPONENT_GROUPS;
 
   const componentGroups = baseGroups
-    .filter((g) => !enabledGroupSet || enabledGroupSet.has(g.name))
     .map((g) => ({
       ...g,
-      components: (g.components || []).filter((n) => !disabledSet.has(n)),
+      components: Array.isArray(g.components) ? [...g.components] : [],
     }))
     .filter((g) => g.components.length > 0);
 
-  const allowedNames = new Set(["Stack"]);
-  for (const n of coreComponents) {
-    if (!disabledSet.has(n)) allowedNames.add(n);
-  }
+  const allowedNames = new Set(["Stack", ...coreComponents]);
   for (const g of componentGroups) {
     for (const n of g.components) allowedNames.add(n);
   }
   const extraList = Array.isArray(extraComponents)
-    ? extraComponents.filter((c) => c?.name && !disabledSet.has(c.name))
+    ? extraComponents.filter((c) => c?.name)
     : [];
   const components = [
     ...allComponents.filter((c) => allowedNames.has(c.name)),

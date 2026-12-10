@@ -11,7 +11,7 @@ if [[ -e $root/.git ]]; then
 fi
 
 bin=${HERDR_APP_BIN:-$(command -v herdr-app)}
-input_py=/home/jimyao/.meridian/ref/herdr-app/scripts/sandbox-input.py
+input_py=${HERDR_APP_INPUT_PY:-${HERDR_APP_REF:-$HOME/.meridian/ref/herdr-app}/scripts/sandbox-input.py}
 
 export HC_SESSION=herdr-app-$name
 export HERDR_APP_HOME=$root/home

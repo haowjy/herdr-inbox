@@ -33,7 +33,7 @@ function formatSignatureLines(specComponents, names) {
  * @param {object} [options]
  * @param {string} [options.root="Stack"] - root component name (always in core)
  * @param {string[]} [options.coreComponents] - component names included in the core prompt
- * @param {Array<{ name?: string, file: string, title?: string, summary: string, components?: string[], names?: string[] }>} [options.groups=[]]
+ * @param {Array<{ name: string, file?: string, title?: string, summary?: string, components?: string[] }>} [options.groups=[]]
  * @param {string} [options.referenceDir="reference"] - relative folder for index links
  * @param {boolean} [options.includeCustomGroup=true] - auto-bucket uncategorized components into `custom.md`
  * @param {Array<{ file: string, title: string, summary: string, markdown: string }>} [options.extraReferences=[]]
@@ -91,11 +91,7 @@ export function generateProgressivePrompt(ui, components, options = {}) {
       file,
       title: g.title || g.name || file.replace(/\.md$/, ""),
       summary: g.summary || g.title || g.name || "",
-      names: Array.isArray(g.components)
-        ? g.components
-        : Array.isArray(g.names)
-          ? g.names
-          : [],
+      names: Array.isArray(g.components) ? g.components : [],
     };
   });
 

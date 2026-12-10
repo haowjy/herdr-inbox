@@ -250,7 +250,7 @@ class StandaloneStore {
     return {
       version: this.version,
       pagesDir: this.pagesDir,
-      manualPath: path.join(MOD_DIR, "SKILL.md"),
+      manualPath: path.join(REPO_ROOT, "skills", "herdr-inbox", "SKILL.md"),
       pages,
     };
   }
@@ -921,7 +921,7 @@ function renderNode(node, page, ctx = {}) {
     inp.oninput = () => { fmap?.set(name, inp.value); };
     return inp;
   }
-  return document.createTextNode("");
+  return el("span", { style: "color:var(--dim);font-size:11px;font-family:ui-monospace,monospace" }, "[" + t + "]");
 }
 
 function render() {

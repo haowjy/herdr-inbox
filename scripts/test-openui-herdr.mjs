@@ -163,8 +163,12 @@ const formatted = formatAnswers([defaultPayload], "Also check dark mode");
 assert.ok(formatted.startsWith("[herdr-inbox dashboard]\n"));
 assert.match(formatted, /Additional context \/ questions:\nAlso check dark mode/);
 
-// 6. Config filtering disables components listed in disabledComponents
-const { library: noPieLib } = createOpenUIHerdrLibrary(ui, { disabledComponents: ["PieChart"] });
+// 6. Config filtering omits components removed from config.groups
+const { library: noPieLib } = createOpenUIHerdrLibrary(ui, {
+  groups: [
+    { name: "Charts", summary: "Charts", components: ["BarChart", "Series"] },
+  ],
+});
 const noPieParser = ui.createParser(noPieLib.toJSONSchema(), "Stack");
 const chartCheck = tryMergeAndParse(
   ui,
@@ -172,7 +176,7 @@ const chartCheck = tryMergeAndParse(
   "",
   `root = Stack([p])\np = PieChart(["A", "B"], [1, 2])`
 );
-assert.equal(chartCheck.ok, false, "Expected PieChart to be rejected when listed in disabledComponents");
+assert.equal(chartCheck.ok, false, "Expected PieChart to be rejected when omitted from config.groups");
 
 // 7. Direct extractButtonAction handles both @OpenUrl and IconButton name fallback
 const openUrlNode = res1.parsed.root.props.children.at(-1);

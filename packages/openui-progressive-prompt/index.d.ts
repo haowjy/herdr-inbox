@@ -10,9 +10,7 @@ export interface PromptComponentGroup {
   /** Short "When to read" summary shown in the core prompt's index table. */
   summary?: string;
   /** Component names assigned to this reference file. */
-  components?: string[];
-  /** Alias for `components`. */
-  names?: string[];
+  components: string[];
 }
 
 export interface ExtraReferenceDoc {
