@@ -1149,8 +1149,10 @@ class InboxCoordinator {
     return ms != null && ms >= LONG_IDLE_MS;
   }
 
-  // Single delivery function: the ONLY place that knows answers go via `hc send`.
-  async deliver(page, text) {
+  // Single delivery function: pastes formatted answers into the agent's terminal
+  // without pressing Enter, and jumps the user to the agent so they can review
+  // or add a note before submitting.
+  async deliver(page, text, cx) {
     if (!page || page.ended || !page.isLiveAgent) {
       return { ok: false, error: "Agent is no longer running." };
     }
@@ -1160,8 +1162,25 @@ class InboxCoordinator {
     let payload = text;
     const idleMs = this.getIdleMs(page);
     if (idleMs != null && idleMs >= LONG_IDLE_MS) {
-      payload = `(Note: this session was idle for ${formatDuration(idleMs)} before these answers arrived.)\n\n${text}`;
+      payload = `(Note: this session was idle for ${formatDuration(idleMs)} before these answers arrived.)\n${text}`;
     }
+
+    if (cx && typeof cx.write_to_clipboard === "function") {
+      // Runs synchronously before any await while `cx` is live.
+      cx.write_to_clipboard(payload);
+      run("agent.focus", { terminal: page.terminal });
+      const waiter = cx;
+      await new Promise((resolve) => {
+        waiter.spawn(async (taskCx) => {
+          await taskCx.sleep(140);
+          run("terminal.paste");
+          resolve();
+        });
+      });
+      return { ok: true };
+    }
+
+    // Fallback if no view cx is available.
     const res = await hc(["send", page.terminal, payload]);
     if (res.code !== 0) {
       return { ok: false, error: res.stderr?.trim() || `hc send exited ${res.code}` };
@@ -1201,7 +1220,7 @@ class InboxCoordinator {
     return page?.fieldStates?.get(`${formKey}::${fieldName}`) ?? null;
   }
 
-  async submitForm(pageId, formKey, buttonLabel, buttonMessage) {
+  async submitForm(pageId, formKey, buttonLabel, buttonMessage, cx) {
     const page = this.pages.get(pageId);
     if (!page) return;
     const fields = page.formValues.get(formKey);
@@ -1222,14 +1241,16 @@ class InboxCoordinator {
         }
       }
     }
-    await this.handleControlAnswer(pageId, formKey, buttonLabel, lines.join("\n"));
+    await this.handleControlAnswer(pageId, formKey, buttonLabel, lines.join("\n"), cx);
   }
 
   formatAnswers(items) {
     if (!items || items.length === 0) return "";
-    return items.length === 1
-      ? items[0].message
-      : items.map((it, idx) => `${idx + 1}. ${it.message}`).join("\n");
+    const body =
+      items.length === 1
+        ? items[0].message
+        : items.map((it, idx) => `${idx + 1}. ${it.message}`).join("\n");
+    return `[herdr-inbox dashboard]\n${body}`;
   }
 
   formatStagedAnswers(pageId) {
@@ -1238,7 +1259,7 @@ class InboxCoordinator {
     return this.formatAnswers([...page.staged.values()]);
   }
 
-  async handleControlAnswer(pageId, controlKey, label, message) {
+  async handleControlAnswer(pageId, controlKey, label, message, cx) {
     const page = this.pages.get(pageId);
     if (!page) return;
     if (page.sentMap.has(controlKey)) return;
@@ -1253,7 +1274,7 @@ class InboxCoordinator {
     // - Multiple controls, or ended/blocked (Copy fallback): stage locally so the
     //   person can Send together or Copy answers to clipboard.
     if (canSendNow && page.liveControls.length <= 1 && page.staged.size === 0) {
-      await this.sendBatch(pageId, [{ control, label, message }]);
+      await this.sendBatch(pageId, [{ control, label, message }], cx);
     } else {
       const existing = page.staged.get(controlKey);
       if (existing && existing.message === message) {
@@ -1266,20 +1287,20 @@ class InboxCoordinator {
     }
   }
 
-  async sendStagedAnswers(pageId) {
+  async sendStagedAnswers(pageId, cx) {
     const page = this.pages.get(pageId);
     if (!page || page.staged.size === 0) return;
     const items = [...page.staged.values()];
-    await this.sendBatch(pageId, items);
+    await this.sendBatch(pageId, items, cx);
   }
 
-  async sendBatch(pageId, items) {
+  async sendBatch(pageId, items, cx) {
     const page = this.pages.get(pageId);
     if (!page || items.length === 0) return;
 
     const combinedText = this.formatAnswers(items);
 
-    const res = await this.deliver(page, combinedText);
+    const res = await this.deliver(page, combinedText, cx);
     const cur = this.pages.get(pageId) ?? page;
     if (!res.ok) {
       cur.lastSendError = res.error;

@@ -1807,14 +1807,13 @@ function renderFormButtons(buttonsNode, keyId, ctx) {
         renderButton(b, `${keyId}-fb${i}`, {
           ...ctx,
           onPress: (act, cx) => {
-            cx.spawn(async () => {
-              await coordinator.submitForm(
-                ctx.page.pageId,
-                ctx.ctrlKey,
-                act.label,
-                act.message
-              );
-            });
+            coordinator.submitForm(
+              ctx.page.pageId,
+              ctx.ctrlKey,
+              act.label,
+              act.message,
+              cx
+            );
           },
         })
       )
@@ -1916,9 +1915,7 @@ function renderButton(node, btnId, ctx) {
           return;
         }
         if (!ctrlKey) return;
-        cx.spawn(async () => {
-          await coordinator.handleControlAnswer(page.pageId, ctrlKey, act.label, act.message);
-        });
+        coordinator.handleControlAnswer(page.pageId, ctrlKey, act.label, act.message, cx);
       });
   }
 

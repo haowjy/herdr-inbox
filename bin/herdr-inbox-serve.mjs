@@ -1,0 +1,1184 @@
+#!/usr/bin/env node
+// Standalone web fallback for herdr-inbox (no Herdr required).
+// Watches a pages directory, merges/validates .oui OpenUI Lang patches with the
+// exact same @openuidev/lang-core + library.js schema as the Herdr mod, serves a
+// live browser dashboard over SSE, and lets you copy formatted answers back to
+// any coding agent terminal.
+
+import http from "node:http";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import { fileURLToPath } from "node:url";
+import { createOpenUI } from "../mods/herdr-inbox/lang-core.js";
+import { COMPONENT_SIGNATURES, createInboxLibrary } from "../mods/herdr-inbox/library.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
+const MOD_DIR = path.join(REPO_ROOT, "mods", "herdr-inbox");
+
+function parseArgs(argv) {
+  const opts = {
+    dir: null,
+    port: 4173,
+    host: "127.0.0.1",
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "-h" || a === "--help") {
+      opts.help = true;
+    } else if ((a === "-d" || a === "--dir") && argv[i + 1]) {
+      opts.dir = path.resolve(argv[++i]);
+    } else if ((a === "-p" || a === "--port") && argv[i + 1]) {
+      opts.port = Number(argv[++i]);
+    } else if (a === "--host" && argv[i + 1]) {
+      opts.host = argv[++i];
+    }
+  }
+  return opts;
+}
+
+function defaultPagesDir() {
+  if (process.env.HERDR_INBOX_DIR) {
+    return path.resolve(process.env.HERDR_INBOX_DIR);
+  }
+  const herdrPages = path.join(
+    process.env.HERDR_APP_HOME || path.join(os.homedir(), ".config", "herdr-app"),
+    "data",
+    "pages"
+  );
+  if (fs.existsSync(herdrPages)) return herdrPages;
+  return path.join(os.homedir(), ".herdr-inbox", "pages");
+}
+
+function isSafeName(name) {
+  return (
+    typeof name === "string" &&
+    name.length > 0 &&
+    !name.includes("/") &&
+    !name.includes("\\") &&
+    !name.includes("..") &&
+    !name.startsWith(".") &&
+    !name.startsWith("_")
+  );
+}
+
+function fnv1a(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, "0");
+}
+
+function splitStatementSources(source) {
+  const map = new Map();
+  if (!source) return map;
+  let curName = null;
+  let curLines = [];
+  const flush = () => {
+    if (curName) map.set(curName, curLines.join("\n").trim());
+  };
+  for (const line of source.split("\n")) {
+    const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+    if (m) {
+      flush();
+      curName = m[1];
+      curLines = [line];
+    } else if (curName) {
+      curLines.push(line);
+    }
+  }
+  flush();
+  return map;
+}
+
+function extractButtonAction(node) {
+  const label = String(node?.props?.label ?? "Click");
+  const action = node?.props?.action;
+  if (!action || typeof action !== "object") {
+    return { kind: "to_assistant", label, message: label };
+  }
+  const name = action.name ?? action.type ?? "";
+  if (name === "OpenUrl" || name === "open_url") {
+    const url = String(
+      action.mappedProps?.url?.v ?? action.params?.url ?? action.args?.[0]?.v ?? ""
+    );
+    return { kind: "open_url", label, url };
+  }
+  const message = String(
+    action.mappedProps?.message?.v ??
+      action.params?.message ??
+      action.args?.[0]?.v ??
+      label
+  );
+  return { kind: "to_assistant", label, message };
+}
+
+function isOpenUrlButton(node) {
+  return node?.typeName === "Button" && extractButtonAction(node).kind === "open_url";
+}
+
+function annotateControls(root, sourceText) {
+  const stmtSources = splitStatementSources(sourceText);
+  const stmtHashes = new Map();
+  for (const [name, src] of stmtSources) stmtHashes.set(name, fnv1a(src));
+
+  const controls = [];
+  const perStmtCount = new Map();
+
+  function nextKey(stmtId) {
+    const stmt = stmtId || "root";
+    const place = perStmtCount.get(stmt) ?? 0;
+    perStmtCount.set(stmt, place + 1);
+    const hash = stmtHashes.get(stmt) ?? fnv1a(sourceText || "");
+    return { key: `${stmt}#${place}@${hash}`, statement: stmt, place, hash };
+  }
+
+  function walk(node, enclosingStmt, insideButtons) {
+    if (!node || typeof node !== "object") return;
+    const stmt = node.statementId || enclosingStmt;
+
+    if (node.typeName === "Buttons") {
+      const btns = Array.isArray(node.props?.buttons) ? node.props.buttons : [];
+      const interactive = btns.filter((b) => b && !isOpenUrlButton(b));
+      if (interactive.length > 0) {
+        const ctrl = { ...nextKey(stmt), kind: "buttons" };
+        controls.push(ctrl);
+        node._ctrlKey = ctrl.key;
+        for (const b of interactive) b._ctrlKey = ctrl.key;
+      }
+      return;
+    }
+    if (node.typeName === "Button" && !insideButtons) {
+      if (!isOpenUrlButton(node)) {
+        const ctrl = { ...nextKey(stmt), kind: "button" };
+        controls.push(ctrl);
+        node._ctrlKey = ctrl.key;
+      }
+      return;
+    }
+    if (node.typeName === "Form") {
+      const ctrl = { ...nextKey(stmt), kind: "form" };
+      controls.push(ctrl);
+      node._ctrlKey = ctrl.key;
+      return;
+    }
+    const props = node.props;
+    if (!props || typeof props !== "object") return;
+    for (const val of Object.values(props)) {
+      if (Array.isArray(val)) {
+        for (const item of val) walk(item, stmt, insideButtons);
+      } else if (val && typeof val === "object" && val.type === "element") {
+        walk(val, stmt, insideButtons);
+      }
+    }
+  }
+
+  if (root) walk(root, "root", false);
+  return controls;
+}
+
+function buildErrorReport(patchName, parsed) {
+  const lines = [`Patch "${patchName}" was rejected. Your previous page is unchanged.`, ""];
+  const errs = parsed?.meta?.errors ?? [];
+  const unresolved = parsed?.meta?.unresolved ?? [];
+  if (!parsed?.root) {
+    lines.push("- Missing `root` statement (every page must define `root = Stack([...])`).");
+  }
+  for (const e of errs) {
+    const loc = e.line != null ? ` (line ${e.line})` : "";
+    lines.push(`- ${e.code ?? "error"}${loc}: ${e.message ?? String(e)}`);
+    if (e.component && COMPONENT_SIGNATURES[e.component]) {
+      lines.push(`  Signature: ${COMPONENT_SIGNATURES[e.component]}`);
+    }
+  }
+  if (unresolved.length > 0) {
+    lines.push(`- Unresolved references: ${unresolved.join(", ")}`);
+    lines.push("  Declare referenced names in the patch (parent before child), or remove them from their parent.");
+  }
+  return lines.join("\n") + "\n";
+}
+
+async function readTextSafe(p) {
+  try {
+    return await fsp.readFile(p, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+class StandaloneStore {
+  constructor(pagesDir) {
+    this.pagesDir = pagesDir;
+    this.version = 0;
+    this.pages = new Map();
+    this.clients = new Set();
+
+    let config = null;
+    try {
+      config = JSON.parse(fs.readFileSync(path.join(MOD_DIR, "config.json"), "utf8"));
+    } catch {}
+
+    this.ui = createOpenUI();
+    const { library } = createInboxLibrary(this.ui, config);
+    this.parser = this.ui.createParser(library.toJSONSchema(), "Stack");
+    this.syncing = false;
+    this.queued = false;
+  }
+
+  tryMergeAndParse(currentSource, patchText) {
+    try {
+      const merged = currentSource
+        ? this.ui.mergeStatements(currentSource, patchText)
+        : patchText;
+      const parsed = this.parser.parse(merged);
+      const errs = parsed?.meta?.errors ?? [];
+      const unresolved = parsed?.meta?.unresolved ?? [];
+      if (parsed?.root && errs.length === 0 && unresolved.length === 0) {
+        return { ok: true, merged, parsed };
+      }
+      return { ok: false, merged, parsed };
+    } catch (e) {
+      return {
+        ok: false,
+        parsed: { root: null, meta: { errors: [{ code: "exception", message: String(e) }], unresolved: [] } },
+      };
+    }
+  }
+
+  async sync() {
+    if (this.syncing) {
+      this.queued = true;
+      return;
+    }
+    this.syncing = true;
+    try {
+      await fsp.mkdir(this.pagesDir, { recursive: true });
+      const entries = (await fsp.readdir(this.pagesDir, { withFileTypes: true }))
+        .filter((e) => e.isDirectory() && isSafeName(e.name))
+        .map((e) => e.name)
+        .sort();
+
+      const present = new Set(entries);
+      let changed = false;
+      for (const id of [...this.pages.keys()]) {
+        if (!present.has(id)) {
+          this.pages.delete(id);
+          changed = true;
+        }
+      }
+
+      for (const pageId of entries) {
+        if (await this.syncPage(pageId)) changed = true;
+      }
+
+      if (changed) this.broadcast();
+    } finally {
+      this.syncing = false;
+      if (this.queued) {
+        this.queued = false;
+        this.sync();
+      }
+    }
+  }
+
+  async syncPage(pageId) {
+    const dir = path.join(this.pagesDir, pageId);
+    let meta = null;
+    const metaRaw = await readTextSafe(path.join(dir, "meta.json"));
+    if (metaRaw) {
+      try {
+        meta = JSON.parse(metaRaw);
+      } catch {}
+    }
+    if (!meta) {
+      meta = {
+        terminal: pageId,
+        agent: pageId,
+        space_name: "Standalone",
+        ended: false,
+        updated_at: Date.now(),
+      };
+    }
+
+    let currentSource = (await readTextSafe(path.join(dir, "page.oui"))) ?? "";
+    let errorText = (await readTextSafe(path.join(dir, "error.txt"))) ?? null;
+    const patchDir = path.join(dir, "patches");
+    let patchFiles = [];
+    try {
+      patchFiles = (await fsp.readdir(patchDir))
+        .filter((f) => f.endsWith(".oui") && isSafeName(f))
+        .sort();
+    } catch {}
+
+    let metaDirty = !metaRaw;
+    let appliedAny = false;
+    for (const fname of patchFiles) {
+      const ppath = path.join(patchDir, fname);
+      const patchText = await readTextSafe(ppath);
+      if (!patchText || !patchText.trim()) continue;
+      const res = this.tryMergeAndParse(currentSource, patchText);
+      if (res.ok) {
+        currentSource = res.merged;
+        await fsp.writeFile(path.join(dir, "page.oui"), currentSource, "utf8");
+        await fsp.rm(path.join(dir, "error.txt"), { force: true });
+        await fsp.rm(ppath, { force: true });
+        errorText = null;
+        appliedAny = true;
+        meta.updated_at = Date.now();
+        metaDirty = true;
+      } else {
+        errorText = buildErrorReport(fname, res.parsed);
+        await fsp.writeFile(path.join(dir, "error.txt"), errorText, "utf8");
+        await fsp.mkdir(path.join(dir, "rejected"), { recursive: true });
+        await fsp.rename(ppath, path.join(dir, "rejected", fname));
+        appliedAny = true;
+      }
+    }
+
+    if (metaDirty) {
+      await fsp.writeFile(path.join(dir, "meta.json"), JSON.stringify(meta, null, 2), "utf8");
+    }
+
+    const prev = this.pages.get(pageId);
+    if (!appliedAny && prev && prev.source === currentSource && prev.errorText === errorText) {
+      return false;
+    }
+
+    let parsed = null;
+    let controls = [];
+    if (currentSource) {
+      parsed = this.parser.parse(currentSource);
+      controls = annotateControls(parsed.root, currentSource);
+    }
+
+    const sentKeys = [];
+    const ansRaw = await readTextSafe(path.join(dir, "answers.jsonl"));
+    if (ansRaw) {
+      for (const line of ansRaw.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          const e = JSON.parse(line);
+          sentKeys.push(`${e.statement}#${e.place}@${e.hash}`);
+        } catch {}
+      }
+    }
+    const sentSet = new Set(sentKeys);
+    const waitingCount = controls.filter((c) => !sentSet.has(c.key)).length;
+
+    this.pages.set(pageId, {
+      pageId,
+      agent: meta.agent || pageId,
+      space_name: meta.space_name || "Standalone",
+      ended: Boolean(meta.ended),
+      updated_at: meta.updated_at || Date.now(),
+      source: currentSource,
+      root: parsed?.root ?? null,
+      controls,
+      sentKeys,
+      waitingCount,
+      errorText,
+    });
+    return true;
+  }
+
+  broadcast() {
+    this.version += 1;
+    const msg = `data: ${JSON.stringify({ version: this.version })}\n\n`;
+    for (const res of [...this.clients]) {
+      try {
+        res.write(msg);
+      } catch {
+        this.clients.delete(res);
+      }
+    }
+  }
+
+  snapshot() {
+    const pages = [...this.pages.values()]
+      .filter((p) => p.root || p.errorText)
+      .sort((a, b) => {
+        if ((b.waitingCount > 0) !== (a.waitingCount > 0)) {
+          return b.waitingCount > 0 ? 1 : -1;
+        }
+        return (b.updated_at || 0) - (a.updated_at || 0);
+      })
+      .map(({ source, ...rest }) => rest);
+
+    return {
+      version: this.version,
+      pagesDir: this.pagesDir,
+      manualPath: path.join(MOD_DIR, "SKILL.md"),
+      pages,
+    };
+  }
+}
+
+const INDEX_HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>herdr-inbox — Standalone Dashboard</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --chrome: #f6f6f7;
+    --surface: #fafafa;
+    --raised: #f1f2f4;
+    --hover: #eceef1;
+    --selected: #e7eefc;
+    --fg: #18181b;
+    --muted: #646974;
+    --dim: #8b919d;
+    --border: #e3e5e9;
+    --accent: #2563eb;
+    --accent-fg: #ffffff;
+    --solid: #18181b;
+    --solid-fg: #ffffff;
+    --done: #15803d;
+    --working: #b45309;
+    --blocked: #b91c1c;
+    --font: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161a;
+      --chrome: #1a1d22;
+      --surface: #1e2128;
+      --raised: #242830;
+      --hover: #2a2f3a;
+      --selected: #1f2c44;
+      --fg: #eef0f4;
+      --muted: #9aa2b1;
+      --dim: #737b8b;
+      --border: #2e333e;
+      --accent: #60a5fa;
+      --accent-fg: #0b1120;
+      --solid: #eef0f4;
+      --solid-fg: #14161a;
+      --done: #4ade80;
+      --working: #fbbf24;
+      --blocked: #f87171;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.5 var(--font); }
+  .app { display: grid; grid-template-columns: 270px 1fr; height: 100vh; }
+  .sidebar { background: var(--chrome); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+  .side-hdr { padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+  .badge { font-size: 11px; padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font-weight: 600; }
+  .side-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+  .row { padding: 8px 10px; border-radius: 7px; cursor: pointer; background: var(--surface); border: 1px solid transparent; display: flex; flex-direction: column; gap: 2px; }
+  .row:hover { background: var(--hover); }
+  .row.active { background: var(--selected); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+  .row-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .row-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-meta { font-size: 11px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
+  .main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
+  .page-hdr { padding: 8px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .page-scroll { flex: 1; overflow-y: auto; padding: 20px 24px 90px; }
+  .page-inner { max-width: 820px; margin: 0 auto; }
+  .bar { position: sticky; bottom: 0; background: var(--chrome); border-top: 1px solid var(--border); padding: 10px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .stack { display: flex; flex-direction: column; gap: 12px; }
+  .stack.row-dir { flex-direction: row; flex-wrap: wrap; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .card.sunk { background: var(--raised); }
+  .card.clear { background: transparent; border: none; padding: 0; }
+  .card-hdr-title { font-size: 15px; font-weight: 650; }
+  .card-hdr-sub { font-size: 12px; color: var(--muted); }
+  .callout { padding: 10px 12px; border-radius: 8px; background: var(--raised); border-left: 3px solid var(--accent); display: flex; flex-direction: column; gap: 2px; }
+  .callout.warning { border-left-color: var(--working); }
+  .callout.success { border-left-color: var(--done); }
+  .callout.danger, .callout.error { border-left-color: var(--blocked); }
+  .callout-title { font-weight: 600; font-size: 12.5px; }
+  .callout-body { color: var(--muted); font-size: 12px; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--raised); border: 1px solid var(--border); color: var(--muted); }
+  .tag.info { color: var(--accent); } .tag.success { color: var(--done); } .tag.warning { color: var(--working); } .tag.danger { color: var(--blocked); }
+  .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+  .btn { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--raised); color: var(--fg); font: 500 12px var(--font); cursor: pointer; }
+  .btn:hover { background: var(--hover); }
+  .btn.primary { background: var(--solid); color: var(--solid-fg); border-color: var(--solid); }
+  .btn.accent { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .btn.selected { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .btn.destructive { background: var(--blocked); color: #fff; border-color: var(--blocked); }
+  .opt-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+  .opt-card { text-align: left; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); cursor: pointer; }
+  .opt-card:hover { background: var(--hover); }
+  .opt-card.selected { border-color: var(--accent); background: var(--selected); }
+  .opt-card-title { font-weight: 600; font-size: 12.5px; }
+  .opt-card-desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: 11px; }
+  pre { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--raised); border: 1px solid var(--border); overflow-x: auto; font: 12px/1.45 var(--mono); }
+  code { font-family: var(--mono); font-size: 0.92em; background: var(--raised); padding: 1px 4px; border-radius: 4px; }
+  pre code { background: none; padding: 0; }
+  hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
+  input[type="text"], textarea, select { width: 100%; padding: 7px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: 12.5px var(--font); }
+  label.field-lbl { display: block; font-weight: 600; font-size: 12px; margin-bottom: 4px; }
+  .choice-list { display: flex; flex-direction: column; gap: 5px; }
+  .choice-item { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 6px; background: var(--bg); border: 1px solid var(--border); cursor: pointer; }
+  .choice-item:hover { background: var(--hover); }
+  .tabs-bar { display: flex; gap: 4px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+  .tab-btn { padding: 4px 10px; border-radius: 6px; border: none; background: transparent; color: var(--muted); cursor: pointer; font: 500 12px var(--font); }
+  .tab-btn.active { background: var(--raised); color: var(--fg); }
+  details { border: 1px solid var(--border); border-radius: 7px; padding: 8px 10px; background: var(--bg); }
+  summary { cursor: pointer; font-weight: 600; font-size: 12.5px; }
+  .step { display: flex; gap: 10px; align-items: flex-start; }
+  .step-num { width: 20px; height: 20px; border-radius: 999px; background: var(--raised); border: 1px solid var(--border); display: grid; place-items: center; font-size: 11px; font-weight: 600; flex: none; }
+  .empty { max-width: 560px; margin: 48px auto; display: flex; flex-direction: column; gap: 10px; color: var(--muted); }
+  .chart-bars { display: flex; flex-direction: column; gap: 6px; }
+  .hbar-row { display: grid; grid-template-columns: 120px 1fr 48px; align-items: center; gap: 8px; font-size: 12px; }
+  .hbar-track { height: 10px; background: var(--raised); border-radius: 999px; overflow: hidden; }
+  .hbar-fill { height: 100%; border-radius: 999px; }
+  .vbars { display: flex; align-items: flex-end; gap: 10px; height: 120px; padding-top: 10px; }
+  .vbar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+  .vbar-fill { width: 100%; max-width: 36px; border-radius: 5px 5px 0 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--muted); margin-top: 4px; }
+  .legend-dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; margin-right: 4px; }
+  .err-box { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--blocked); background: color-mix(in srgb, var(--blocked) 10%, transparent); color: var(--blocked); font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="side-hdr">
+      <span>herdr-inbox</span>
+      <span class="badge" id="total-waiting">0</span>
+    </div>
+    <div class="side-list" id="side-list"></div>
+  </aside>
+  <main class="main">
+    <div class="page-hdr" id="page-hdr">Standalone fallback — Copy answers to paste into any agent</div>
+    <div class="page-scroll"><div class="page-inner" id="page-root"></div></div>
+    <div class="bar" id="staged-bar" style="display:none">
+      <span id="staged-count"></span>
+      <div class="btns">
+        <button class="btn" id="btn-clear">Clear</button>
+        <button class="btn accent" id="btn-copy">Copy answers</button>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+const PALETTE = ["#2563eb","#16a34a","#d97706","#dc2626","#7c3aed","#0891b2"];
+let data = { pages: [], pagesDir: "", manualPath: "" };
+let selectedId = null;
+const stagedByPage = new Map(); // pageId -> Map(ctrlKey, {label, message})
+const formState = new Map();    // pageId::formKey -> Map(name, val)
+const tabState = new Map();     // tabId -> index
+
+function ageStr(ms) {
+  if (!ms) return "";
+  const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (s < 60) return "<1m";
+  if (s < 3600) return Math.floor(s / 60) + "m";
+  if (s < 86400) return Math.floor(s / 3600) + "h";
+  return Math.floor(s / 86400) + "d";
+}
+
+function getStaged(pageId) {
+  if (!stagedByPage.has(pageId)) stagedByPage.set(pageId, new Map());
+  return stagedByPage.get(pageId);
+}
+
+function getFormMap(pageId, formKey) {
+  const k = pageId + "::" + formKey;
+  if (!formState.has(k)) formState.set(k, new Map());
+  return formState.get(k);
+}
+
+function formatStaged(pageId) {
+  const items = [...getStaged(pageId).values()];
+  if (!items.length) return "";
+  const body = items.length === 1
+    ? items[0].message
+    : items.map((it, i) => (i + 1) + ". " + it.message).join("\\n");
+  return "[herdr-inbox dashboard]\\n" + body;
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  }
+}
+
+function stageAnswer(pageId, ctrlKey, label, message) {
+  const m = getStaged(pageId);
+  const cur = m.get(ctrlKey);
+  if (cur && cur.message === message) m.delete(ctrlKey);
+  else m.set(ctrlKey, { label, message });
+  render();
+}
+
+function extractBtn(node) {
+  const label = String(node?.props?.label ?? "Click");
+  const act = node?.props?.action;
+  if (!act || typeof act !== "object") return { kind: "to_assistant", label, message: label };
+  const name = act.name ?? act.type ?? "";
+  if (name === "OpenUrl" || name === "open_url") {
+    const url = String(act.mappedProps?.url?.v ?? act.params?.url ?? act.args?.[0]?.v ?? "");
+    return { kind: "open_url", label, url };
+  }
+  const message = String(act.mappedProps?.message?.v ?? act.params?.message ?? act.args?.[0]?.v ?? label);
+  return { kind: "to_assistant", label, message };
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = String(text);
+  return e;
+}
+
+function renderMarkdown(text) {
+  const wrap = el("div", "md");
+  const lines = String(text ?? "").split("\\n");
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const p = el("div");
+    p.style.marginBottom = "4px";
+    const parts = line.split(/(\`[^\`]+\`|\*\*[^*]+\*\*)/g);
+    for (const part of parts) {
+      if (part.startsWith("\`") && part.endsWith("\`")) p.appendChild(el("code", "", part.slice(1, -1)));
+      else if (part.startsWith("**") && part.endsWith("**")) p.appendChild(el("strong", "", part.slice(2, -2)));
+      else p.appendChild(document.createTextNode(part));
+    }
+    wrap.appendChild(p);
+  }
+  return wrap;
+}
+
+function renderNode(node, page, ctx = {}) {
+  if (!node || typeof node !== "object") return document.createTextNode("");
+  const p = node.props || {};
+  const t = node.typeName;
+  const staged = getStaged(page.pageId);
+
+  if (t === "Stack") {
+    const d = el("div", "stack" + (p.direction === "row" ? " row-dir" : ""));
+    for (const c of p.children || []) d.appendChild(renderNode(c, page, ctx));
+    return d;
+  }
+  if (t === "Card") {
+    const d = el("div", "card " + (p.variant || "card"));
+    for (const c of p.children || []) d.appendChild(renderNode(c, page, ctx));
+    return d;
+  }
+  if (t === "CardHeader") {
+    const d = el("div");
+    if (p.title) d.appendChild(el("div", "card-hdr-title", p.title));
+    if (p.subtitle) d.appendChild(el("div", "card-hdr-sub", p.subtitle));
+    return d;
+  }
+  if (t === "TextContent" || t === "MarkDownRenderer") {
+    return renderMarkdown(p.text ?? p.textMarkdown ?? "");
+  }
+  if (t === "Callout" || t === "TextCallout") {
+    const d = el("div", "callout " + (p.variant || "info"));
+    if (p.title) d.appendChild(el("div", "callout-title", p.title));
+    if (p.description) d.appendChild(el("div", "callout-body", p.description));
+    return d;
+  }
+  if (t === "TagBlock") {
+    const d = el("div", "tags");
+    for (const tg of p.tags || []) {
+      if (typeof tg === "string") d.appendChild(el("span", "tag", tg));
+      else d.appendChild(el("span", "tag " + (tg?.props?.variant || ""), tg?.props?.text || ""));
+    }
+    return d;
+  }
+  if (t === "Tag") return el("span", "tag " + (p.variant || ""), p.text || "");
+  if (t === "Separator") return el("hr");
+  if (t === "CodeBlock") {
+    const pre = el("pre");
+    pre.appendChild(el("code", "", p.codeString ?? ""));
+    return pre;
+  }
+  if (t === "Steps") {
+    const d = el("div", "stack");
+    (p.steps || []).forEach((s, i) => {
+      const row = el("div", "step");
+      row.appendChild(el("div", "step-num", i + 1));
+      const body = el("div");
+      body.appendChild(el("div", "callout-title", s?.props?.title || ""));
+      if (s?.props?.details) body.appendChild(el("div", "callout-body", s.props.details));
+      row.appendChild(body);
+      d.appendChild(row);
+    });
+    return d;
+  }
+  if (t === "ListBlock") {
+    const d = el("div", "stack");
+    for (const it of p.items || []) {
+      const card = el("div", "choice-item");
+      const body = el("div");
+      body.appendChild(el("div", "callout-title", it?.props?.title || ""));
+      if (it?.props?.subtitle) body.appendChild(el("div", "callout-body", it.props.subtitle));
+      card.appendChild(body);
+      d.appendChild(card);
+    }
+    return d;
+  }
+  if (t === "Table") {
+    const tbl = el("table");
+    const cols = p.columns || [];
+    const thead = el("thead");
+    const htr = el("tr");
+    for (const c of cols) htr.appendChild(el("th", "", c?.props?.label || ""));
+    thead.appendChild(htr);
+    tbl.appendChild(thead);
+    const tbody = el("tbody");
+    const rows = Math.max(0, ...cols.map((c) => (c?.props?.data || []).length));
+    for (let r = 0; r < rows; r++) {
+      const tr = el("tr");
+      for (const c of cols) tr.appendChild(el("td", "", (c?.props?.data || [])[r] ?? ""));
+      tbody.appendChild(tr);
+    }
+    tbl.appendChild(tbody);
+    return tbl;
+  }
+  if (t === "SingleStackedBarChart") {
+    const wrap = el("div", "stack");
+    const segs = p.segments || [];
+    const total = segs.reduce((s, x) => s + (Number(x.value) || 0), 0) || 1;
+    const bar = el("div");
+    bar.style.cssText = "display:flex;height:14px;border-radius:999px;overflow:hidden;gap:2px";
+    const leg = el("div", "legend");
+    segs.forEach((s, i) => {
+      const c = PALETTE[i % PALETTE.length];
+      const seg = el("div");
+      seg.style.cssText = "height:100%;background:" + c + ";width:" + ((Number(s.value) || 0) / total * 100) + "%";
+      bar.appendChild(seg);
+      const item = el("span");
+      const dot = el("span", "legend-dot"); dot.style.background = c;
+      item.appendChild(dot);
+      item.appendChild(document.createTextNode(s.category + ": " + s.value));
+      leg.appendChild(item);
+    });
+    wrap.appendChild(bar); wrap.appendChild(leg);
+    return wrap;
+  }
+  if (t === "HorizontalBarChart" || t === "BarChart") {
+    const labels = p.labels || [];
+    const series = p.series || [];
+    const vals = series.flatMap((s) => s?.props?.values || []).map(Number);
+    const maxV = Math.max(1, ...vals);
+    if (t === "HorizontalBarChart") {
+      const wrap = el("div", "chart-bars");
+      const firstVals = series[0]?.props?.values || [];
+      labels.forEach((lbl, i) => {
+        const v = Number(firstVals[i]) || 0;
+        const row = el("div", "hbar-row");
+        row.appendChild(el("span", "", lbl));
+        const track = el("div", "hbar-track");
+        const fill = el("div", "hbar-fill");
+        fill.style.width = (v / maxV * 100) + "%";
+        fill.style.background = PALETTE[i % PALETTE.length];
+        track.appendChild(fill);
+        row.appendChild(track);
+        row.appendChild(el("span", "", v));
+        wrap.appendChild(row);
+      });
+      return wrap;
+    }
+    const wrap = el("div", "vbars");
+    const firstVals = series[0]?.props?.values || [];
+    labels.forEach((lbl, i) => {
+      const v = Number(firstVals[i]) || 0;
+      const col = el("div", "vbar-col");
+      const fill = el("div", "vbar-fill");
+      fill.style.height = Math.max(4, v / maxV * 95) + "%";
+      fill.style.background = PALETTE[i % PALETTE.length];
+      col.appendChild(el("span", "row-meta", v));
+      col.appendChild(fill);
+      col.appendChild(el("span", "row-meta", lbl));
+      wrap.appendChild(col);
+    });
+    return wrap;
+  }
+  if (t === "LineChart") {
+    const labels = p.labels || [];
+    const series = p.series || [];
+    const vals = series.flatMap((s) => s?.props?.values || []).map(Number);
+    const maxV = Math.max(1, ...vals), minV = Math.min(0, ...vals), span = (maxV - minV) || 1;
+    const W = 520, H = 140, pad = 20;
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+    svg.style.width = "100%"; svg.style.maxWidth = W + "px"; svg.style.height = "150px";
+    const leg = el("div", "legend");
+    series.forEach((s, si) => {
+      const c = PALETTE[si % PALETTE.length];
+      const vs = s?.props?.values || [];
+      const pts = vs.map((v, i) => {
+        const x = pad + (vs.length > 1 ? (i / (vs.length - 1)) * (W - pad * 2) : (W - pad * 2) / 2);
+        const y = H - pad - ((Number(v) - minV) / span) * (H - pad * 2);
+        return x.toFixed(1) + "," + y.toFixed(1);
+      }).join(" ");
+      const poly = document.createElementNS(svgNS, "polyline");
+      poly.setAttribute("fill", "none"); poly.setAttribute("stroke", c); poly.setAttribute("stroke-width", "2.2");
+      poly.setAttribute("points", pts);
+      svg.appendChild(poly);
+      const item = el("span");
+      const dot = el("span", "legend-dot"); dot.style.background = c;
+      item.appendChild(dot); item.appendChild(document.createTextNode(s?.props?.category || ("Series " + (si + 1))));
+      leg.appendChild(item);
+    });
+    const wrap = el("div"); wrap.appendChild(svg); wrap.appendChild(leg);
+    return wrap;
+  }
+  if (t === "PieChart") {
+    const slices = p.slices || [];
+    const total = slices.reduce((s, x) => s + (Number(x.value) || 0), 0) || 1;
+    let acc = 0;
+    const stops = slices.map((s, i) => {
+      const start = (acc / total) * 100;
+      acc += Number(s.value) || 0;
+      const end = (acc / total) * 100;
+      return PALETTE[i % PALETTE.length] + " " + start.toFixed(1) + "% " + end.toFixed(1) + "%";
+    });
+    const wrap = el("div", "stack row-dir");
+    wrap.style.alignItems = "center";
+    const pie = el("div");
+    pie.style.cssText = "width:100px;height:100px;border-radius:50%;background:conic-gradient(" + stops.join(",") + ");flex:none";
+    const leg = el("div", "stack");
+    leg.style.gap = "4px";
+    slices.forEach((s, i) => {
+      const row = el("div", "row-meta");
+      const dot = el("span", "legend-dot"); dot.style.background = PALETTE[i % PALETTE.length];
+      row.appendChild(dot);
+      row.appendChild(document.createTextNode(s.category + " — " + s.value + " (" + Math.round((Number(s.value) || 0) / total * 100) + "%)"));
+      leg.appendChild(row);
+    });
+    wrap.appendChild(pie); wrap.appendChild(leg);
+    return wrap;
+  }
+  if (t === "Tabs") {
+    const items = p.items || [];
+    const tid = page.pageId + "::tabs::" + (node.statementId || "t");
+    const active = Math.min(tabState.get(tid) ?? 0, Math.max(0, items.length - 1));
+    const wrap = el("div", "stack");
+    const bar = el("div", "tabs-bar");
+    items.forEach((it, i) => {
+      const b = el("button", "tab-btn" + (i === active ? " active" : ""), it?.props?.trigger || ("Tab " + (i + 1)));
+      b.onclick = () => { tabState.set(tid, i); render(); };
+      bar.appendChild(b);
+    });
+    wrap.appendChild(bar);
+    const cur = items[active];
+    if (cur) for (const c of cur?.props?.content || []) wrap.appendChild(renderNode(c, page, ctx));
+    return wrap;
+  }
+  if (t === "Accordion") {
+    const wrap = el("div", "stack");
+    for (const it of p.items || []) {
+      const det = el("details");
+      det.appendChild(el("summary", "", it?.props?.trigger || ""));
+      const body = el("div", "stack"); body.style.marginTop = "8px";
+      for (const c of it?.props?.content || []) body.appendChild(renderNode(c, page, ctx));
+      det.appendChild(body);
+      wrap.appendChild(det);
+    }
+    return wrap;
+  }
+  if (t === "Buttons") {
+    const wrap = el("div", "btns");
+    for (const b of p.buttons || []) wrap.appendChild(renderNode(b, page, { ...ctx, ctrlKey: node._ctrlKey || ctx.ctrlKey }));
+    return wrap;
+  }
+  if (t === "Button") {
+    const act = extractBtn(node);
+    const ctrlKey = node._ctrlKey || ctx.ctrlKey;
+    const isSel = !ctx.onFormSubmit && ctrlKey && staged.get(ctrlKey)?.message === act.message;
+    const cls = "btn " + (isSel ? "selected" : p.type === "destructive" ? "destructive" : (p.variant || "primary"));
+    const b = el("button", cls, act.label);
+    b.type = "button";
+    b.onclick = () => {
+      if (act.kind === "open_url") { if (/^https?:\\/\\//i.test(act.url)) window.open(act.url, "_blank", "noopener"); return; }
+      if (ctx.onFormSubmit) { ctx.onFormSubmit(act); return; }
+      if (ctrlKey) stageAnswer(page.pageId, ctrlKey, act.label, act.message);
+    };
+    return b;
+  }
+  if (t === "Form") {
+    const fkey = node._ctrlKey;
+    const fmap = getFormMap(page.pageId, fkey);
+    const wrap = el("div", "stack");
+    const submit = (act) => {
+      const lines = [act.message || act.label];
+      for (const [k, v] of fmap) {
+        if (Array.isArray(v)) { if (v.length) lines.push(k + ": " + v.join(", ")); }
+        else if (v && typeof v === "object") {
+          const ks = Object.entries(v).filter(([, on]) => on).map(([kk]) => kk);
+          if (ks.length) lines.push(k + ": " + ks.join(", "));
+        } else if (String(v ?? "").trim()) lines.push(k + ": " + String(v).trim());
+      }
+      stageAnswer(page.pageId, fkey, act.label, lines.join("\\n"));
+    };
+    for (const c of p.fields || []) wrap.appendChild(renderNode(c, page, { formKey: fkey, fmap }));
+    if (p.buttons) wrap.appendChild(renderNode(p.buttons, page, { ctrlKey: fkey, onFormSubmit: submit }));
+    return wrap;
+  }
+  if (t === "FormControl") {
+    const wrap = el("div");
+    if (p.label) wrap.appendChild(el("label", "field-lbl", p.label));
+    if (p.input) wrap.appendChild(renderNode(p.input, page, ctx));
+    if (p.hint) wrap.appendChild(el("div", "row-meta", p.hint));
+    return wrap;
+  }
+  if (t === "OptionCards") {
+    const fmap = ctx.fmap;
+    const name = p.name || "choice";
+    const multi = Boolean(p.multi);
+    const cur = fmap?.get(name) ?? p.defaultValue ?? (multi ? [] : "");
+    const grid = el("div", "opt-cards");
+    for (const opt of p.options || []) {
+      const op = opt?.props || {};
+      const sel = multi ? (Array.isArray(cur) && cur.includes(op.value)) : cur === op.value;
+      const card = el("button", "opt-card" + (sel ? " selected" : ""));
+      card.type = "button";
+      card.appendChild(el("div", "opt-card-title", op.title || op.value));
+      if (op.description) card.appendChild(el("div", "opt-card-desc", op.description));
+      card.onclick = () => {
+        if (!fmap) return;
+        if (multi) {
+          const arr = Array.isArray(cur) ? [...cur] : [];
+          const idx = arr.indexOf(op.value);
+          if (idx >= 0) arr.splice(idx, 1); else arr.push(op.value);
+          fmap.set(name, arr);
+        } else fmap.set(name, op.value);
+        render();
+      };
+      grid.appendChild(card);
+    }
+    return grid;
+  }
+  if (t === "RadioGroup" || t === "CheckBoxGroup" || t === "SwitchGroup") {
+    const fmap = ctx.fmap;
+    const name = p.name || "group";
+    const isRadio = t === "RadioGroup";
+    const cur = fmap?.get(name) ?? p.defaultValue ?? (isRadio ? "" : {});
+    const list = el("div", "choice-list");
+    for (const it of p.items || []) {
+      const ip = it?.props || {};
+      const key = isRadio ? ip.value : (ip.name || ip.label);
+      const lbl = el("label", "choice-item");
+      const inp = el("input");
+      inp.type = isRadio ? "radio" : "checkbox";
+      inp.checked = isRadio ? cur === key : Boolean(cur?.[key] ?? ip.defaultChecked);
+      inp.onchange = () => {
+        if (!fmap) return;
+        if (isRadio) fmap.set(name, key);
+        else {
+          const next = { ...(typeof cur === "object" ? cur : {}) };
+          next[key] = inp.checked;
+          fmap.set(name, next);
+        }
+        render();
+      };
+      lbl.appendChild(inp);
+      const txt = el("div");
+      txt.appendChild(el("div", "callout-title", ip.label || key));
+      if (ip.description) txt.appendChild(el("div", "callout-body", ip.description));
+      lbl.appendChild(txt);
+      list.appendChild(lbl);
+    }
+    return list;
+  }
+  if (t === "Select") {
+    const fmap = ctx.fmap;
+    const name = p.name || "select";
+    const sel = el("select");
+    if (p.placeholder) { const o = el("option", "", p.placeholder); o.value = ""; sel.appendChild(o); }
+    for (const it of p.items || []) {
+      const ip = it?.props || {};
+      const o = el("option", "", ip.label || ip.value);
+      o.value = ip.value;
+      sel.appendChild(o);
+    }
+    sel.value = fmap?.get(name) ?? p.defaultValue ?? "";
+    sel.onchange = () => { fmap?.set(name, sel.value); };
+    return sel;
+  }
+  if (t === "Input" || t === "TextArea") {
+    const fmap = ctx.fmap;
+    const name = p.name || "text";
+    const inp = el(t === "TextArea" ? "textarea" : "input");
+    if (t === "Input") inp.type = "text";
+    else inp.rows = p.rows || 3;
+    inp.placeholder = p.placeholder || "";
+    inp.value = fmap?.get(name) ?? p.value ?? "";
+    inp.oninput = () => { fmap?.set(name, inp.value); };
+    return inp;
+  }
+  return document.createTextNode("");
+}
+
+function render() {
+  const list = document.getElementById("side-list");
+  list.innerHTML = "";
+  const totalWaiting = data.pages.reduce((s, p) => s + (p.waitingCount || 0), 0);
+  document.getElementById("total-waiting").textContent = totalWaiting + " waiting";
+
+  if (!selectedId || !data.pages.some((p) => p.pageId === selectedId)) {
+    selectedId = data.pages[0]?.pageId || null;
+  }
+
+  for (const p of data.pages) {
+    const row = el("div", "row" + (p.pageId === selectedId ? " active" : ""));
+    const top = el("div", "row-top");
+    top.appendChild(el("span", "row-title", p.space_name + " · " + p.agent));
+    if (p.waitingCount > 0) top.appendChild(el("span", "badge", p.waitingCount));
+    row.appendChild(top);
+    row.appendChild(el("div", "row-meta", p.pageId + " · updated " + ageStr(p.updated_at)));
+    row.onclick = () => { selectedId = p.pageId; render(); };
+    list.appendChild(row);
+  }
+
+  const root = document.getElementById("page-root");
+  const hdr = document.getElementById("page-hdr");
+  const bar = document.getElementById("staged-bar");
+  root.innerHTML = "";
+
+  const page = data.pages.find((p) => p.pageId === selectedId);
+  if (!page) {
+    hdr.textContent = "Watching " + (data.pagesDir || "~/.herdr-inbox/pages");
+    bar.style.display = "none";
+    const empty = el("div", "empty");
+    empty.appendChild(el("div", "card-hdr-title", "No agent pages yet"));
+    empty.appendChild(el("div", "", "Point any coding agent at the manual and have it write OpenUI Lang patches under " + data.pagesDir + "/<session>/patches/."));
+    const prompt = "Read " + data.manualPath + " and keep a live OpenUI dashboard under " + data.pagesDir + "/<session>/patches/ with current state, pending decisions, and recommendations.";
+    empty.appendChild(el("pre", "", prompt));
+    const copyBtn = el("button", "btn primary", "Copy prompt for agent");
+    copyBtn.style.alignSelf = "flex-start";
+    copyBtn.onclick = async () => { await copyText(prompt); copyBtn.textContent = "Copied!"; setTimeout(() => copyBtn.textContent = "Copy prompt for agent", 1500); };
+    empty.appendChild(copyBtn);
+    root.appendChild(empty);
+    return;
+  }
+
+  hdr.textContent = page.space_name + " · " + page.agent + " (" + page.pageId + ") · updated " + ageStr(page.updated_at);
+  if (page.errorText) root.appendChild(el("div", "err-box", page.errorText));
+  if (page.root) root.appendChild(renderNode(page.root, page));
+
+  const staged = getStaged(page.pageId);
+  if (staged.size > 0) {
+    bar.style.display = "flex";
+    document.getElementById("staged-count").textContent = staged.size + (staged.size === 1 ? " answer staged" : " answers staged");
+  } else {
+    bar.style.display = "none";
+  }
+}
+
+document.getElementById("btn-clear").onclick = () => {
+  if (!selectedId) return;
+  getStaged(selectedId).clear();
+  render();
+};
+document.getElementById("btn-copy").onclick = async () => {
+  if (!selectedId) return;
+  const text = formatStaged(selectedId);
+  if (!text) return;
+  await copyText(text);
+  const btn = document.getElementById("btn-copy");
+  btn.textContent = "Copied! Paste into agent";
+  setTimeout(() => { btn.textContent = "Copy answers"; }, 1800);
+};
+
+async function refresh() {
+  const res = await fetch("/api/pages");
+  data = await res.json();
+  render();
+}
+
+refresh();
+const es = new EventSource("/events");
+es.onmessage = () => refresh();
+</script>
+</body>
+</html>`;
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (opts.help) {
+    console.log(`herdr-inbox — standalone web dashboard fallback (no Herdr required)
+
+Usage: herdr-inbox [--dir <pages-dir>] [--port <4173>] [--host <127.0.0.1>]
+
+Watches <pages-dir>/<session>/patches/*.oui, parses OpenUI Lang with the same
+schema as the Herdr mod, and serves a live browser dashboard with "Copy answers".`);
+    process.exit(0);
+  }
+
+  const pagesDir = opts.dir || defaultPagesDir();
+  const store = new StandaloneStore(pagesDir);
+  await store.sync();
+
+  // Watch directory recursively (with lightweight poll fallback for Linux fs.watch edge cases)
+  let watcher = null;
+  try {
+    watcher = fs.watch(pagesDir, { recursive: true }, () => {
+      store.sync();
+    });
+  } catch {}
+  const poll = setInterval(() => store.sync(), 1500);
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url || "/", `http://${opts.host}`);
+    if (url.pathname === "/api/pages") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(store.snapshot()));
+      return;
+    }
+    if (url.pathname === "/events") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+      });
+      res.write(`data: ${JSON.stringify({ version: store.version })}\n\n`);
+      store.clients.add(res);
+      req.on("close", () => store.clients.delete(res));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(INDEX_HTML);
+  });
+
+  server.listen(opts.port, opts.host, () => {
+    const addr = server.address();
+    const port = typeof addr === "object" && addr ? addr.port : opts.port;
+    console.log(`herdr-inbox standalone server listening on http://${opts.host}:${port}`);
+    console.log(`Watching pages: ${pagesDir}`);
+  });
+
+  const shutdown = () => {
+    clearInterval(poll);
+    try { watcher?.close(); } catch {}
+    server.close(() => process.exit(0));
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

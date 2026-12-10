@@ -613,7 +613,7 @@ export default class HerdrInbox extends View {
           .text_size(11)
           .text_color(t.working)
           .child(
-            `Idle for ${formatDuration(idleMs)} — sending will wake this session (and note the idle gap).`
+            `Idle for ${formatDuration(idleMs)} — Send will paste into this session with an idle note.`
           )
       );
     }
@@ -737,10 +737,9 @@ export default class HerdrInbox extends View {
                     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                     .on_click((_e, cx) => {
                       this.copiedAnswers = false;
-                      cx.spawn(async () => {
-                        await coordinator.sendStagedAnswers(page.pageId);
-                      });
+                      coordinator.sendStagedAnswers(page.pageId, cx);
                     })
+                    .tooltip("Paste into agent terminal (no Enter) and jump to agent")
                     .child(`Send ${stagedCount} ${stagedCount === 1 ? "answer" : "answers"}`)
                 )
               )

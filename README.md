@@ -14,9 +14,9 @@ When you run several coding agents in terminals, status and open decisions get b
 
 - **Free-form, agent-designed dashboards:** The mod has no fixed layout and no content rules. Each agent renders whatever its own skills lead it to — current state, live git diffs, progress steps, decision cards, or multi-field forms — as native GPU-accelerated GPUI inside Herdr.
 - **Small live patches, not full rewrites:** Built on `@openuidev/lang-core` Edit Mode (`mergeStatements`). Agents drop small `.oui` patch files (1–10 lines); each patch merges and redraws immediately with changed parts highlighted.
-- **Native answers straight back to the agent:** Clicking a button or submitting a form sends your answer directly into that agent's terminal via `hc send`. Single-control pages send on one click; multi-control pages stage your choices and send them together in one batch (with a notice when waking a long-idle session).
+- **Native answers straight back to the agent:** Clicking **Send** pastes your formatted answers (prefixed with `[herdr-inbox dashboard]`) straight into that agent's terminal **without pressing Enter** and jumps you to the agent, so you can review or add a quick note before submitting. Single-control pages paste on one click; multi-control pages stage your choices into one batch (plus a **Copy answers** fallback and an idle-gap notice on long-idle sessions).
 - **Live read-only data:** Pages can declare reactive `Query` statements (`git_status`, `git_diff_stat`, `agents`) that refresh automatically on `cx.timer` (clamped ≥ 5s, paused when hidden, off when the agent ends).
-- **Zero server, zero API key, works with any terminal agent:** Tested with Claude Code and Codex. Just drop files into a folder.
+- **No Herdr? Standalone web fallback included:** Run `npm run serve` (`node bin/herdr-inbox-serve.mjs`) to watch the exact same `.oui` patch folders, render live dashboards in your browser, and copy `[herdr-inbox dashboard]` answers into any terminal agent.
 
 Other agent-question inboxes give you a fixed notification feed or text prompt queue. Here the agent draws the actual UI — option cards with a recommendation, forms, tables, live git diffs — natively inside Herdr, and your answer lands straight in that agent's terminal.
 
@@ -31,6 +31,16 @@ Other agent-question inboxes give you a fixed notification feed or text prompt q
 4. Give your coding agent [examples/herdr-inbox/SKILL.md](examples/herdr-inbox/SKILL.md) — a minimal skill that checks for `HC_TERMINAL_ID` + `mods/herdr-inbox/SKILL.md`, reads the generated OpenUI system prompt, and tells the agent to maintain a live dashboard of current state and questions for you.
 5. *(Optional)* Customize which OpenUI component groups, individual components, or live `Query` tools agents can use in [mods/herdr-inbox/config.json](mods/herdr-inbox/config.json), then run `npm run manual` to regenerate `mods/herdr-inbox/SKILL.md`.
 
+## Standalone fallback (no Herdr)
+
+If you don't use Herdr, you can run the included zero-dependency local web server against the exact same `.oui` patch format:
+
+```sh
+npm run serve   # or: node bin/herdr-inbox-serve.mjs --dir ~/.herdr-inbox/pages --port 4173
+```
+
+Open `http://127.0.0.1:4173` — it watches `<pages-dir>/<session>/patches/*.oui`, merges and validates patches with the same `@openuidev/lang-core` schema, live-reloads over SSE, and gives you a **Copy answers** bar that copies `[herdr-inbox dashboard]` answers to paste into any coding agent.
+
 ## How it works
 
 ```
@@ -43,8 +53,9 @@ agent (any) --writes patch--> data/pages/<terminal>/patches/*.oui
                                         v
 person <--- sidebar inbox / tab / split <--- GPUI renderer <--- lang-core runtime
    |                                                                   ^
-   +--- click / form submit ---> deliver(page, text)                   +--- read-only tools
-                                  = hc send <terminal> "..."                (git_status, git_diff_stat, agents)
+   +--- click / form submit ---> deliver(page, text, cx)               +--- read-only tools
+                                  = agent.focus + terminal.paste            (git_status, git_diff_stat, agents)
+                                    (no Enter, prefixed [herdr-inbox dashboard])
 ```
 
 ### Store layout
