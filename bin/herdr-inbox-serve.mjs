@@ -51,12 +51,6 @@ function defaultPagesDir() {
   if (process.env.HERDR_INBOX_DIR) {
     return path.resolve(process.env.HERDR_INBOX_DIR);
   }
-  const herdrPages = path.join(
-    process.env.HERDR_APP_HOME || path.join(os.homedir(), ".config", "herdr-app"),
-    "data",
-    "pages"
-  );
-  if (fs.existsSync(herdrPages)) return herdrPages;
   return path.join(os.homedir(), ".herdr-inbox", "pages");
 }
 
