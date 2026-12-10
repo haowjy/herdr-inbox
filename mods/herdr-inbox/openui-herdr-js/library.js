@@ -1045,11 +1045,15 @@ export function createOpenUIHerdrLibrary(ui, config = null) {
   );
   disabledSet.delete("Stack"); // Stack is always required as root
 
-  const componentGroups = COMPONENT_GROUPS
+  const baseGroups = Array.isArray(config?.groups)
+    ? config.groups
+    : COMPONENT_GROUPS;
+
+  const componentGroups = baseGroups
     .filter((g) => !enabledGroupSet || enabledGroupSet.has(g.name))
     .map((g) => ({
       ...g,
-      components: g.components.filter((n) => !disabledSet.has(n)),
+      components: (g.components || []).filter((n) => !disabledSet.has(n)),
     }))
     .filter((g) => g.components.length > 0);
 
