@@ -3,7 +3,7 @@ name: live-dashboard
 description: Create or update a live OpenUI dashboard of current state, pending decisions, and recommendations instead of dumping walls of text in the terminal.
 ---
 
-# dashboard
+# live-dashboard
 
 Create or update a live OpenUI Lang dashboard with your current state, pending decisions, and recommendations. Keep terminal replies short instead of repeating the dashboard in prose.
 
@@ -13,7 +13,8 @@ If `HC_TERMINAL_ID` is set, you run inside Herdr: read `references/herdr.md`. Ot
 - **Rejected:** if your patch is gone and `$PAGE_DIR/error.txt` exists, the patch was moved to `rejected/` and the page is unchanged. Fix it and send a new patch.
 - **Current page:** `$PAGE_DIR/page.oui` holds the merged page. Read it after a compaction or restart; never write it.
 - **Answers:** what the user picks or types on the dashboard reaches your terminal prefixed `[openui-dashboard: $PAGE_DIR]`.
-- **Keep it about now:** drop answered decisions and stale items in your next patch.
+- **Ask once, on the page:** put open decisions on the dashboard instead of repeating them in chat; keep terminal replies to a short line naming what changed.
+- **Keep it about now:** drop answered decisions and stale items in your next patch. When invoked again mid-session (e.g. before compacting), refresh current state, prune resolved items, and clean up leftover temp or state files.
 
 ## What makes a good dashboard
 
