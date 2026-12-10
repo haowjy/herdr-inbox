@@ -659,6 +659,11 @@ class InboxCoordinator {
     for (const pageId of [...this.runtimes.keys()]) {
       this.disposeRuntime(pageId);
     }
+    // Clear ownerCx-bound InputState/TextareaState handles so a new ownerCx
+    // recreates fresh handles instead of rendering released entities.
+    for (const page of this.pages.values()) {
+      page.fieldStates?.clear();
+    }
   }
 
   disposeRuntime(pageId) {
@@ -1048,24 +1053,8 @@ class InboxCoordinator {
       }
     }
 
-    // Pre-create the always-visible bottom composer TextareaState (outside render!)
-    let composerState = existingState?.composerState ?? null;
-    let composerNote = existingState?.composerNote ?? "";
-    if (!composerState) {
-      composerState = TextareaState.new({
-        placeholder: "Add context, follow-up questions, or a note for this agent…",
-        value: composerNote,
-        rows: 2,
-      });
-      composerState.set_auto_grow(2, 6);
-      composerState.set_soft_wrap(true);
-      composerState.on("change", () => {
-        const curPage = this.pages.get(pageId);
-        if (!curPage) return;
-        curPage.composerNote = composerState.value();
-        this.notifyAll();
-      });
-    }
+    const composerNote = existingState?.composerNote ?? "";
+    const composerResetSeq = existingState?.composerResetSeq ?? 0;
 
     const liveControls = analysis.controls.filter((c) => !sentMap.has(c.key));
     const isEnded = Boolean(meta.ended);
@@ -1101,8 +1090,8 @@ class InboxCoordinator {
       staged,
       formValues,
       fieldStates,
-      composerState,
       composerNote,
+      composerResetSeq,
       uiState: existingState?.uiState ?? new Map(),
       changedStatements,
       liveControls,
@@ -1354,14 +1343,19 @@ class InboxCoordinator {
     return this.formatAnswers([...page.staged.values()], page.composerNote);
   }
 
+  setComposerNote(pageId, text) {
+    const page = this.pages.get(pageId);
+    if (!page) return;
+    page.composerNote = String(text ?? "");
+    this.notifyAll();
+  }
+
   clearComposerAndStaged(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return;
     page.staged.clear();
     page.composerNote = "";
-    try {
-      page.composerState?.set_value("");
-    } catch {}
+    page.composerResetSeq = (page.composerResetSeq ?? 0) + 1;
     page.lastSendError = null;
     this.notifyAll();
   }
@@ -1430,9 +1424,7 @@ class InboxCoordinator {
     }
     const latest = this.pages.get(pageId) ?? cur;
     latest.composerNote = "";
-    try {
-      latest.composerState?.set_value("");
-    } catch {}
+    latest.composerResetSeq = (latest.composerResetSeq ?? 0) + 1;
     latest.lastSendError = null;
     this.notifyAll();
   }

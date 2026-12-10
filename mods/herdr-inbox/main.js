@@ -1,5 +1,5 @@
 import { View, div, image, svg } from "gpui-kit";
-import { TextView, Textarea } from "gpui-base";
+import { TextView, Textarea, TextareaState } from "gpui-base";
 import { appHome, checking, closeOverlay, focused, openOverlay, props, spaces, theme } from "herdr";
 import { coordinator, formatDuration } from "./coordinator.js";
 import { renderOpenUIPage } from "./renderer.js";
@@ -90,7 +90,16 @@ export default class HerdrInbox extends View {
     this.selectedPageId = null;
     this.scope = "this"; // "this" | "all" in floating window
     this.expandedEarlier = new Set();
+    // View-owned TextareaStates so closing another view (e.g. tab -> split swap)
+    // never releases this view's composer entity.
+    this.composerStates = new Map(); // pageId -> { state, resetSeq }
+    this.pendingComposer = new Set();
     coordinator.subscribe(cx);
+
+    const initialProps = props() ?? {};
+    if (initialProps.page && !checking()) {
+      this.createComposerState(initialProps.page);
+    }
 
     // Each view awaits coordinator changes on its own spawned taskCx so
     // taskCx.notify() reliably redraws THIS copy when another copy merges a patch.
@@ -100,14 +109,63 @@ export default class HerdrInbox extends View {
         while (this.alive) {
           ver = await coordinator.waitForChange(ver);
           if (!this.alive) break;
+          // Sync composer clear/reset on this view's own TextareaState handles
+          for (const [pid, entry] of this.composerStates) {
+            const p = coordinator.pages.get(pid);
+            if (p && (p.composerResetSeq ?? 0) !== entry.resetSeq) {
+              entry.resetSeq = p.composerResetSeq ?? 0;
+              try {
+                entry.state.set_value(p.composerNote ?? "");
+              } catch {
+                this.composerStates.delete(pid);
+              }
+            }
+          }
           taskCx.notify();
         }
       });
     }
   }
 
+  createComposerState(pageId) {
+    if (!pageId || this.composerStates.has(pageId)) return;
+    const page = coordinator.pages.get(pageId);
+    const initialValue = page?.composerNote ?? "";
+    const state = TextareaState.new({
+      placeholder: "Add context, follow-up questions, or a note for this agent…",
+      value: initialValue,
+      rows: 2,
+    });
+    state.set_auto_grow(2, 6);
+    state.set_soft_wrap(true);
+    state.on("change", () => {
+      coordinator.setComposerNote(pageId, state.value());
+    });
+    this.composerStates.set(pageId, {
+      state,
+      resetSeq: page?.composerResetSeq ?? 0,
+    });
+  }
+
+  getViewComposerState(pageId) {
+    if (!pageId || checking()) return null;
+    const existing = this.composerStates.get(pageId);
+    if (existing) return existing.state;
+    if (!this.pendingComposer.has(pageId) && this.cx) {
+      this.pendingComposer.add(pageId);
+      this.cx.spawn(async (taskCx) => {
+        this.pendingComposer.delete(pageId);
+        if (!this.alive) return;
+        this.createComposerState(pageId);
+        taskCx.notify();
+      });
+    }
+    return null;
+  }
+
   async close() {
     this.alive = false;
+    this.composerStates.clear();
     coordinator.unsubscribe(this.cx);
   }
 
@@ -1018,20 +1076,29 @@ export default class HerdrInbox extends View {
       .border_color(t.border)
       .shadow_md();
 
-    // Auto-growing Textarea
-    if (page.composerState) {
-      composerCard.child(
-        div()
-          .w_full()
-          .min_w(0)
+    // Auto-growing Textarea (owned by THIS view instance so swapping views
+    // never renders a released TextareaState from a closed view)
+    const composerState = this.getViewComposerState(page.pageId);
+    if (composerState) {
+      let taEl = null;
+      try {
+        taEl = Textarea.new(composerState)
           .text_size(TYPE.sm)
-          .text_color(t.foreground)
-          .child(
-            Textarea.new(page.composerState)
-              .text_size(TYPE.sm)
-              .text_color(t.foreground)
-          )
-      );
+          .text_color(t.foreground);
+      } catch {
+        this.composerStates.delete(page.pageId);
+        this.getViewComposerState(page.pageId);
+      }
+      if (taEl) {
+        composerCard.child(
+          div()
+            .w_full()
+            .min_w(0)
+            .text_size(TYPE.sm)
+            .text_color(t.foreground)
+            .child(taEl)
+        );
+      }
     }
 
     // Bottom toolbar row inside composer card
