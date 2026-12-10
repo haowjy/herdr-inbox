@@ -501,10 +501,7 @@ const INDEX_HTML = `<!doctype html>
   .composer-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
   .composer-card:focus-within { border-color: var(--accent); }
   .composer-top { display: flex; align-items: flex-start; gap: 6px; }
-  .composer-ta { flex: 1; border: none !important; background: transparent !important; resize: none; outline: none; padding: 2px 4px !important; min-height: 44px; max-height: 120px; font: var(--text-md)/1.45 var(--font); color: var(--fg); }
-  .composer-ta.expanded { min-height: 180px; max-height: 360px; }
-  .expand-btn { width: 24px; height: 24px; border: none; border-radius: var(--radius-md); background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; flex: none; font-size: var(--text-md); }
-  .expand-btn:hover { background: var(--hover); color: var(--fg); }
+  .composer-ta { width: 100%; border: none !important; background: transparent !important; resize: vertical; outline: none; padding: 2px 4px !important; min-height: 44px; max-height: 200px; font: var(--text-md)/1.45 var(--font); color: var(--fg); }
   .composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .composer-hint { font-size: var(--text-xs); color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .stack { display: flex; flex-direction: column; gap: 12px; }
@@ -602,10 +599,7 @@ const INDEX_HTML = `<!doctype html>
         <button class="btn ghost" id="btn-clear-staged" type="button" style="padding:2px 6px;font-size:11px">Clear staged</button>
       </div>
       <div class="composer-card">
-        <div class="composer-top">
-          <textarea class="composer-ta" id="composer-ta" rows="2" placeholder="Add context, follow-up questions, or a note for this agent…"></textarea>
-          <button class="expand-btn" id="btn-expand" type="button" title="Expand message box">⤢</button>
-        </div>
+        <textarea class="composer-ta" id="composer-ta" rows="2" placeholder="Add context, follow-up questions, or a note for this agent…"></textarea>
         <div class="composer-foot">
           <span class="composer-hint">Enter adds a new line · Copy pastes with [herdr-inbox dashboard]</span>
           <div class="btns">
@@ -625,7 +619,6 @@ const stagedByPage = new Map(); // pageId -> Map(ctrlKey, {label, message})
 const noteByPage = new Map();   // pageId -> string
 const formState = new Map();    // pageId::formKey -> Map(name, val)
 const tabState = new Map();     // tabId -> index
-let composerExpanded = false;
 
 function ageStr(ms) {
   if (!ms) return "";
@@ -1209,16 +1202,6 @@ document.getElementById("composer-ta").oninput = (e) => {
   const copyBtnEl = document.getElementById("btn-copy");
   copyBtnEl.disabled = !hasContent;
   copyBtnEl.textContent = staged.size > 0 && e.target.value.trim() ? ("Copy " + staged.size + " + note") : staged.size > 0 ? ("Copy " + staged.size + (staged.size === 1 ? " answer" : " answers")) : "Copy";
-};
-document.getElementById("btn-expand").onclick = () => {
-  composerExpanded = !composerExpanded;
-  const ta = document.getElementById("composer-ta");
-  const btn = document.getElementById("btn-expand");
-  ta.classList.toggle("expanded", composerExpanded);
-  ta.rows = composerExpanded ? 9 : 2;
-  btn.textContent = composerExpanded ? "⤡" : "⤢";
-  btn.title = composerExpanded ? "Collapse message box" : "Expand message box";
-  ta.focus();
 };
 document.getElementById("btn-clear-staged").onclick = () => {
   if (!selectedId) return;

@@ -134,11 +134,12 @@ export default class HerdrInbox extends View {
       if (overlayId) closeOverlay(overlayId);
     };
 
-    const menuItem = (id, label, onRun, opts = {}) =>
+    const menuItem = (id, iconName, label, onRun, opts = {}) =>
       div()
         .id(id)
         .h(28)
         .px(10)
+        .gap(8)
         .rounded(RADIUS.sm)
         .flex()
         .flex_row()
@@ -152,6 +153,7 @@ export default class HerdrInbox extends View {
           close();
           onRun(cx);
         })
+        .child(modIcon(iconName, 14, opts.danger ? t.blocked : t.muted))
         .child(label);
 
     const menu = div()
@@ -173,24 +175,24 @@ export default class HerdrInbox extends View {
 
     if (!page.ended && page.ownPane) {
       menu.child(
-        menuItem("ctx-split", "Open beside agent", (cx) => {
+        menuItem("ctx-split", "split", "Open beside agent", (cx) => {
           coordinator.splitBesideAgent(page.pageId, cx);
         })
       );
     }
     menu.child(
-      menuItem("ctx-tab", "Open in new tab", () => {
+      menuItem("ctx-tab", "tab", "Open in new tab", () => {
         coordinator.openPageTab(page.pageId);
       })
     );
     menu.child(
-      menuItem("ctx-popout", "Pop out window", () => {
+      menuItem("ctx-popout", "popout", "Pop out window", () => {
         coordinator.popOutPage(page.pageId, false);
       })
     );
     if (!page.ended && page.isLiveAgent) {
       menu.child(
-        menuItem("ctx-agent", "Go to agent", () => {
+        menuItem("ctx-agent", "agent", "Go to agent", () => {
           coordinator.focusAgent(page.pageId);
         })
       );
@@ -199,6 +201,7 @@ export default class HerdrInbox extends View {
     menu.child(
       menuItem(
         "ctx-dismiss",
+        "dismiss",
         "Dismiss page",
         (cx) => {
           cx.spawn(async () => {
@@ -876,12 +879,11 @@ export default class HerdrInbox extends View {
 
     // Floating bottom composer (meridian-flow inspired): no hard full-width
     // divider bar — floats cleanly with margin + shadow, attached X / Y answered
-    // chips strip on top, Textarea (Enter inserts newline, never auto-sends),
-    // bigger 28x28 always-visible expand/collapse button, and Clear / Copy / Send.
+    // chips strip on top, auto-growing Textarea (Enter inserts newline, never
+    // auto-sends), and Clear / Copy / Send.
     const noteText = String(page.composerNote ?? "").trim();
     const hasContent = stagedCount > 0 || noteText.length > 0;
     const canSend = !page.ended && page.isLiveAgent && page.status !== "blocked";
-    const expanded = Boolean(page.composerExpanded);
     const totalQuestions = page.liveControls?.length ?? 0;
 
     const composerDock = div()
@@ -1016,47 +1018,18 @@ export default class HerdrInbox extends View {
       .border_color(t.border)
       .shadow_md();
 
-    // Top row: Textarea + bigger always-visible expand/collapse button
+    // Auto-growing Textarea
     if (page.composerState) {
       composerCard.child(
         div()
-          .flex()
-          .flex_row()
-          .items_start()
-          .gap(8)
+          .w_full()
+          .min_w(0)
+          .text_size(TYPE.sm)
+          .text_color(t.foreground)
           .child(
-            div()
-              .flex_1()
-              .min_w(0)
+            Textarea.new(page.composerState)
               .text_size(TYPE.sm)
               .text_color(t.foreground)
-              .child(
-                Textarea.new(page.composerState)
-                  .text_size(TYPE.sm)
-                  .text_color(t.foreground)
-              )
-          )
-          .child(
-            div()
-              .id(`composer-expand-${page.pageId}`)
-              .w(28)
-              .h(28)
-              .flex_none()
-              .flex()
-              .items_center()
-              .justify_center()
-              .rounded(RADIUS.md)
-              .bg(t.raised)
-              .border_1()
-              .border_color(t.border)
-              .hover((s) => s.bg(t.hover))
-              .tooltip(expanded ? "Collapse message box" : "Expand message box")
-              .cursor_pointer()
-              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-              .on_click(() => {
-                coordinator.toggleComposerExpanded(page.pageId);
-              })
-              .child(modIcon(expanded ? "collapse" : "expand", 15, t.foreground))
           )
       );
     }

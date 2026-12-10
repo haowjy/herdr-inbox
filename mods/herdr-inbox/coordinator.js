@@ -1057,7 +1057,7 @@ class InboxCoordinator {
         value: composerNote,
         rows: 2,
       });
-      composerState.set_auto_grow(2, 5);
+      composerState.set_auto_grow(2, 6);
       composerState.set_soft_wrap(true);
       composerState.on("change", () => {
         const curPage = this.pages.get(pageId);
@@ -1103,7 +1103,6 @@ class InboxCoordinator {
       fieldStates,
       composerState,
       composerNote,
-      composerExpanded: existingState?.composerExpanded ?? false,
       uiState: existingState?.uiState ?? new Map(),
       changedStatements,
       liveControls,
@@ -1355,18 +1354,6 @@ class InboxCoordinator {
     return this.formatAnswers([...page.staged.values()], page.composerNote);
   }
 
-  toggleComposerExpanded(pageId) {
-    const page = this.pages.get(pageId);
-    if (!page || !page.composerState) return;
-    page.composerExpanded = !page.composerExpanded;
-    if (page.composerExpanded) {
-      page.composerState.set_rows(10);
-    } else {
-      page.composerState.set_auto_grow(2, 5);
-    }
-    this.notifyAll();
-  }
-
   clearComposerAndStaged(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return;
@@ -1446,12 +1433,6 @@ class InboxCoordinator {
     try {
       latest.composerState?.set_value("");
     } catch {}
-    if (latest.composerExpanded) {
-      latest.composerExpanded = false;
-      try {
-        latest.composerState?.set_auto_grow(2, 5);
-      } catch {}
-    }
     latest.lastSendError = null;
     this.notifyAll();
   }
