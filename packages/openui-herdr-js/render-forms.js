@@ -1328,9 +1328,9 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           .cursor_pointer()
           .hover((s) => (isSolidFill ? s.opacity(0.9) : s.bg(t.hover).border_color(t.accent)))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click(() => {
+          .on_click((_e, cx) => {
             if (act.kind === "open_url") {
-              openUrl();
+              openUrl(cx);
               return;
             }
             if (!ctrlKey) return;
@@ -1440,7 +1440,7 @@ function renderButton(node, btnId, ctx) {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => {
         if (act.kind === "open_url") {
-          openUrl();
+          openUrl(cx);
           return;
         }
         if (onPress) {

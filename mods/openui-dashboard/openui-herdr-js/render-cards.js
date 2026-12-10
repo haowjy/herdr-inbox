@@ -62,8 +62,8 @@ function attachCardBlockAction(cardEl, blockAction, itemLabel, keyId, ctx, block
     .cursor_pointer()
     .hover((s) => s.bg(ctx.t.hover).border_color(ctx.t.accent))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click(() => {
-      if (act.kind === "open_url") openUrl?.();
+    .on_click((_e, cx) => {
+      if (act.kind === "open_url") openUrl?.(cx);
       else ctx.onAction?.(ctrlKey, act.label, act.message);
     });
 }

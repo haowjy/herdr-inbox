@@ -413,8 +413,8 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                   .cursor_pointer()
                   .hover((s) => s.opacity(0.8))
                   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                  .on_click(() => {
-                    if (act.kind === "open_url") openUrl?.();
+                  .on_click((_e, cx) => {
+                    if (act.kind === "open_url") openUrl?.(cx);
                     else onAction?.(itemCtrlKey, act.label, act.message);
                   });
               }

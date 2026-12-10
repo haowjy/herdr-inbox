@@ -28,25 +28,25 @@ rm -rf "$ROOT/home/mods/openui-dashboard"
 mkdir -p "$ROOT/home/mods"
 cp -r "$repo/mods/openui-dashboard" "$ROOT/home/mods/openui-dashboard"
 
-# Layout with optional Inbox block in sidebar
+# Layout with optional Dashboards block in sidebar
 python3 -c '
 import json
 d = json.load(open("'"$ROOT"'/home/layouts/main.json"))
-d["title"] = "Herdr + Inbox"
+d["title"] = "Herdr + Dashboards"
 d.pop("cloned_from", None)
-d.setdefault("options", {})["inbox"] = {
+d.setdefault("options", {})["dashboards"] = {
     "kind": "switch",
-    "label": "Inbox",
+    "label": "Dashboards",
     "default": True,
     "set": {
-        "on": { "inbox": { "hidden": False } },
-        "off": { "inbox": { "hidden": True } }
+        "on": { "dashboards": { "hidden": False } },
+        "off": { "dashboards": { "hidden": True } }
     }
 }
 def insert(n):
     if n.get("id") == "sidebar-lists":
         n["children"].insert(1, {
-            "id": "inbox",
+            "id": "dashboards",
             "type": "block",
             "hidden": True,
             "content": { "mod": "openui-dashboard", "props": { "mode": "sidebar" } }
@@ -54,7 +54,7 @@ def insert(n):
         return True
     return any(insert(c) for c in n.get("children", []))
 assert insert(d)
-json.dump(d, open("'"$ROOT"'/home/layouts/inbox-demo.json", "w"), indent=2)
+json.dump(d, open("'"$ROOT"'/home/layouts/dashboards-demo.json", "w"), indent=2)
 '
 
 # Real git repo for Beat 4 live git_diff_stat table
@@ -98,7 +98,7 @@ T1=$(cat "$ROOT/a1.tid")
 T2=$(cat "$ROOT/a2.tid")
 T3=$(cat "$ROOT/a3.tid")
 
-"$SB" do layout.switch '{"name":"inbox-demo"}'
+"$SB" do layout.switch '{"name":"dashboards-demo"}'
 sleep 0.5
 "$SB" click 945 135 || true
 sleep 0.4

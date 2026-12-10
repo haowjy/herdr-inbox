@@ -98,13 +98,7 @@ function statusColor(status, t) {
 }
 
 function shortAge(ts) {
-  if (!ts) return "";
-  const ms = Math.max(0, Date.now() - ts);
-  const minutes = Math.floor(ms / 60000);
-  if (minutes < 1) return "<1m";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+  return ts ? formatDuration(Math.max(0, Date.now() - ts), { subMinute: "<1m" }) : "";
 }
 
 function statusLabel(page) {
@@ -219,6 +213,8 @@ export default class OpenUIDashboard extends View {
 
   selectInWindow(pageId) {
     this.selectedPageId = pageId;
+    this.copiedAnswers = false;
+    this.copiedAnswersSeq += 1;
     const target = coordinator.pages.get(pageId);
     const activeSpace = focused()?.space ?? (spaces() ?? []).find((s) => s.active)?.id ?? null;
     if (target?.space && activeSpace && target.space !== activeSpace) {
@@ -1035,12 +1031,12 @@ export default class OpenUIDashboard extends View {
                 `page-back-${page.pageId}`,
                 "chevron-left",
                 "Back to parent dashboard",
-                () => {
+                (_e, cx) => {
                   if (inWindow) {
                     this.selectInWindow(parentId);
-                    this.renderCx?.notify();
+                    cx?.notify();
                   } else {
-                    coordinator.openPageDefault(parentId, this.renderCx);
+                    coordinator.openPageDefault(parentId, cx);
                   }
                 },
                 t,
@@ -1081,7 +1077,7 @@ export default class OpenUIDashboard extends View {
               .flex_none()
               .text_size(TYPE.xs)
               .text_color(t.dim)
-              .child(page.terminal)
+              .child(page.pageId)
           )
       )
       .child(
@@ -1225,7 +1221,7 @@ export default class OpenUIDashboard extends View {
         idPrefix: `full-${page.pageId}`,
         resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src, this.renderCx),
         onImageClick: openImageLightbox,
-        onOpenUrl: (url) => {
+        onOpenUrl: (url, cx) => {
           const dashTarget = parseDashboardLink(url);
           if (dashTarget) {
             const sameMachine = page.machine ? `${page.machine}/${dashTarget}` : null;
@@ -1234,9 +1230,9 @@ export default class OpenUIDashboard extends View {
             if (!coordinator.pages.has(targetId)) return;
             if (inWindow) {
               this.selectInWindow(targetId);
-              this.renderCx?.notify();
+              cx?.notify();
             } else {
-              coordinator.openPageDefault(targetId, this.renderCx);
+              coordinator.openPageDefault(targetId, cx);
             }
             return;
           }

@@ -22,10 +22,12 @@ import {
   analyzeControls,
   applyPatches,
   buildFormPayload,
+  fnv1a,
   formatAnswers,
   formatDuration,
   isSafeName,
   parseAnswersJsonl,
+  parsePageId,
 } from "./core.js";
 
 const LONG_IDLE_MS = 30 * 60 * 1000; // 30 minutes
@@ -38,20 +40,6 @@ const IMAGE_READ_SCRIPT =
   'if [ "$n" -gt 6000000 ]; then echo "image too large: $n bytes" >&2; exit 3; fi; ' +
   'base64 < "$1"';
 const GIT_READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
-
-function parsePageId(pageId) {
-  const s = String(pageId ?? "");
-  const slash = s.indexOf("/");
-  const machine = slash === -1 ? null : s.slice(0, slash);
-  const dirName = slash === -1 ? s : s.slice(slash + 1);
-  // Sub-dashboards live at `<tid>--<subname>` and inherit their parent
-  // terminal's liveness, space, and Send target.
-  const sep = dirName.indexOf("--");
-  const baseTerminal = sep > 0 ? dirName.slice(0, sep) : dirName;
-  const subName = sep > 0 ? dirName.slice(sep + 2) : null;
-  const terminalAddr = machine ? `${machine}/${baseTerminal}` : baseTerminal;
-  return { machine, dirName, baseTerminal, subName, terminalAddr };
-}
 
 // Unified local + remote file IO via Herdr's host APIs (`on: null` runs locally).
 // Avoids Node-only `fs/promises` methods (`appendFile`, `rename`, `rm`) that
@@ -694,7 +682,7 @@ class DashboardCoordinator {
       const pageId = `${machine}/${dirName}`;
       present.add(pageId);
       const existing = this.pages.get(pageId);
-      const { terminalAddr } = parsePageId(pageId);
+      const { subName, terminalAddr } = parsePageId(pageId);
       const live = liveTerms.get(terminalAddr) ?? null;
 
       // Fast path: unchanged remote files, no pending patches, and no meta.json
@@ -710,7 +698,12 @@ class DashboardCoordinator {
           live?.space &&
             (existing.space !== live.space || existing.space_name !== live.space_name)
         );
-        const agentChanged = Boolean(live?.agentName && existing.agent !== live.agentName);
+        const expectedAgent = live?.agentName
+          ? subName
+            ? `${live.agentName} · ${subName}`
+            : live.agentName
+          : null;
+        const agentChanged = Boolean(expectedAgent && existing.agent !== expectedAgent);
         const needsStarted = Boolean(live && existing.started == null);
         let reusedId = false;
         if (live && existing.started != null) {
@@ -889,7 +882,9 @@ class DashboardCoordinator {
     if (live && meta?.started != null) {
       const liveStarted = await this.getCreatedMs(terminalAddr);
       if (liveStarted != null && liveStarted !== meta.started) {
-        const archivedDir = `${dirName}-${meta.started}`;
+        const archivedDir = subName
+          ? `${baseTerminal}-${meta.started}--${subName}`
+          : `${baseTerminal}-${meta.started}`;
         meta.ended = true;
         meta.ended_at = meta.ended_at ?? Date.now();
         await io.writeText(`${dir}/meta.json`, JSON.stringify(meta, null, 2));
@@ -939,8 +934,13 @@ class DashboardCoordinator {
           meta.space_name = live.space_name;
           metaDirty = true;
         }
-        if (live.agentName && meta.agent !== live.agentName) {
-          meta.agent = live.agentName;
+        const expectedAgent = live.agentName
+          ? subName
+            ? `${live.agentName} · ${subName}`
+            : live.agentName
+          : null;
+        if (expectedAgent && meta.agent !== expectedAgent) {
+          meta.agent = expectedAgent;
           metaDirty = true;
         }
         if (live.isLiveAgent && meta.ended) {
@@ -1054,7 +1054,7 @@ class DashboardCoordinator {
       pageId,
       machine: machine ?? null,
       pageDir: dir,
-      terminal: pageId,
+      terminal: terminalAddr,
       space: qualifySpace(meta.space),
       space_name: meta.space_name || "Unassigned",
       agent: meta.agent || meta.terminal,
@@ -1396,12 +1396,20 @@ class DashboardCoordinator {
       if (tracked) return { pane: tracked.pane, tab: tracked.tab };
       this.pageSplitPanes.delete(page.pageId);
     }
-    // Only fall back to matching any openui-dashboard pane in the tab when this
-    // agent is the sole terminal in that tab (avoids clobbering sibling agents).
+    // Only fall back to matching an untracked openui-dashboard pane in the tab
+    // for primary pages (never sub-dashboards) when this agent is the sole
+    // terminal in that tab and the pane isn't tracked for a different page.
+    const { subName } = parsePageId(page.pageId);
+    if (subName) return null;
     const tabTerminals = allPanes.filter((p) => p.tab === agentPane.tab && p.terminal);
     if (tabTerminals.length > 1) return null;
+    const trackedOtherPanes = new Set(
+      [...this.pageSplitPanes.entries()]
+        .filter(([id]) => id !== page.pageId)
+        .map(([, paneId]) => paneId)
+    );
     const splitPane = allPanes.find(
-      (p) => p.tab === agentPane.tab && p.mod === "openui-dashboard"
+      (p) => p.tab === agentPane.tab && p.mod === "openui-dashboard" && !trackedOtherPanes.has(p.pane)
     );
     return splitPane ? { pane: splitPane.pane, tab: splitPane.tab } : null;
   }
@@ -1411,7 +1419,7 @@ class DashboardCoordinator {
     const allPanes = panes() ?? [];
     const { dirName } = parsePageId(page.pageId);
     const localTabName = `Page: ${page.agent} (${dirName})`;
-    const qualifiedTabName = `Page: ${page.agent} (${page.terminal})`;
+    const qualifiedTabName = `Page: ${page.agent} (${page.pageId})`;
     const modTabIds = new Set(
       allPanes.filter((p) => p.mod === "openui-dashboard").map((p) => p.tab)
     );
@@ -1505,25 +1513,17 @@ class DashboardCoordinator {
     const targetSpace = page.space || allSpaces.find((s) => s.active)?.id || null;
     if (!targetSpace) return;
 
-    const sp = allSpaces.find((s) => s.id === targetSpace);
-    const sameMachine = (sp?.machine ?? null) === (page.machine ?? null);
-    const { dirName, baseTerminal, subName, terminalAddr } = parsePageId(pageId);
-    const localTabName = `Page: ${page.agent} (${dirName})`;
-    const qualifiedTabName = `Page: ${page.agent} (${page.terminal})`;
-    const tabName = sameMachine ? localTabName : qualifiedTabName;
-    const modTabIds = new Set(
-      (panes() ?? []).filter((p) => p.mod === "openui-dashboard").map((p) => p.tab)
-    );
-    const existing =
-      sp?.tabs?.find(
-        (t) =>
-          modTabIds.has(t.id) &&
-          (t.name === qualifiedTabName || (sameMachine && t.name === localTabName))
-      ) ?? null;
-    if (existing) {
-      run("tab.select", { id: existing.id });
+    const existing = this.findStandaloneTab(page);
+    if (existing?.tab) {
+      run("tab.select", { id: existing.tab });
       return;
     }
+    const sp = allSpaces.find((s) => s.id === targetSpace);
+    const sameMachine = (sp?.machine ?? null) === (page.machine ?? null);
+    const { dirName } = parsePageId(pageId);
+    const tabName = sameMachine
+      ? `Page: ${page.agent} (${dirName})`
+      : `Page: ${page.agent} (${page.pageId})`;
     run("tab.new", {
       space: targetSpace,
       name: tabName,
@@ -1553,7 +1553,7 @@ class DashboardCoordinator {
     if (agentPane) {
       run("tab.select", { id: agentPane.tab });
     }
-    const { dirName, baseTerminal, subName, terminalAddr } = parsePageId(pageId);
+    const { dirName } = parsePageId(pageId);
     const before = new Set(allPanes.map((p) => p.pane));
     run("pane.split", {
       pane: page.ownPane,
@@ -1678,14 +1678,9 @@ class DashboardCoordinator {
     const prev = this.imageCache.get(key);
     this.imageCache.set(key, { ...prev, loadingSince: Date.now() });
 
-    let h = 2166136261;
-    for (let i = 0; i < key.length; i++) {
-      h ^= key.charCodeAt(i);
-      h = Math.imul(h, 16777619) >>> 0;
-    }
     const ext = path.match(/\.([A-Za-z0-9]{1,5})$/)?.[1].toLowerCase() ?? "png";
     const safeMachine = machine ? machine.replace(/[^A-Za-z0-9_-]/g, "_") : "local";
-    const rel = `data/image-cache/${safeMachine}-${h.toString(16)}-${stamp.toString(36)}.${ext}`;
+    const rel = `data/image-cache/${safeMachine}-${fnv1a(key)}-${stamp.toString(36)}.${ext}`;
     const dest = `${appHome()}/${rel}`;
 
     runner.spawn(async () => {

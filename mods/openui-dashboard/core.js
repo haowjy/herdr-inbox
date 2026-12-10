@@ -81,13 +81,24 @@ export function parseDashboardLink(rawUrl) {
   return target || null;
 }
 
-export function parentPageId(pageId) {
+export function parsePageId(pageId) {
   const s = String(pageId ?? "");
   const slash = s.indexOf("/");
-  const prefix = slash === -1 ? "" : s.slice(0, slash + 1);
+  const machine = slash === -1 ? null : s.slice(0, slash);
   const dirName = slash === -1 ? s : s.slice(slash + 1);
+  // Sub-dashboards live at `<tid>--<subname>` and inherit their parent
+  // terminal's liveness, space, and Send target.
   const sep = dirName.indexOf("--");
-  return sep > 0 ? `${prefix}${dirName.slice(0, sep)}` : null;
+  const hasSub = sep > 0 && sep + 2 < dirName.length;
+  const baseTerminal = hasSub ? dirName.slice(0, sep) : dirName;
+  const subName = hasSub ? dirName.slice(sep + 2) : null;
+  const terminalAddr = machine ? `${machine}/${baseTerminal}` : baseTerminal;
+  return { machine, dirName, baseTerminal, subName, terminalAddr };
+}
+
+export function parentPageId(pageId) {
+  const { subName, terminalAddr } = parsePageId(pageId);
+  return subName ? terminalAddr : null;
 }
 
 const ACTION_BLOCK_TYPES = new Set([
@@ -114,7 +125,9 @@ function transitiveStmtHash(rootStmt, stmtSources, fallback) {
     // Skip Query statements so live query definitions don't destabilize control keys.
     if (/^\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*Query\s*\(/.test(src)) continue;
     parts.push(src);
-    const rhs = src.slice(src.indexOf("=") + 1);
+    // Strip quoted string literals before scanning for referenced statement names
+    // so prose words inside strings never pull unrelated statements into the hash.
+    const rhs = src.slice(src.indexOf("=") + 1).replace(/"(?:\\.|[^"\\])*"/g, '""');
     const refs = rhs.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g) ?? [];
     for (const ref of refs) {
       if (!seen.has(ref) && stmtSources.has(ref)) queue.push(ref);
@@ -245,7 +258,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
       const btns = Array.isArray(node.props?.buttons) ? node.props.buttons : [];
       const interactive = btns.filter((b) => b && !isOpenUrlButton(b));
       if (interactive.length > 0) {
-        const ctrl = { ...nextKey(stmt, node), kind: "buttons" };
+        const ctrl = { ...nextKey(stmt), kind: "buttons" };
         controls.push(ctrl);
         nodeToControlKey.set(node, ctrl.key);
         if (annotate) node._ctrlKey = ctrl.key;
@@ -259,7 +272,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
 
     if ((node.typeName === "Button" || node.typeName === "IconButton") && !insideButtons) {
       if (!isOpenUrlButton(node)) {
-        const ctrl = { ...nextKey(stmt, node), kind: "button" };
+        const ctrl = { ...nextKey(stmt), kind: "button" };
         controls.push(ctrl);
         nodeToControlKey.set(node, ctrl.key);
         if (annotate) node._ctrlKey = ctrl.key;
@@ -268,7 +281,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
 
     if (node.typeName === "EditableTable") {
-      const ctrl = { ...nextKey(stmt, node), kind: "editable_table" };
+      const ctrl = { ...nextKey(stmt), kind: "editable_table" };
       controls.push(ctrl);
       nodeToControlKey.set(node, ctrl.key);
       if (annotate) node._ctrlKey = ctrl.key;
@@ -276,7 +289,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
 
     if (node.typeName === "Form") {
-      const ctrl = { ...nextKey(stmt, node), kind: "form" };
+      const ctrl = { ...nextKey(stmt), kind: "form" };
       controls.push(ctrl);
       nodeToControlKey.set(node, ctrl.key);
       if (annotate) node._ctrlKey = ctrl.key;

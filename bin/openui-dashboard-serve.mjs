@@ -259,7 +259,7 @@ class StandaloneStore {
     return {
       version: this.version,
       pagesDir: this.pagesDir,
-      manualPath: path.join(REPO_ROOT, "skills", "dashboard", "SKILL.md"),
+      manualPath: path.join(REPO_ROOT, "skills", "live-dashboard", "SKILL.md"),
       pages,
     };
   }
@@ -1255,7 +1255,8 @@ before writing patches, then exits.`);
   server.listen(opts.port, opts.host, () => {
     const addr = server.address();
     const port = typeof addr === "object" && addr ? addr.port : opts.port;
-    console.log(`openui-dashboard standalone server listening on http://${opts.host}:${port}`);
+    const displayHost = opts.host.includes(":") && !opts.host.startsWith("[") ? `[${opts.host}]` : opts.host;
+    console.log(`openui-dashboard standalone server listening on http://${displayHost}:${port}`);
     console.log(`Watching pages: ${pagesDir}`);
     console.log(`Agent prompt: ${PROMPT_PATH}`);
   });
