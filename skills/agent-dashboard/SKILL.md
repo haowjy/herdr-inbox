@@ -14,3 +14,11 @@ If `HC_TERMINAL_ID` is set, you run inside Herdr: read `references/herdr.md`. Ot
 - **Current page:** `$PAGE_DIR/page.oui` holds the merged page. Read it after a compaction or restart; never write it.
 - **Answers:** what the user picks or types on the dashboard reaches your terminal prefixed `[herdr-inbox dashboard: $PAGE_DIR]`.
 - **Keep it about now:** drop answered decisions and stale items in your next patch.
+
+## What makes a good dashboard
+
+Lead with what needs the user's eyes or decision, and show rather than tell:
+- **Status at a glance:** open with a concise header and KPI cards (`OverviewCardBlock`) or status callouts so the user reads the current state in seconds.
+- **Decisions up front:** one card per open decision with concrete options and a clear recommendation — never bury questions in prose.
+- **Show the evidence visually:** embed screenshots or mockups (`ImageBlock`/`ImageGallery` in `reference/data.md`) instead of naming image paths, use charts (`reference/charts.md`) for metrics/trends, and tables (`Table`) for diffs or comparisons.
+- **Tuck detail behind tabs:** use `Tabs` so secondary logs, audits, or background context stay one click away instead of creating a long scroll.

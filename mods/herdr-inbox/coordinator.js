@@ -428,6 +428,8 @@ class InboxCoordinator {
     // remote pageId -> last synced file-checksum fingerprint
     this.remoteFingerprints = new Map();
     this.hasSyncedRemotes = false;
+    // "${machine|'local'}:${src}" -> relative appHome asset path | "loading" | "error"
+    this.imageCache = new Map();
   }
 
   rebuildLibrary(config) {
@@ -1691,6 +1693,108 @@ class InboxCoordinator {
     }
 
     return [...groups.values()].sort((a, b) => a.order - b.order);
+  }
+
+  // Resolve image src to a path GPUI's `image()` can load:
+  // - http(s) URLs pass straight through
+  // - local paths inside appHome() become relative asset paths immediately
+  // - local paths outside appHome() and remote-machine paths are cached once
+  //   under `${appHome()}/data/image-cache/` and trigger a redraw when ready.
+  resolveImageSrc(page, rawSrc) {
+    if (typeof rawSrc !== "string") return null;
+    const trimmed = rawSrc.trim();
+    if (!trimmed) return null;
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+
+    let path = trimmed;
+    if (path.startsWith("file://")) {
+      try {
+        path = decodeURIComponent(path.slice("file://".length));
+      } catch {
+        path = path.slice("file://".length);
+      }
+    }
+
+    const machine = page?.machine ?? null;
+    if (!machine) {
+      const home = appHome().replace(/\/+$/, "");
+      if (path.startsWith(`${home}/`)) {
+        return path.slice(home.length + 1);
+      }
+      if (!path.startsWith("/") && !path.includes("..") && !path.includes(":")) {
+        return path;
+      }
+      if (!path.startsWith("/")) return null;
+    } else if (!path.startsWith("/")) {
+      return null;
+    }
+
+    const cacheKey = `${machine ?? "local"}:${path}`;
+    const hit = this.imageCache.get(cacheKey);
+    if (hit === "loading" || hit === "error") return null;
+    if (typeof hit === "string") return hit;
+
+    if (!this.ownerCx || checking()) return null;
+    this.imageCache.set(cacheKey, "loading");
+
+    // Stable short hash + safe extension
+    let h = 2166136261;
+    for (let i = 0; i < cacheKey.length; i++) {
+      h ^= cacheKey.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    const extMatch = path.match(/\.([A-Za-z0-9]{1,5})$/);
+    const ext = extMatch ? extMatch[1].toLowerCase() : "png";
+    const safeMachine = machine ? machine.replace(/[^A-Za-z0-9_-]/g, "_") : "local";
+    const relPath = `data/image-cache/${safeMachine}-${h.toString(16)}.${ext}`;
+    const destPath = `${appHome()}/${relPath}`;
+
+    this.ownerCx.spawn(async () => {
+      try {
+        await fs.mkdir(`${appHome()}/data/image-cache`, { recursive: true });
+        if (!machine) {
+          const bytes = await fs.readFile(path);
+          const tmp = `${destPath}.tmp-${Date.now()}`;
+          await fs.writeFile(tmp, bytes);
+          await fs.rename(tmp, destPath);
+        } else {
+          const res = await exec("sh", ["-c", 'base64 < "$1"', "sh", path], {
+            on: machine,
+            timeout: 15000,
+          });
+          if (res.code !== 0 || !res.stdout) {
+            this.imageCache.set(cacheKey, "error");
+            return;
+          }
+          const b64 = res.stdout.replace(/\s+/g, "");
+          const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+          const lut = new Int16Array(128).fill(-1);
+          for (let i = 0; i < 64; i++) lut[alphabet.charCodeAt(i)] = i;
+          const pad = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
+          const out = new Uint8Array(Math.floor((b64.length * 3) / 4) - pad);
+          let o = 0;
+          for (let i = 0; i < b64.length; i += 4) {
+            const c0 = lut[b64.charCodeAt(i)] ?? 0;
+            const c1 = lut[b64.charCodeAt(i + 1)] ?? 0;
+            const c2 = lut[b64.charCodeAt(i + 2)];
+            const c3 = lut[b64.charCodeAt(i + 3)];
+            const triple = (c0 << 18) | (c1 << 12) | ((c2 > 0 ? c2 : 0) << 6) | (c3 > 0 ? c3 : 0);
+            if (o < out.length) out[o++] = (triple >> 16) & 255;
+            if (o < out.length) out[o++] = (triple >> 8) & 255;
+            if (o < out.length) out[o++] = triple & 255;
+          }
+          const tmp = `${destPath}.tmp-${Date.now()}`;
+          await fs.writeFile(tmp, out);
+          await fs.rename(tmp, destPath);
+        }
+        this.imageCache.set(cacheKey, relPath);
+        this.notifyAll();
+      } catch {
+        this.imageCache.set(cacheKey, "error");
+      }
+    });
+
+    return null;
   }
 }
 

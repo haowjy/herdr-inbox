@@ -57,7 +57,15 @@ export function isSafeImageSrc(src) {
   if (typeof src !== "string") return false;
   const s = src.trim();
   if (!s) return false;
-  return /^https?:\/\//i.test(s) || s.startsWith("/") || s.startsWith("file://");
+  if (/^https?:\/\//i.test(s) || s.startsWith("/") || s.startsWith("file://")) return true;
+  // Relative asset path under Herdr appHome() (e.g. "data/image-cache/abc.png")
+  if (!s.includes("..") && !s.includes(":") && /^[A-Za-z0-9._/-]+$/.test(s)) return true;
+  return false;
+}
+
+let activeImageResolver = null;
+export function setImageResolver(fn) {
+  activeImageResolver = typeof fn === "function" ? fn : null;
 }
 
 export function openExternalUrl(url) {
@@ -447,8 +455,10 @@ export function renderSafeImage(src, alt, opts, t) {
   const { width = null, height = 140, radius = RADIUS.md, canvasBg = t.background } = opts ?? {};
   const cleanSrc = typeof src === "string" ? src.trim() : "";
   const cleanAlt = String(alt ?? "").trim();
+  const resolvedSrc =
+    cleanSrc && activeImageResolver ? activeImageResolver(cleanSrc) : cleanSrc;
 
-  if (isSafeImageSrc(cleanSrc)) {
+  if (resolvedSrc && isSafeImageSrc(resolvedSrc)) {
     try {
       let frame = div()
         .rounded(radius)
@@ -462,7 +472,7 @@ export function renderSafeImage(src, alt, opts, t) {
       if (width != null) frame = frame.w(width).flex_none();
       else frame = frame.w_full();
       if (height != null) frame = frame.h(height);
-      const imgEl = image(cleanSrc).w_full().h_full();
+      const imgEl = image(resolvedSrc).w_full().h_full();
       return frame.child(imgEl);
     } catch {
       // Fall through to clean alt-text placeholder

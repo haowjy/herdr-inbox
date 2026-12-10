@@ -608,6 +608,7 @@ export default class HerdrInbox extends View {
               interactive: false,
               compact: true,
               idPrefix: `preview-${page.pageId}`,
+              resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src),
             })
           )
       );
@@ -969,6 +970,7 @@ export default class HerdrInbox extends View {
         interactive: true,
         compact: false,
         idPrefix: `full-${page.pageId}`,
+        resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src),
         getTextState: (formKey, fieldName, spec) =>
           this.getViewFieldState(page.pageId, formKey, fieldName, spec),
         callbacks: {
