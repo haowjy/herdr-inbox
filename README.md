@@ -29,7 +29,7 @@ https://github.com/haowjy/herdr-inbox
 
 The agent reads [RECIPE.md](RECIPE.md), copies `mods/herdr-inbox/` into `~/.config/herdr-app/mods/herdr-inbox/` (it ships pre-built, so no `npm install` or build step is needed), verifies it with `herdr-app check`, and can optionally add the sidebar Inbox block and pane hover button if you use `herdr-file-viewer`'s `dock-main` layout (see [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md)).
 
-Then install the bundled agent skill ([skills/herdr-inbox/SKILL.md](skills/herdr-inbox/SKILL.md)) so your coding agents know where to write `.oui` patches and read the mod's progressive OpenUI Lang prompt (`openui/PROMPT.md` + on-demand `openui/reference/*.md`):
+Then install the bundled agent skill ([skills/agent-dashboard/SKILL.md](skills/agent-dashboard/SKILL.md)) so your coding agents know where to write `.oui` patches (reading `references/herdr.md` in Herdr or `references/standalone.md` outside Herdr) and how to use the progressive OpenUI Lang prompt (`openui/PROMPT.md` + on-demand `openui/reference/*.md`):
 
 ```sh
 npx skills add haowjy/herdr-inbox
@@ -95,7 +95,7 @@ As one concrete example (not a multi-task benchmark suite), we ran a single 2-tu
 | **OpenUI (flat 82)**<br>Native GPUI | 4,620 tok* | 5,278 tok<br>42s | 1,611 tok<br>6-line patch · 15s | **6,889 tok**<br>57s | <img src="docs/benchmarks/openui-flat.png" alt="OpenUI flat prompt" width="260"> |
 | **`herdr-inbox` (dashboard preset)**<br>Native GPUI + terminal paste | 2,576 tok* | **4,525 tok**<br>40s | **1,658 tok**<br>6-line patch · 15s | **6,183 tok**<br>55s | <img src="docs/benchmarks/openui-progressive.png" alt="herdr-inbox dashboard preset" width="260"> |
 
-*\*Prompt size measured with `deepseek-ai/DeepSeek-V3` tokenizer (`PROMPT.md` is 2,576 tok for the default 30-component `dashboard` preset — 44% smaller than flat `library.prompt({ editMode: true })` at 4,620 tok; the `minimal` preset drops it further to 1,795 tok). `skills/herdr-inbox/SKILL.md` adds 1,178 tok once per session. Both OpenUI runs parsed and rendered cleanly on the first try with zero errors.*
+*\*Prompt size measured with `deepseek-ai/DeepSeek-V3` tokenizer (`PROMPT.md` is 2,576 tok for the default 30-component `dashboard` preset — 44% smaller than flat `library.prompt({ editMode: true })` at 4,620 tok; the `minimal` preset drops it further to 1,795 tok). `skills/agent-dashboard/SKILL.md` adds 490 tok once per session (+223 tok for `references/herdr.md` or +270 tok for `references/standalone.md`). Both OpenUI runs parsed and rendered cleanly on the first try with zero errors.*
 
 Across two turns on this task, `herdr-inbox` used **80% fewer output tokens** and ran **4.5× faster** than Raw HTML (`6,183` tok in `55s` vs `31,217` tok in `4m 10s`). On Turn 2, the 6-line Edit Mode `.oui` patch (`1,658` tok, `15s`) beat even Plain Markdown (`2,197` tok, `19s`), while rendering a native GPUI dashboard wired back to the agent's terminal.
 
