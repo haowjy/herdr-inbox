@@ -352,7 +352,7 @@ class ScreenRecorder:
         self._snapshot_path: Path | None = None
         self._snapshot_event = threading.Event()
         self._pointer_cache: dict = {"x": width / 2, "y": height / 2, "visible": True}
-        self._pointer_mtime: float = 0.0
+        self._pointer_stamp: tuple[int, int] = (0, 0)
         self._eos_event = threading.Event()
         self._error: str | None = None
 
@@ -371,10 +371,11 @@ class ScreenRecorder:
             f"! openh264enc bitrate=4500000 "
             f"! h264parse "
             f"! mp4mux "
-            f"! filesink location={video_out}"
+            f"! filesink name=filesink"
         )
         self.src_pipe = Gst.parse_launch(src_str)
         self.enc_pipe = Gst.parse_launch(enc_str)
+        self.enc_pipe.get_by_name("filesink").set_property("location", str(video_out))
         self.sink = self.src_pipe.get_by_name("sink")
         self.appsrc = self.enc_pipe.get_by_name("src")
 
@@ -403,10 +404,11 @@ class ScreenRecorder:
     def _read_pointer(self) -> dict:
         try:
             st = self.pointer_file.stat()
-            if st.st_mtime != self._pointer_mtime:
+            stamp = (st.st_ino, st.st_mtime_ns)
+            if stamp != self._pointer_stamp:
                 self._pointer_cache = json.loads(self.pointer_file.read_text(encoding="utf-8"))
-                self._pointer_mtime = st.st_mtime
-        except Exception:
+                self._pointer_stamp = stamp
+        except (FileNotFoundError, json.JSONDecodeError):
             pass
         return self._pointer_cache
 
@@ -440,26 +442,24 @@ class ScreenRecorder:
             (15.2, 15.6),
         ]
 
+        def trace_cursor(dx: float, dy: float) -> None:
+            ctx.translate(x + dx, y + dy)
+            ctx.scale(scale, scale)
+            ctx.move_to(*pts[0])
+            for px, py in pts[1:]:
+                ctx.line_to(px, py)
+            ctx.close_path()
+
         # Soft shadow
         ctx.save()
-        ctx.translate(x + 2.0, y + 2.5)
-        ctx.scale(scale, scale)
-        ctx.move_to(*pts[0])
-        for px, py in pts[1:]:
-            ctx.line_to(px, py)
-        ctx.close_path()
+        trace_cursor(2.0, 2.5)
         ctx.set_source_rgba(0, 0, 0, 0.45)
         ctx.fill()
         ctx.restore()
 
         # Pointer body
         ctx.save()
-        ctx.translate(x, y)
-        ctx.scale(scale, scale)
-        ctx.move_to(*pts[0])
-        for px, py in pts[1:]:
-            ctx.line_to(px, py)
-        ctx.close_path()
+        trace_cursor(0.0, 0.0)
         ctx.set_source_rgba(1.0, 1.0, 1.0, 0.98)
         ctx.fill_preserve()
         ctx.set_source_rgba(0.08, 0.10, 0.14, 0.95)

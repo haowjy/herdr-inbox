@@ -39,7 +39,6 @@ class InputController:
         self.y = 450.0
         self.visible = True
         self.clicking = False
-        self.click_id = 0
         self.click_x = 0.0
         self.click_y = 0.0
         self.click_time = 0.0
@@ -71,7 +70,6 @@ class InputController:
             "y": round(self.y, 1),
             "visible": self.visible,
             "clicking": self.clicking,
-            "click_id": self.click_id,
             "click_x": round(self.click_x, 1),
             "click_y": round(self.click_y, 1),
             "click_time": self.click_time,
@@ -115,7 +113,6 @@ class InputController:
             self.visible = True
             self._warp(tx, ty)
         self.clicking = True
-        self.click_id += 1
         self.click_x = self.x
         self.click_y = self.y
         self.click_time = time.monotonic()
@@ -144,7 +141,12 @@ class InputController:
         code = self.d.keysym_to_keycode(sym)
         if not code:
             raise ValueError(f"unknown keysym: {keysym}")
-        held = [self.d.keysym_to_keycode(XK.string_to_keysym(m)) for m in mods]
+        held = []
+        for m in mods:
+            mc = self.d.keysym_to_keycode(XK.string_to_keysym(m))
+            if not mc:
+                raise ValueError(f"unknown modifier keysym: {m}")
+            held.append(mc)
         for m in held:
             xtest.fake_input(self.d, X.KeyPress, m)
         xtest.fake_input(self.d, X.KeyPress, code)
