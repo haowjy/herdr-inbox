@@ -115,7 +115,7 @@ segments:
 
   - id: 05-pick-and-note
     title: Pick Option & Add Note
-    narration: "Pick an option, add a note if you want."
+    narration: "Pick your answers, and add a note if you want."
     min_duration: 5.0
     actions:
       - answer_radios: { agent: auth-refactor }
