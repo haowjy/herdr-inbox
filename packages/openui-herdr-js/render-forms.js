@@ -2101,13 +2101,15 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         : String(p.placeholder ?? "Select an option…");
       const openKey = `select:${formKey}:${fieldName}`;
       const hlKey = `selecthl:${formKey}:${fieldName}`;
+      const widthKey = `selectw:${keyId}`;
       const isOpen = interactive && !disabled && Boolean(getUiState(openKey, false));
       const hlIdx = Number(getUiState(hlKey, selectedIdx >= 0 ? selectedIdx : 0));
+      const triggerW = Number(getUiState(widthKey, 0)) || 0;
 
       const padX = size === "small" ? 8 : size === "large" ? 12 : 11;
-      const padY = size === "small" ? 5 : size === "large" ? 9 : 7;
-      const radius = size === "small" ? 5 : size === "large" ? RADIUS.lg : RADIUS.md;
-      const fontSize = size === "small" ? TYPE.xs : TYPE.md;
+      const trigH = size === "small" ? 28 : size === "large" ? 38 : 32;
+      const radius = size === "small" ? RADIUS.md : RADIUS.lg;
+      const fontSize = size === "small" ? TYPE.xs : TYPE.sm;
 
       const selectIdx = (idx) => {
         if (idx < 0 || idx >= items.length) return;
@@ -2119,13 +2121,13 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
 
       let trigger = BaseButton.new(`${keyId}-sel-trig`)
         .w_full()
+        .h(trigH)
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
         .gap(8)
         .px(padX)
-        .py(padY)
         .rounded(radius)
         .bg(isOpen ? t.hover : canvasBg)
         .border_1()
@@ -2133,12 +2135,19 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .disabled(disabled)
         .child(
           div()
+            .min_w(0)
+            .flex_1()
             .text_size(fontSize)
             .text_color(selectedItem ? t.foreground : t.dim)
             .truncate()
             .child(displayLabel)
         )
-        .child(div().text_size(TYPE.xs).text_color(t.muted).child(isOpen ? "▴" : "▾"));
+        .child(
+          renderLucideIcon(isOpen ? "chevron-up" : "chevron-down", {
+            size: 15,
+            color: t.muted,
+          })
+        );
 
       if (disabled) {
         trigger = trigger.opacity(0.6).cursor_not_allowed();
@@ -2195,13 +2204,14 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       }
 
       const menuEl = div()
-        .min_w(220)
+        .when(triggerW > 0, (el) => el.w(triggerW))
+        .when(triggerW <= 0, (el) => el.min_w(220))
         .max_h(300)
         .overflow_y_scroll()
         .flex()
         .flex_col()
         .py(4)
-        .rounded(RADIUS.lg)
+        .rounded(12)
         .bg(popoverBg)
         .border_1()
         .border_color(t.border)
@@ -2221,7 +2231,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               .justify_between()
               .gap(8)
               .px(10)
-              .py(6)
+              .py(7)
               .bg(isSel ? t.selected : isHl ? t.hover : popoverBg)
               .hover((s) => s.bg(t.hover))
               .text_size(size === "small" ? TYPE.xs : TYPE.sm)
@@ -2230,13 +2240,19 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
               .on_click(() => selectIdx(idx))
               .child(lbl)
-              .when(isSel, (el) => el.child(div().text_size(TYPE.xs).text_color(t.accent).child("✓")));
+              .when(isSel, (el) => el.child(renderLucideIcon("check", { size: 14, color: t.accent })));
           })
         );
 
       return div()
+        .id(`${keyId}-sel-wrap`)
         .w_full()
         .min_w(0)
+        .on_size_change((sz) => {
+          if (sz?.width && Math.abs(sz.width - triggerW) > 2) {
+            setUiState(widthKey, Math.round(sz.width));
+          }
+        })
         .child(
           Popup.new(`${keyId}-sel-pop`, trigger)
             .anchor("top_left")
