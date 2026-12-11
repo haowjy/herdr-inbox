@@ -1963,7 +1963,7 @@ class DashboardCoordinator {
     if (standalone?.pane) this.unregisterPagePane(standalone.pane);
     this.splitBesideAgent(pageId, cx);
     if (standalone?.tab) {
-      run("tab.close", { id: standalone.tab });
+      run("pane.close", { pane: standalone.pane });
     }
   }
 
