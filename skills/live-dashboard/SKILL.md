@@ -18,7 +18,7 @@ If you start, track or hand work to other agents that keep their own dashboards,
 - **Current page:** `$PAGE_DIR/page.oui` holds the merged page. Read it after a compaction or restart; never write it.
 - **Answers:** what the user picks or types on the dashboard reaches your terminal prefixed `[openui-dashboard: $PAGE_DIR]`.
 - **Ask once, on the page:** put open decisions on the dashboard instead of repeating them in chat; keep terminal replies to a short line naming what changed.
-- **Keep it about now:** drop answered decisions and stale items in your next patch. When invoked again mid-session (e.g. before compacting), refresh current state, prune resolved items, and clean up leftover temp or state files.
+- **Keep it about now:** a patch replaces only the statements it names, so anything you don't rewrite stays as it was. Before each patch, reread `page.oui` and update or drop every statement the new state changed (header, number cards, callouts), not only the part you worked on. Drop answered decisions. When invoked again mid-session (e.g. before compacting), refresh current state, prune resolved items, and clean up leftover temp or state files.
 
 ## What makes a good dashboard
 
