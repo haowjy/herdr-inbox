@@ -162,6 +162,36 @@ def _parse_call_string_args(text: str, func_name: str) -> list[list[str]]:
     return results
 
 
+def _extract_calls(text: str, func_name: str) -> list[str]:
+    """Return the raw argument substring inside each `func_name(...)` call."""
+    results: list[str] = []
+    pattern = re.compile(rf"\b{re.escape(func_name)}\s*\(")
+    for m in pattern.finditer(text):
+        i = m.end()
+        depth = 1
+        in_str = False
+        esc = False
+        while i < len(text) and depth > 0:
+            ch = text[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+            i += 1
+        results.append(text[m.end() : max(m.end(), i - 1)])
+    return results
+
+
 def parse_page_oui(text: str) -> dict:
     card_headers = [
         (a[0], a[1] if len(a) > 1 else "")
@@ -176,16 +206,69 @@ def parse_page_oui(text: str) -> dict:
         for a in _parse_call_string_args(text, "RadioItem")
         if a
     ]
+
+    # Map `var = RadioItem("label", ...)` so RadioGroup("name", [var1, var2]) resolves per-group labels.
+    radio_var_labels: dict[str, str] = {}
+    for m in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*RadioItem\s*\(", text):
+        var_name = m.group(1)
+        args = _parse_call_string_args(text[m.start() :], "RadioItem")
+        if args and args[0]:
+            radio_var_labels[var_name] = args[0][0]
+
+    radio_groups: list[list[str]] = []
+    for raw_args in _extract_calls(text, "RadioGroup"):
+        inline = [a[0] for a in _parse_call_string_args(raw_args, "RadioItem") if a]
+        if inline:
+            radio_groups.append(inline)
+            continue
+        refs: list[str] = []
+        for ident in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", raw_args):
+            if ident in radio_var_labels:
+                refs.append(radio_var_labels[ident])
+        if refs:
+            radio_groups.append(refs)
+    if not radio_groups and radio_items:
+        radio_groups = [[r[0] for r in radio_items]]
+
+    # Extract Button("label", @OpenUrl("dashboard://..."), ...) links.
+    dashboard_links: list[tuple[str, str]] = []
+    for raw_args in _extract_calls(text, "Button"):
+        m_url = re.search(r'dashboard://([A-Za-z0-9_./:-]+)', raw_args)
+        if not m_url:
+            continue
+        strs = _parse_call_string_args(f"Button({raw_args})", "Button")
+        label = strs[0][0] if strs and strs[0] else ""
+        dashboard_links.append((label, m_url.group(1)))
+    dashboard_targets = re.findall(r'dashboard://([A-Za-z0-9_./:-]+)', text)
+
     return {
         "card_headers": card_headers,
         "mermaid_codes": mermaid_codes,
         "mermaid_titles": mermaid_titles,
         "radio_items": radio_items,
+        "radio_groups": radio_groups,
+        "dashboard_links": dashboard_links,
+        "dashboard_targets": dashboard_targets,
         "has_radio_group": "RadioGroup(" in text,
         "has_mermaid": "MermaidDiagram(" in text,
         "has_code_block": "CodeBlock(" in text,
         "has_steps": "Steps(" in text,
     }
+
+
+def find_subpages(root: Path, tid: str) -> list[tuple[str, Path]]:
+    """Return sorted [(page_id, page_oui_path), ...] for sibling sub-dashboards `<tid>--*`."""
+    pages_root = root / "home" / "data" / "pages"
+    if not pages_root.is_dir():
+        return []
+    prefix = f"{tid}--"
+    found: list[tuple[str, Path]] = []
+    for entry in sorted(pages_root.iterdir()):
+        if entry.is_dir() and entry.name.startswith(prefix):
+            p = entry / "page.oui"
+            if p.is_file():
+                found.append((entry.name, p))
+    return found
 
 
 # ---------------------------------------------------------------------------
@@ -351,11 +434,18 @@ def apply_and_verify_patch(root: Path, tid: str, patch_file: Path, tag: str, tim
 
 
 def verify_no_page_errors(root: Path, tids: dict[str, str]) -> None:
+    pages_root = root / "home" / "data" / "pages"
     for role, tid in tids.items():
-        err_file = root / "home" / "data" / "pages" / tid / "error.txt"
+        err_file = pages_root / tid / "error.txt"
         if err_file.exists():
             err_text = err_file.read_text(encoding="utf-8", errors="replace").strip()
             raise RuntimeError(f"Page error detected for {role} ({tid}):\n{err_text}")
+        if pages_root.is_dir():
+            for entry in sorted(pages_root.glob(f"{tid}--*")):
+                sub_err = entry / "error.txt"
+                if sub_err.exists():
+                    err_text = sub_err.read_text(encoding="utf-8", errors="replace").strip()
+                    raise RuntimeError(f"Subpage error detected for {role} ({entry.name}):\n{err_text}")
 
 
 def mermaid_svgs(root: Path) -> list[Path]:
@@ -517,14 +607,21 @@ def _match_score(needle: str, candidate: str) -> float:
     if not n or not c:
         return 0.0
     if n in c:
+        # Penalize matching a short button/label inside a long prose line
+        if len(c) > max(len(n) * 2.5, len(n) + 25):
+            return 0.55
         return 1.0
     if len(c) >= 6 and c in n:
         return 0.9
-    # Token overlap + sequence ratio
+    # Token overlap + sequence ratio (ignore 1-2 char candidate tokens to avoid prose false positives)
     n_words = [w for w in re.findall(r"[a-z0-9]+", needle.lower()) if len(w) >= 3]
-    c_words = set(re.findall(r"[a-z0-9]+", candidate.lower()))
-    overlap = sum(1 for w in n_words if any(w in cw or cw in w for cw in c_words)) / max(1, len(n_words))
+    c_words = {w for w in re.findall(r"[a-z0-9]+", candidate.lower()) if len(w) >= 3}
+    if not n_words or not c_words:
+        return SequenceMatcher(None, n, c).ratio()
+    overlap = sum(1 for w in n_words if any(w == cw or (len(w) >= 4 and (w in cw or cw in w)) for cw in c_words)) / len(n_words)
     seq = SequenceMatcher(None, n, c).ratio()
+    if len(c) > max(len(n) * 2.5, len(n) + 30):
+        overlap *= 0.65
     return max(overlap * 0.95, seq)
 
 
@@ -578,14 +675,21 @@ def locate_target(
         if space_hdr is not None and (space_hdr["x2"] - space_hdr["x1"]) < 120:
             # Skip the narrow space-name group header so we click the card row below it
             cand_boxes = [b for b in cand_boxes if b["cy"] > space_hdr["y2"] + 4]
-        needles = []
-        if parsed.get("card_headers"):
-            needles.append(parsed["card_headers"][0][0])
-        needles.extend(["auth-refactor", "auth-re"])
-        hit = _best_box(cand_boxes, needles, min_score=0.55)
+        # Prefer the main page's exact CardHeader title first so we never click a sibling subpage card
+        # (subpage cards have no waiting badge, so their "auth-refac..." label is less truncated).
+        hit = None
+        if parsed.get("card_headers") and parsed["card_headers"][0][0]:
+            hit = _best_box(cand_boxes, [parsed["card_headers"][0][0]], min_score=0.62)
+        if hit is None:
+            # Fallback: pick the topmost matching card under api-service (main page sorts before subpages)
+            matches = [
+                b for b in cand_boxes if _match_score("auth-refactor", b["text"]) >= 0.50 or _match_score("auth-re", b["text"]) >= 0.60
+            ]
+            if matches:
+                hit = min(matches, key=lambda b: b["cy"])
         if hit is None:
             seen = [b["text"] for b in cand_boxes]
-            raise RuntimeError(f"OCR could not find sidebar_card for {agent} (needles={needles}); saw: {seen}")
+            raise RuntimeError(f"OCR could not find sidebar_card for {agent}; saw: {seen}")
         return int(max(95, hit["cx"])), int(hit["cy"])
 
     if kind == "diagram":
@@ -599,37 +703,126 @@ def locate_target(
             return int(min(width - 120, max(dash_x1 + 120, hit["cx"] + 80))), int(min(height - 160, hit["cy"] + 75))
         return int(dash_x1 + (width - dash_x1) * 0.45), int(height * 0.38)
 
-    if kind in ("decision", "first_radio"):
-        radios = parsed.get("radio_items") or []
-        if not radios:
-            raise RuntimeError(f"page.oui for {agent} has no RadioItem() to target ({kind})")
-        # Prefer an option labeled Recommended; otherwise take the first option
-        chosen = next((r[0] for r in radios if "recommended" in r[0].lower()), radios[0][0])
-        needles = [chosen]
-        if kind == "decision" and len(parsed.get("card_headers") or []) >= 2:
-            needles.insert(0, parsed["card_headers"][-1][0])
-
+    if kind == "plan_link":
+        links = parsed.get("dashboard_links") or []
+        sub_links = [lbl for lbl, tgt in links if "--" in tgt and lbl]
+        needles = sub_links or [lbl for lbl, _ in links if lbl] or ["Plan", "Migration plan", "View plan"]
         region = [dash_x1, 70, width, height - 115]
         max_scrolls = int(spec.get("max_scrolls", 6))
         last_seen: list[str] = []
         for attempt in range(max_scrolls + 1):
             boxes = scan_region(region)
             last_seen = [b["text"] for b in boxes]
+            hit = _best_box(boxes, needles, min_score=0.78)
+            if hit is not None:
+                return int(hit["cx"]), int(hit["cy"])
+            if attempt < max_scrolls:
+                inp.send(
+                    {
+                        "op": "scroll",
+                        "x": int(dash_x1 + (width - dash_x1) * 0.5),
+                        "y": int(height * 0.48),
+                        "clicks": 8,
+                        "direction": "down",
+                    }
+                )
+                time.sleep(0.2)
+        raise RuntimeError(
+            f"OCR could not find plan_link {needles!r} in dashboard pane after {max_scrolls} scrolls; "
+            f"last seen: {last_seen}"
+        )
+
+    if kind == "popout_diagram":
+        # Verify the floating window actually opened before hovering its diagram.
+        hdr_region = [int(width * 0.45), 60, int(width * 0.90), 260]
+        hdr_boxes = scan_region(hdr_region)
+        if _best_box(hdr_boxes, ["All spaces", "This space"], min_score=0.70) is None:
+            seen = [b["text"] for b in hdr_boxes]
+            raise RuntimeError(
+                f"Popout window did not open (missing 'All spaces'/'This space' in {hdr_region}); saw: {seen}"
+            )
+        subpages = find_subpages(root, tid)
+        mermaid_needles: list[str] = []
+        fallback_needles: list[str] = []
+        for _, sp_path in subpages:
+            sp_parsed = parse_page_oui(sp_path.read_text(encoding="utf-8", errors="replace"))
+            mermaid_needles.extend(sp_parsed.get("mermaid_titles") or [])
+            fallback_needles.extend(h[0] for h in (sp_parsed.get("card_headers") or []) if h[0])
+        region = [int(width * 0.36), int(height * 0.22), int(width * 0.79), int(height * 0.78)]
+        # If the subpage has a MermaidDiagram title below Steps, scroll the popout down to bring it into view.
+        if mermaid_needles:
+            for attempt in range(5):
+                boxes = scan_region(region)
+                hit = _best_box(boxes, mermaid_needles, min_score=0.58)
+                if hit is not None:
+                    if hit["cy"] > int(height * 0.62) and attempt < 4:
+                        inp.send({"op": "scroll", "x": int(width * 0.58), "y": int(height * 0.48), "clicks": 6, "direction": "down"})
+                        time.sleep(0.2)
+                        continue
+                    return int(min(width * 0.72, max(width * 0.45, hit["cx"] + 40))), int(
+                        min(height * 0.70, hit["cy"] + 85)
+                    )
+                if attempt < 4:
+                    inp.send({"op": "scroll", "x": int(width * 0.58), "y": int(height * 0.48), "clicks": 7, "direction": "down"})
+                    time.sleep(0.2)
+        boxes = scan_region(region)
+        hit = _best_box(boxes, fallback_needles, min_score=0.55) if fallback_needles else None
+        if hit is not None:
+            return int(min(width * 0.72, max(width * 0.45, hit["cx"] + 40))), int(
+                min(height * 0.70, hit["cy"] + 90)
+            )
+        return int(width * 0.56), int(height * 0.48)
+
+    if kind == "popout_close":
+        region = [int(width * 0.45), 60, int(width * 0.90), 260]
+        boxes = scan_region(region)
+        hit = _best_box(boxes, ["All spaces"], min_score=0.70)
+        if hit is None:
+            seen = [b["text"] for b in boxes]
+            raise RuntimeError(f"OCR could not find popout header 'All spaces' in {region}; saw: {seen}")
+        # Only accept a narrow close-glyph box immediately to the right of "All spaces" on the same row.
+        close_candidates = [
+            b
+            for b in boxes
+            if b["x1"] >= hit["x2"] + 4
+            and b["x1"] <= hit["x2"] + 45
+            and (b["x2"] - b["x1"]) <= 24
+            and abs(b["cy"] - hit["cy"]) <= 12
+        ]
+        if close_candidates:
+            c = min(close_candidates, key=lambda b: b["x1"])
+            return int(c["cx"]), int(c["cy"])
+        return int(hit["x2"] + 27), int(hit["cy"])
+
+    if kind in ("decision", "first_radio"):
+        groups = parsed.get("radio_groups") or []
+        if not groups:
+            raise RuntimeError(f"page.oui for {agent} has no RadioItem() to target ({kind})")
+        group_idx = int(spec.get("group", 0))
+        opts = groups[min(group_idx, len(groups) - 1)]
+        chosen = next((o for o in opts if "recommended" in o.lower()), opts[0])
+        needles = [chosen]
+
+        region = [dash_x1, 70, width, height - 115]
+        max_scrolls = int(spec.get("max_scrolls", 5))
+        last_seen: list[str] = []
+        for attempt in range(max_scrolls + 1):
+            boxes = scan_region(region)
+            last_seen = [b["text"] for b in boxes]
             hit = _best_box(boxes, needles, min_score=0.58)
             if hit is not None:
-                # If the decision card is barely peeking above the bottom dock, scroll it
-                # up into view so all radio options are visible.
-                if kind == "decision" and hit["cy"] > height - 260 and attempt < max_scrolls:
+                # Leave clearance for the expanded answer dock ("Details for ...") once an option is staged.
+                if hit["cy"] > height - 220 and attempt < max_scrolls:
                     inp.send(
                         {
                             "op": "scroll",
                             "x": int(dash_x1 + (width - dash_x1) * 0.5),
                             "y": int(height * 0.48),
-                            "clicks": 5,
+                            "clicks": 4,
                             "direction": "down",
                         }
                     )
-                    time.sleep(0.25)
+                    time.sleep(0.2)
                     continue
                 return int(hit["x1"] + min(80, (hit["x2"] - hit["x1"]) * 0.35)), int(hit["cy"])
             if attempt < max_scrolls:
@@ -642,7 +835,7 @@ def locate_target(
                         "direction": "down",
                     }
                 )
-                time.sleep(0.25)
+                time.sleep(0.2)
         raise RuntimeError(
             f"OCR could not find {kind} target {needles!r} in dashboard pane after {max_scrolls} scrolls; "
             f"last seen: {last_seen}"
@@ -666,7 +859,11 @@ def locate_target(
     if kind == "send_button":
         region = [width - 280, height - 90, width, height]
         boxes = scan_region(region)
-        hit = _best_box(boxes, ["Send 1 answer", "Send answer", "Send"], min_score=0.60)
+        hit = _best_box(
+            boxes,
+            ["Send 1 answer", "Send 2 answers", "Send 3 answers", "Send answers", "Send answer", "Send"],
+            min_score=0.60,
+        )
         if hit is None:
             seen = [b["text"] for b in boxes]
             raise RuntimeError(f"OCR could not find send_button in {region}; saw: {seen}")
@@ -1324,8 +1521,9 @@ def wait_for_claude_initial_page(
     tid: str,
     role: str,
     timeout: float = 150.0,
+    require_subpage: bool = True,
 ) -> None:
-    """Handle trust prompt and wait until Claude writes its initial plan + decision page and is idle."""
+    """Handle trust prompt and wait until Claude writes its initial status page (+ plan subpage) and is idle."""
     page_dir = root / "home" / "data" / "pages" / tid
     page_file = page_dir / "page.oui"
     err_file = page_dir / "error.txt"
@@ -1361,18 +1559,46 @@ def wait_for_claude_initial_page(
                         raise RuntimeError(
                             f"Claude ({role}, {tid}) finished with an unresolved patch error:\n{err_txt}"
                         )
-                    if not parsed["has_mermaid"]:
-                        raise RuntimeError(
-                            f"Claude ({role}, {tid}) finished without a MermaidDiagram in page.oui:\n{content}"
-                        )
+                    subpages = find_subpages(root, tid)
+                    for sp_name, sp_file in subpages:
+                        sp_err = sp_file.parent / "error.txt"
+                        if sp_err.exists():
+                            err_txt = sp_err.read_text(encoding="utf-8", errors="replace").strip()
+                            raise RuntimeError(
+                                f"Claude ({role}, {sp_name}) finished with an unresolved subpage error:\n{err_txt}"
+                            )
                     if not (parsed["has_radio_group"] and parsed["radio_items"]):
                         raise RuntimeError(
                             f"Claude ({role}, {tid}) finished without a RadioGroup/RadioItem decision in page.oui:\n{content}"
                         )
-                    print(
-                        f"[setup] Initial page ready ({len(parsed['radio_items'])} radio options, "
-                        f"{len(parsed['mermaid_codes'])} diagram(s))."
-                    )
+                    if require_subpage:
+                        sub_with_mermaid = [
+                            (name, parse_page_oui(p.read_text(encoding="utf-8", errors="replace")))
+                            for name, p in subpages
+                        ]
+                        sub_with_mermaid = [(n, sp) for n, sp in sub_with_mermaid if sp["has_mermaid"]]
+                        has_sub_link = any("--" in t for t in (parsed.get("dashboard_targets") or []))
+                        if not sub_with_mermaid or not has_sub_link:
+                            raise RuntimeError(
+                                f"Claude ({role}, {tid}) did not put the plan diagram on a linked sub-dashboard "
+                                f"(subpages={[n for n, _ in subpages]}, sub_with_mermaid={[n for n, _ in sub_with_mermaid]}, "
+                                f"links={parsed.get('dashboard_links')}, main_has_mermaid={parsed['has_mermaid']}).\n"
+                                f"Main page.oui:\n{content}"
+                            )
+                        print(
+                            f"[setup] Initial status page ready ({len(parsed['radio_groups'])} question(s), "
+                            f"{len(parsed['radio_items'])} option(s), links={parsed['dashboard_links']}, "
+                            f"subpages={[n for n, _ in subpages]})."
+                        )
+                    else:
+                        if not parsed["has_mermaid"]:
+                            raise RuntimeError(
+                                f"Claude ({role}, {tid}) finished without a MermaidDiagram in page.oui:\n{content}"
+                            )
+                        print(
+                            f"[setup] Initial page ready ({len(parsed['radio_items'])} radio options, "
+                            f"{len(parsed['mermaid_codes'])} diagram(s))."
+                        )
                     return
             else:
                 idle_since = None
@@ -1657,7 +1883,34 @@ def execute_action(
         w = action["wait_initial_page"]
         role = w if isinstance(w, str) else w["agent"]
         timeout = 150.0 if isinstance(w, str) else float(w.get("timeout", 150.0))
-        wait_for_claude_initial_page(playbook, root, tids[role], role, timeout=timeout)
+        require_subpage = True if isinstance(w, str) else bool(w.get("require_subpage", True))
+        wait_for_claude_initial_page(
+            playbook, root, tids[role], role, timeout=timeout, require_subpage=require_subpage
+        )
+        _dump_agent_pages(root, tids, OUT_DIR / "pages-turn1")
+    elif "answer_radios" in action:
+        ar = action["answer_radios"]
+        role = ar if isinstance(ar, str) else ar.get("agent", "auth-refactor")
+        tid = tids[role]
+        page_file = root / "home" / "data" / "pages" / tid / "page.oui"
+        parsed = parse_page_oui(page_file.read_text(encoding="utf-8", errors="replace")) if page_file.is_file() else {}
+        groups = parsed.get("radio_groups") or []
+        if not groups:
+            raise RuntimeError(f"answer_radios: no RadioGroup found in {page_file}")
+        for idx in range(len(groups)):
+            x, y = locate_target(
+                {"kind": "first_radio", "agent": role, "group": idx},
+                root,
+                tids,
+                recorder,
+                ocr,
+                inp,
+                width,
+                height,
+            )
+            print(f"[target] click radio group {idx + 1}/{len(groups)} -> ({x}, {y})")
+            inp.send({"op": "click", "x": x, "y": y, "duration": 0.28})
+            time.sleep(0.15)
     elif "mark_page" in action:
         role = action["mark_page"]
         tid = tids[role]
@@ -1671,17 +1924,18 @@ def execute_action(
     elif "wait_terminal_contains" in action:
         w = action["wait_terminal_contains"]
         tid = tids[w["agent"]]
-        needle = w["text"]
+        raw_text = w["text"]
+        needles = raw_text if isinstance(raw_text, list) else [raw_text]
         timeout = float(w.get("timeout", 10.0))
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             screen = hc_read(playbook, tid)
-            if needle in screen:
+            if any(n in screen for n in needles):
                 return
             time.sleep(0.15)
         tail = "\n".join(hc_read(playbook, tid).splitlines()[-25:])
         raise RuntimeError(
-            f"Timed out after {timeout}s waiting for {needle!r} in terminal {w['agent']} ({tid}).\n"
+            f"Timed out after {timeout}s waiting for {needles!r} in terminal {w['agent']} ({tid}).\n"
             f"Terminal tail:\n{tail}"
         )
     elif "wait_page_contains" in action:
@@ -1773,7 +2027,13 @@ def execute_action(
     elif "hide_card" in action:
         recorder.hide_card()
     elif "snapshot" in action:
-        if action["snapshot"]:
+        snap_val = action["snapshot"]
+        if isinstance(snap_val, str):
+            recorder.capture_frame(OUT_DIR / snap_val)
+            if not captured[0]:
+                shutil.copy2(OUT_DIR / snap_val, frame_out)
+                captured[0] = True
+        elif snap_val:
             recorder.capture_frame(frame_out)
             captured[0] = True
     else:
@@ -1793,7 +2053,25 @@ def cmd_down(playbook: dict) -> None:
     run_sb(playbook, "down")
 
 
-def cmd_record(playbook: dict, keep: bool = False) -> None:
+def _dump_agent_pages(root: Path, tids: dict[str, str], out_pages: Path) -> None:
+    if out_pages.exists():
+        shutil.rmtree(out_pages)
+    out_pages.mkdir(parents=True, exist_ok=True)
+    pages_root = root / "home" / "data" / "pages"
+    for role, tid in tids.items():
+        main_page = pages_root / tid / "page.oui"
+        if main_page.is_file():
+            (out_pages / f"{role}--main.oui").write_text(
+                main_page.read_text(encoding="utf-8", errors="replace"), encoding="utf-8"
+            )
+        for sp_name, sp_path in find_subpages(root, tid):
+            suffix = sp_name.split("--", 1)[1] if "--" in sp_name else sp_name
+            (out_pages / f"{role}--{suffix}.oui").write_text(
+                sp_path.read_text(encoding="utf-8", errors="replace"), encoding="utf-8"
+            )
+
+
+def cmd_record(playbook: dict, keep: bool = False, out_mp4: Path | None = None) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     frames_dir = OUT_DIR / "frames"
     if frames_dir.exists():
@@ -1807,7 +2085,7 @@ def cmd_record(playbook: dict, keep: bool = False) -> None:
     height = int(video.get("height", 900))
     fps = int(video.get("fps", 30))
     raw_video = OUT_DIR / "raw-video.mp4"
-    final_mp4 = OUT_DIR / "demo.mp4"
+    final_mp4 = out_mp4 if out_mp4 is not None else (OUT_DIR / "demo.mp4")
 
     inp: InputClient | None = None
     ocr: OcrClient | None = None
@@ -1886,6 +2164,7 @@ def cmd_record(playbook: dict, keep: bool = False) -> None:
         print(f"[record] Stopping recorder (total {total_sec:.2f}s video)...")
         recorder.stop()
         recorder_started = False
+        _dump_agent_pages(root, tids, OUT_DIR / "pages")
         recording_ok = True
     finally:
         if recorder is not None and recorder_started:
@@ -1940,6 +2219,7 @@ def main() -> None:
     ap.add_argument("command", choices=["up", "record", "down"])
     ap.add_argument("--playbook", default=str(DEFAULT_PLAYBOOK), help="Path to playbook YAML")
     ap.add_argument("--keep", action="store_true", help="Keep sandbox running after record")
+    ap.add_argument("--out", default="", help="Optional output MP4 path (default: demo/out/demo.mp4)")
     args = ap.parse_args()
 
     playbook = yaml.safe_load(Path(args.playbook).read_text(encoding="utf-8"))
@@ -1948,7 +2228,8 @@ def main() -> None:
     elif args.command == "down":
         cmd_down(playbook)
     elif args.command == "record":
-        cmd_record(playbook, keep=args.keep)
+        out_mp4 = Path(args.out).resolve() if args.out else None
+        cmd_record(playbook, keep=args.keep, out_mp4=out_mp4)
 
 
 if __name__ == "__main__":

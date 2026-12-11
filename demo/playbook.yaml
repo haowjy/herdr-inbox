@@ -25,8 +25,8 @@ spaces:
         initial_timeout: 150
         prompt: >-
           Move session verification from legacy Postgres to Redis. Use
-          /live-dashboard to show me the plan as a diagram and ask me how
-          existing sessions should move over before you change any code.
+          /live-dashboard to keep me posted, put the plan and diagram on its
+          own page, and ask me what you need before you change any code.
   - name: platform-ops
     agents:
       - role: eval-runner
@@ -65,14 +65,14 @@ segments:
 
   - id: 01-sidebar
     title: Prompt & Sidebar Dashboards
-    narration: "herdr is a desktop app for terminals and coding agents. With Open UI Dashboard, each agent keeps a live page: its plan, its questions, its results. When one needs you, its card shows it's waiting."
-    min_duration: 10.0
+    narration: "herdr is a desktop app for terminals and coding agents. With Open UI Dashboard, each agent keeps a live page: its status, its questions, its results. When one needs you, its card shows it's waiting."
+    min_duration: 12.0
     actions:
       - wait: 0.5
       - send_prompt: auth-refactor
       - wait: 0.9
       - speedup: { factor: 6, label: "sped up 6x" }
-      - wait_initial_page: { agent: auth-refactor, timeout: 150 }
+      - wait_initial_page: { agent: auth-refactor, timeout: 150, require_subpage: true }
       - speedup: { factor: 1 }
       - wait: 0.4
       - move_target: { kind: sidebar_card, agent: auth-refactor }
@@ -85,26 +85,32 @@ segments:
     min_duration: 4.3
     actions:
       - click_target: { kind: sidebar_card, agent: auth-refactor }
-      - wait_mermaid: { min_count: 1, timeout: 15 }
-      - wait: 0.4
-      - snapshot: true
+      - wait: 0.7
+      - snapshot: "status-page.png"
 
-  - id: 03-diagram
-    title: Plan Diagram
-    narration: "The agent draws its plan as a diagram, so you see the change before you read any code."
-    min_duration: 5.5
+  - id: 03-plan-popout
+    title: Plan Sub-Dashboard Popout
+    narration: "The plan gets a page of its own: one click opens the diagram in a window, so the status page stays put."
+    min_duration: 6.5
     actions:
-      - move_target: { kind: diagram, agent: auth-refactor }
-      - wait: 0.8
-      - snapshot: true
+      - click_target: { kind: plan_link, agent: auth-refactor }
+      - wait_mermaid: { min_count: 1, timeout: 15 }
+      - wait: 0.5
+      - move_target: { kind: popout_diagram, agent: auth-refactor }
+      - wait: 0.6
+      - snapshot: "plan-popout.png"
 
   - id: 04-decision
-    title: Decision Card
-    narration: "Then it asks the one question it needs answered, with the recommended option first."
+    title: Status Page Questions
+    narration: "Back on its status page, it asks what it needs from you, with the recommended option first."
     min_duration: 5.5
     actions:
+      - click_target: { kind: popout_close, agent: auth-refactor }
+      - wait: 0.25
+      - scroll: { x: 1220, y: 450, clicks: 18, direction: up }
+      - wait: 0.2
       - move_target: { kind: decision, agent: auth-refactor }
-      - wait: 0.8
+      - wait: 0.5
       - snapshot: true
 
   - id: 05-pick-and-note
@@ -112,8 +118,7 @@ segments:
     narration: "Pick an option, add a note if you want."
     min_duration: 5.0
     actions:
-      - click_target: { kind: first_radio, agent: auth-refactor }
-      - wait: 0.25
+      - answer_radios: { agent: auth-refactor }
       - click_target: { kind: composer, agent: auth-refactor }
       - wait: 0.2
       - type: { text: "keep the old store read-only", char_delay: 0.025 }
@@ -127,7 +132,7 @@ segments:
     actions:
       - mark_page: auth-refactor
       - click_target: { kind: send_button, agent: auth-refactor }
-      - wait_terminal_contains: { agent: auth-refactor, text: "[openui-dashboard:", timeout: 10 }
+      - wait_terminal_contains: { agent: auth-refactor, text: ["[openui-dashboard:", "[Pasted text"], timeout: 10 }
       - wait: 0.8
       - snapshot: true
       - key: Return
@@ -148,11 +153,11 @@ segments:
 
   - id: 07-live-update
     title: Live Update & Test Evidence
-    narration: "The page updates live: the question disappears, the diagram shows the new flow, and the passing tests appear below."
-    min_duration: 7.5
+    narration: "The page updates live: the questions disappear and the passing tests appear."
+    min_duration: 6.0
     actions:
       - wait: 0.6
-      - scroll: { x: 1220, y: 500, clicks: 14, direction: down }
+      - scroll: { x: 1220, y: 500, clicks: 8, direction: down }
       - wait: 0.6
       - snapshot: true
 
