@@ -904,6 +904,60 @@ const INDEX_HTML = `<!doctype html>
     outline: 2px solid var(--openui-interactive-accent-default, #2563eb) !important;
     outline-offset: 2px !important;
   }
+  .od-mermaid {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+  }
+  .od-mermaid-title {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--openui-text-neutral-secondary, #646974);
+  }
+  .od-mermaid-svg {
+    width: 100%;
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--openui-foreground, #ffffff);
+    border: 1px solid color-mix(in srgb, var(--openui-text-neutral-primary, #18181b) 12%, transparent);
+    overflow-x: auto;
+    display: flex;
+    justify-content: center;
+  }
+  .od-mermaid-svg img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+  }
+  .od-mermaid-err-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+  }
+  .od-mermaid-err {
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--openui-text-danger-primary, #dc2626);
+    background: color-mix(in srgb, var(--openui-text-danger-primary, #dc2626) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--openui-text-danger-primary, #dc2626) 28%, transparent);
+  }
+  .od-mermaid-code {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--openui-sunk, #f1f2f4);
+    border: 1px solid color-mix(in srgb, var(--openui-text-neutral-primary, #18181b) 10%, transparent);
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--openui-text-neutral-primary, #18181b);
+    overflow-x: auto;
+    white-space: pre;
+  }
 </style>
 </head>
 <body>

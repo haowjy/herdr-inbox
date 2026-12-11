@@ -14,6 +14,7 @@ import {
   shared,
   spaces,
   terminals,
+  theme,
   watchFolder,
   window as herdrWindow,
 } from "herdr";
@@ -37,6 +38,9 @@ const HIGHLIGHT_MS = 2500;
 const MIN_REFRESH_MS = 5000;
 const PAUSED_KEY = "openui-dashboard.pausedQueries";
 const MAX_ENDED_PER_SPACE = 20;
+const MERMAID_CONCURRENCY = 2;
+const MERMAID_IDLE_MS = 30 * 60 * 1000;
+const MERMAID_SWEEP_MS = 60 * 1000;
 const IMAGE_LOAD_STALE_MS = 30 * 1000;
 const IMAGE_RETRY_BASE_MS = 2000;
 const IMAGE_RETRY_MAX_MS = 60 * 1000;
@@ -484,6 +488,13 @@ class DashboardCoordinator {
     this.imageDims = new Map();
     // Clearing the last run's image copies, started by the first copy
     this.imageCacheCleared = null;
+    // "${themeKey}\0${code}" -> loading, ready (with SVG and dimensions), or error.
+    this.mermaidCache = new Map();
+    this.mermaidCachePrepared = null;
+    this.mermaidFilePrefix = Date.now().toString(36);
+    this.mermaidFileSeq = 0;
+    this.mermaidInFlight = 0;
+    this.mermaidSweepAt = 0;
     // Whether the optional `viewer` mod is installed locally (for remote HTML / localhost tunneling)
     this.hasViewerMod = false;
   }
@@ -587,6 +598,7 @@ class DashboardCoordinator {
 
     this.pollTimer = cx.timer.every(2000, () => {
       if (this.ownerCx === cx) {
+        this.sweepMermaidCache(cx);
         this.requestSync(cx);
       }
     });
@@ -2079,6 +2091,121 @@ class DashboardCoordinator {
     });
   }
 
+  mermaidThemeSpec() {
+    const t = theme();
+    const colors = {
+      bg: t.surface || t.background || "#17191d",
+      fg: t.foreground || "#eeeeef",
+      accent: t.accent || undefined,
+      muted: t.muted || undefined,
+      border: t.border || undefined,
+      surface: t.raised && t.raised !== (t.surface || t.background) ? t.raised : undefined,
+    };
+    return {
+      colors,
+      themeKey: JSON.stringify([
+        colors.bg,
+        colors.fg,
+        colors.accent ?? "",
+        colors.muted ?? "",
+        colors.border ?? "",
+        colors.surface ?? "",
+      ]),
+    };
+  }
+
+  resolveMermaid(rawCode, liveCx = null) {
+    const code = String(rawCode ?? "").trim();
+    if (!code) return { status: "error", error: "Empty Mermaid diagram" };
+    const spec = this.mermaidThemeSpec();
+    const mapKey = `${spec.themeKey}\0${code}`;
+    const entry = this.mermaidCache.get(mapKey);
+    if (entry) {
+      if (entry.status !== "loading") entry.lastUsed = Date.now();
+      return entry;
+    }
+
+    const runner = liveCx || this.ownerCx;
+    // On completion we redraw, so diagrams that are still needed try again
+    // for a slot. Don't queue obsolete edits or diagrams in a closed view.
+    if (runner && !checking() && this.mermaidInFlight < MERMAID_CONCURRENCY) {
+      this.renderMermaid(runner, mapKey, code, spec);
+    }
+    return { status: "loading" };
+  }
+
+  sweepMermaidCache(cx) {
+    const now = Date.now();
+    if (!this.mermaidCache.size || now < this.mermaidSweepAt) return;
+    this.mermaidSweepAt = now + MERMAID_SWEEP_MS;
+    const staleFiles = [];
+    for (const [key, entry] of this.mermaidCache) {
+      if (entry.status === "loading" || now - entry.lastUsed < MERMAID_IDLE_MS) continue;
+      this.mermaidCache.delete(key);
+      if (entry.status === "ready") {
+        this.imageDims.delete(entry.src);
+        staleFiles.push(`${appHome()}/${entry.src}`);
+      }
+    }
+    if (staleFiles.length) {
+      cx.spawn(async () => {
+        for (const path of staleFiles) await fs.unlink(path).catch(() => {});
+      }, { owner: null });
+    }
+  }
+
+  renderMermaid(runner, mapKey, code, spec) {
+    ++this.mermaidInFlight;
+    this.mermaidCache.set(mapKey, { status: "loading" });
+
+    // The map compares exact inputs. A distinct file per attempt also keeps
+    // hash collisions and evictions from reusing a path in GPUI's image cache.
+    const runId = `${this.mermaidFilePrefix}-${++this.mermaidFileSeq}`;
+    runner.spawn(async () => {
+      const cacheDir = `${appHome()}/data/mermaid-cache`;
+      const rel = `data/mermaid-cache/m-${fnv1a(code)}-${fnv1a(spec.themeKey)}-${runId}.svg`;
+      const dest = `${appHome()}/${rel}`;
+      const scriptPath = `${appHome()}/mods/openui-dashboard/mermaid-render.cjs`;
+      const tempInput = `${dest}.mmd`;
+      let next;
+
+      try {
+        this.mermaidCachePrepared ??= LOCAL_IO.rmDir(cacheDir);
+        await this.mermaidCachePrepared;
+        await fs.mkdir(cacheDir, { recursive: true });
+        // A file keeps diagram text out of argv and avoids OS argument byte limits.
+        await fs.writeFile(tempInput, code);
+
+        // Always run on herdr's own machine (never `on: page.machine`).
+        const res = await exec("node", [scriptPath, tempInput, dest, JSON.stringify(spec.colors)], {
+          timeout: 20000,
+        });
+        if (res.code !== 0) {
+          const message = (res.stderr || res.stdout || "").trim().split(/\r?\n/)[0];
+          throw new Error(message || `Node.js exited with code ${res.code}`);
+        }
+        const { w, h } = JSON.parse(res.stdout);
+        next = { status: "ready", src: rel, w, h };
+      } catch (err) {
+        const message = String(err?.message || err).trim().split(/\r?\n/)[0];
+        const missingNode = /cannot run node:.*(?:no such file or directory|os error 2\b)/i.test(message);
+        next = {
+          status: "error",
+          error: missingNode ? "Node.js is required to render Mermaid diagrams" : message,
+        };
+        await fs.unlink(dest).catch(() => {});
+      } finally {
+        await fs.unlink(tempInput).catch(() => {});
+      }
+
+      next.lastUsed = Date.now();
+      if (next.status === "ready") this.imageDims.set(rel, next);
+      this.mermaidCache.set(mapKey, next);
+      --this.mermaidInFlight;
+      this.notifyAll();
+    }, { owner: null }); // The cache is shared; closing the requesting view must not cancel its job.
+  }
+
   // Open an @OpenUrl target: delegate local/remote HTML files, file paths, and
   // localhost URLs to the optional `viewer` mod (which serves & SSH-tunnels
   // remote pages automatically), and open external http(s) URLs in the browser.
@@ -2116,7 +2243,9 @@ class DashboardCoordinator {
   }
 
   getImageDimensions(relPath) {
-    return relPath ? this.imageDims.get(relPath) ?? null : null;
+    const dims = relPath ? this.imageDims.get(relPath) : null;
+    if (dims?.lastUsed != null) dims.lastUsed = Date.now(); // The lightbox still uses this Mermaid image.
+    return dims ?? null;
   }
 }
 

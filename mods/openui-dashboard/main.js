@@ -1365,6 +1365,7 @@ export default class OpenUIDashboard extends View {
               compact: true,
               idPrefix: `preview-${page.pageId}`,
               resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src, this.renderCx),
+              resolveMermaid: (code) => coordinator.resolveMermaid(code, this.renderCx),
             })
           )
       );
@@ -1720,6 +1721,7 @@ export default class OpenUIDashboard extends View {
         compact: false,
         idPrefix: `full-${page.pageId}`,
         resolveImageSrc: (src) => coordinator.resolveImageSrc(page, src, this.renderCx),
+        resolveMermaid: (code) => coordinator.resolveMermaid(code, this.renderCx),
         onImageClick: openImageLightbox,
         onOpenUrl: (url, cx) => {
           const dashTarget = parseDashboardLink(url);

@@ -14,7 +14,7 @@ When you run several coding agents in terminals, status and open decisions get b
 - **Small live patches, not full rewrites:** Built on `@openuidev/lang-core` Edit Mode. Agents drop small `.oui` patch files (1–10 lines) containing only changed statements; each patch merges into `page.oui` and redraws immediately with changed sections highlighted.
 - **Answers back to the agent:** Clicking buttons or editing form fields stages your answers in the floating bottom composer alongside any extra context or questions you type. Clicking **Send** pastes the combined `[openui-dashboard: <pageDir>]` bundle into that agent's terminal **without pressing Enter** and jumps you to the agent, so you can review or add a note before submitting (with a **Copy** fallback and an idle-gap notice on long-idle sessions).
 - **Live read-only data:** Pages can include OpenUI `Query` statements (`git_status` for branch/dirty files, `git_diff_stat` for changed line counts, and `agents` for live Herdr agents) that refresh automatically on a timer (at least every 5s, paused when hidden, stopped when the agent ends).
-- **Standalone web fallback (no Herdr):** Run `npm ci`, then `npm run serve` to watch the same `.oui` patch format under `~/.openui-dashboard/pages`, render all 82 OpenUI components in your browser via `@openuidev/react-lang` and `@openuidev/react-ui` (with page-relative images and light/dark mode), and copy `[openui-dashboard: <pageDir>]` answers into any terminal agent.
+- **Standalone web fallback (no Herdr):** Run `npm ci`, then `npm run serve` to watch the same `.oui` patch format under `~/.openui-dashboard/pages`, render OpenUI components and Mermaid diagrams in your browser via `@openuidev/react-lang` and `@openuidev/react-ui` (with page-relative images and light/dark mode), and copy `[openui-dashboard: <pageDir>]` answers into any terminal agent.
 
 ## Install
 
@@ -26,6 +26,8 @@ https://github.com/haowjy/openui-dashboard
 ```
 
 The agent reads [RECIPE.md](RECIPE.md), copies `mods/openui-dashboard/` into `~/.config/herdr-app/mods/openui-dashboard/` (it ships pre-built, so no `npm install` or build step is needed), verifies it with `herdr-app check`, and can optionally add the sidebar Dashboards block and pane hover button if you use `herdr-file-viewer`'s `dock-main` layout (see [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md)).
+
+To see Mermaid diagrams in Herdr, make sure `node` is on the Herdr app’s PATH. No npm install is needed for the mod. Without Node.js, diagrams show their Mermaid source.
 
 Then install the bundled skill ([skills/live-dashboard/SKILL.md](skills/live-dashboard/SKILL.md), invoked as `/live-dashboard`) so your coding agents know where to write `.oui` patches (reading `references/herdr.md` in Herdr or `references/standalone.md` outside Herdr) and how to use the progressive OpenUI Lang prompt (`openui/PROMPT.md` + on-demand `openui/reference/*.md`):
 
@@ -104,15 +106,15 @@ Across two turns on this task, `openui-dashboard` used **80% fewer output tokens
 
 ## Packages
 
-- [packages/openui-herdr-js](packages/openui-herdr-js/README.md) — reusable native GPUI renderer and 82-component OpenUI library for Herdr mods (full parity with `@openuidev/react-ui`).
+- [packages/openui-herdr-js](packages/openui-herdr-js/README.md) — reusable native GPUI renderer and OpenUI library for Herdr mods, with the 82 `@openuidev/react-ui` components plus `MermaidDiagram`.
 - [packages/openui-progressive-prompt](packages/openui-progressive-prompt/README.md) — standalone, zero-dependency progressive OpenUI Lang prompt generator that splits any `@openuidev/lang-core` library into a compact core prompt and on-demand `reference/*.md` files.
 
 ## Development
 
 ```sh
 npm install
-npm run build         # bundles lang-core.js, syncs openui-herdr-js, and generates openui/PROMPT.md + reference/*.md
-npm test              # exercises all 82 OpenUI components, patch merging, controls, and progressive prompt generation
+npm run build         # bundles lang-core.js and mermaid-render.cjs, syncs openui-herdr-js, and generates openui/PROMPT.md + reference/*.md
+npm test              # exercises all 83 components, patch merging, controls, and progressive prompt generation
 npm run config:reset  # resets mods/openui-dashboard/config.json to defaults and regenerates prompts
 ```
 

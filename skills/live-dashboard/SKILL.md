@@ -38,7 +38,7 @@ Every claim the user might act on ("done", "fixed", "faster", "broken") shows wh
 When you explain how parts connect, what happens in what order, or what changes between two versions, draw it rather than describe it:
 - **A sequence or a plan:** `Steps`.
 - **Options compared on the same points:** a `Table`, or `CompositeCardBlock` cards.
-- **Boxes and arrows** (an architecture, a flow, a state machine): render the diagram to an image and embed it with `ImageBlock`. With Mermaid, `npx -y @mermaid-js/mermaid-cli -i d.mmd -o $PAGE_DIR/shots/d.png -b transparent` writes a PNG. For a large map the user will explore, build an HTML page and link it (below).
+- **Boxes and arrows** (an architecture, a flow, a sequence of calls, a state machine, a data model): `MermaidDiagram(code, title?)` in the page. It takes flowchart, sequence, state, class and ER diagrams; put the type header on its own line and keep it under ~40 nodes. The user clicks it to enlarge. For a large map the user will explore, build an HTML page and link it (below).
 
 ## Link everything you name
 

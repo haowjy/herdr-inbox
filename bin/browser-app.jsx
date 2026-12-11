@@ -12,10 +12,13 @@ import {
   ACTION_STEPS,
   Renderer,
   createLibrary,
+  defineComponent,
   useIsStreaming,
   useStateField,
   useTriggerAction,
 } from "@openuidev/react-lang";
+import { z } from "zod";
+import { renderMermaidSVG } from "beautiful-mermaid";
 import {
   Button as OpenUIButton,
   IconButton as OpenUIIconButton,
@@ -24,6 +27,7 @@ import {
   RadioItem as OpenUIRadioItem,
   ThemeProvider,
   useSystemThemeMode,
+  useTheme,
 } from "@openuidev/react-ui";
 import { openuiLibrary } from "@openuidev/react-ui/genui-lib";
 import {
@@ -164,6 +168,60 @@ function identifyAction(action, key) {
       ? { ...step, context: key }
       : step),
   };
+}
+
+function MermaidDiagramView({ props }) {
+  const code = String(props?.code ?? "").replace(/\\n/g, "\n").trim();
+  const title = String(props?.title ?? "").trim();
+
+  const { theme } = useTheme();
+  const bg = theme.foreground;
+  const fg = theme.textNeutralPrimary;
+  const accent = theme.interactiveAccentDefault;
+  const muted = theme.textNeutralSecondary;
+  const surface = theme.sunk;
+  const [failedSrc, setFailedSrc] = useState(null);
+
+  const result = useMemo(() => {
+    if (!code) return { error: "Empty Mermaid diagram" };
+    try {
+      const svg = renderMermaidSVG(code, {
+        bg, fg, accent, muted, surface,
+        border: `color-mix(in srgb, ${fg} 18%, ${bg})`,
+        transparent: true,
+      }).replace(/@import\s+url\([^)]*\)\s*;?/gi, "");
+      // An SVG image cannot execute script or load external resources in the
+      // dashboard, and its fragment IDs and stylesheet stay inside the image.
+      return { src: `data:image/svg+xml,${encodeURIComponent(svg)}` };
+    } catch (err) {
+      const msg = String(err?.message || err || "Mermaid render failed").split(/\r?\n/)[0].trim();
+      return { error: msg };
+    }
+  }, [code, bg, fg, accent, muted, surface]);
+  const error = result.error || (failedSrc === result.src ? "The renderer produced an invalid image" : null);
+
+  if (error) {
+    return (
+      <div className="od-mermaid-err-wrap">
+        {title ? <div className="od-mermaid-title">{title}</div> : null}
+        <div className="od-mermaid-err">Mermaid render failed: {error}</div>
+        {code ? (
+          <pre className="od-mermaid-code">
+            <code>{code}</code>
+          </pre>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <figure className="od-mermaid">
+      {title ? <figcaption className="od-mermaid-title">{title}</figcaption> : null}
+      <div className="od-mermaid-svg">
+        <img src={result.src} alt={title || "Mermaid diagram"} onError={() => setFailedSrc(result.src)} />
+      </div>
+    </figure>
+  );
 }
 
 function buildDashboardLibrary() {
@@ -428,9 +486,19 @@ function buildDashboardLibrary() {
     return comp;
   });
 
+  const mermaidComp = defineComponent({
+    name: "MermaidDiagram",
+    props: z.object({
+      code: z.string(),
+      title: z.string().optional(),
+    }),
+    description: "Renders a Mermaid diagram.",
+    component: MermaidDiagramView,
+  });
+
   return createLibrary({
     root: "Stack",
-    components: wrapped,
+    components: [...wrapped, mermaidComp],
   });
 }
 

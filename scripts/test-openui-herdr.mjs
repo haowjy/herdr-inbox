@@ -1,5 +1,5 @@
 // Fixture test suite for packages/openui-herdr-js + mods/openui-dashboard/core.js.
-// Exercises all 82 OpenUI components, incremental Edit Mode patches, form defaults,
+// Exercises all 83 OpenUI components, incremental Edit Mode patches, form defaults,
 // Action([...]) unwrapping, IconButton/EditableTable controls, dangling-ref rejection,
 // and config.json filtering.
 
@@ -20,11 +20,12 @@ const { library, componentSignatures } = createOpenUIHerdrLibrary(ui);
 const parser = ui.createParser(library.toJSONSchema(), "Stack");
 
 const ALL_COMPONENTS_FIXTURE = `
-root = Stack([hdr, ihdr, lbl1, md, call1, call2, sep, tags, tag1, ic1, steps, tbl, etbl, elist, list1, code1, media_card, cards_card, charts, tabs1, acc1, car1, mod1, form1, btns1, ibtn1, ibtn_url, btn_url])
-hdr = CardHeader("Kitchen Sink", "All 82 components")
+root = Stack([hdr, ihdr, lbl1, md, mmd1, call1, call2, sep, tags, tag1, ic1, steps, tbl, etbl, elist, list1, code1, media_card, cards_card, charts, tabs1, acc1, car1, mod1, form1, btns1, ibtn1, ibtn_url, btn_url])
+hdr = CardHeader("Kitchen Sink", "All 83 components")
 ihdr = InlineHeader("Section", "Compact inline header")
 lbl1 = Label("Standalone label")
 md = MarkDownRenderer("Hello **world** with \`inline code\`")
+mmd1 = MermaidDiagram("flowchart TD\\n  A[Start] --> B[Done]", "Sample flow")
 call1 = Callout("info", "Info callout", "Details here")
 call2 = TextCallout("warning", "Heads up", "Short note")
 sep = Separator()
@@ -111,12 +112,12 @@ function collectTypeNames(node, out = new Set()) {
   return out;
 }
 
-// 1. Parse all 82 components cleanly
+// 1. Parse all 83 components cleanly
 const res1 = tryMergeAndParse(ui, parser, "", ALL_COMPONENTS_FIXTURE);
 assert.equal(res1.ok, true, `Fixture failed to parse: ${JSON.stringify(res1.parsed?.meta)}`);
 assert.equal(res1.parsed.root.typeName, "Stack");
 const allSigNames = Object.keys(componentSignatures);
-assert.equal(allSigNames.length, 82, `Expected 82 component signatures, got ${allSigNames.length}`);
+assert.equal(allSigNames.length, 83, `Expected 83 component signatures, got ${allSigNames.length}`);
 
 const seenTypes = collectTypeNames(res1.parsed.root);
 const missingFromFixture = allSigNames.filter((n) => !seenTypes.has(n));
@@ -194,7 +195,7 @@ assert.deepEqual(extractButtonAction(iconOpenUrlNode), {
   url: "https://openui.com",
 });
 
-// 8. Progressive prompt generator covers all 82 components + auto-buckets custom components
+// 8. Progressive prompt generator covers all 83 components + auto-buckets custom components
 const { components: allComponents, componentGroups, coreComponents } = createOpenUIHerdrLibrary(ui);
 const customComp = ui.defineComponent({
   name: "CustomBadge",
@@ -205,11 +206,11 @@ const prog = generateProgressivePrompt(ui, [...allComponents, customComp], {
   coreComponents,
   groups: componentGroups,
 });
-assert.equal(prog.stats.totalComponents, 83);
-assert.equal(prog.stats.coreCount, 30);
+assert.equal(prog.stats.totalComponents, 84);
+assert.equal(prog.stats.coreCount, 31);
 assert.equal(prog.stats.referenceCount, 53);
 assert.ok(prog.references.some((r) => r.file === "custom.md" && r.components.includes("CustomBadge")));
 assert.ok(!prog.references.some((r) => r.markdown.includes("## Syntax Rules")), "Reference files should not repeat Syntax Rules");
 assert.ok(!prog.references.some((r) => r.markdown.includes("## Hoisting & Streaming")), "Reference files should not repeat Hoisting & Streaming");
 
-console.log(`PASS: openui-herdr-js fixture suite (${seenTypes.size}/82 components exercised, 8 test groups)`);
+console.log(`PASS: openui-herdr-js fixture suite (${seenTypes.size}/83 components exercised, 8 test groups)`);

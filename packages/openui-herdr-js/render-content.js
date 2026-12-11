@@ -1,9 +1,10 @@
-import { div } from "gpui-kit";
+import { div, image, svg } from "gpui-kit";
 import { TextView } from "gpui-base";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 import {
   extractButtonAction,
   galleryModalOpener,
+  getRenderHooks,
   renderLucideIcon,
   urlOpener,
   renderSafeImage,
@@ -12,6 +13,97 @@ import {
   selectableText,
   variantColor,
 } from "./render-shared.js";
+
+function renderCodeBlock(lang, code, keyId, ctx) {
+  const { t, canvasBg, interactive, compact, getUiState, setUiState } = ctx;
+  // Interactive: the markdown view draws the code box (selectable), so the
+  // language and Copy sit in one slim row above it instead of a second frame.
+  if (interactive) {
+    const copiedKey = `${keyId}-copied`;
+    const copied = getUiState(copiedKey, false);
+    const maxTicks = Math.max(2, ...Array.from(code.matchAll(/`+/g), (m) => m[0].length));
+    const fence = "`".repeat(maxTicks + 1);
+    return div()
+      .w_full()
+      .min_w(0)
+      .flex()
+      .flex_col()
+      .gap(2)
+      .when(!compact, (el) =>
+        el.child(
+          div()
+            .h(20)
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .text_size(TYPE.xs)
+            .text_color(t.muted)
+            .child(lang)
+            .child(
+              div()
+                .id(`${keyId}-copy`)
+                .h(20)
+                .px(6)
+                .flex()
+                .items_center()
+                .rounded(RADIUS.sm)
+                .text_color(copied ? t.done : t.muted)
+                .tooltip(copied ? "Copied to clipboard" : "Copy code")
+                .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                .active((s) => s.opacity(0.75))
+                .cursor_pointer()
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => {
+                  cx.write_to_clipboard(code);
+                  setUiState(copiedKey, true);
+                  cx.timer.after(1500, () => setUiState(copiedKey, false));
+                })
+                .child(copied ? "✓ Copied" : "Copy")
+            )
+        )
+      )
+      .child(
+        div()
+          .w_full()
+          .min_w(0)
+          .overflow_x_scroll()
+          .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
+          .text_color(t.foreground)
+          .child(selectableText(`${keyId}-code`, `${fence}\n${code}\n${fence}`, true))
+      );
+  }
+  return div()
+    .w_full()
+    .min_w(0)
+    .flex()
+    .flex_col()
+    .rounded(RADIUS.md)
+    .bg(canvasBg)
+    .border_1()
+    .border_color(t.border)
+    .overflow_hidden()
+    .when(Boolean(lang) && !compact, (el) =>
+      el.child(
+        div()
+          .px(10)
+          .py(4)
+          .bg(t.raised)
+          .border_b_1()
+          .border_color(t.border)
+          .text_size(TYPE.xs)
+          .text_color(t.muted)
+          .child(lang)
+      )
+    )
+    .child(
+      div()
+        .p(compact ? 6 : 10)
+        .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
+        .text_color(t.foreground)
+        .child(code)
+    );
+}
 
 export function renderContentNode(node, keyId, _activeFormKey, ctx) {
   const { t, canvasBg, page, interactive, compact, getUiState, setUiState, onAction } = ctx;
@@ -105,93 +197,108 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
     case "CodeBlock": {
       const lang = String(p.language ?? "");
       const code = String(p.codeString ?? "").replace(/\\n/g, "\n");
-      // Interactive: the markdown view draws the code box (selectable), so the
-      // language and Copy sit in one slim row above it instead of a second frame.
-      if (interactive) {
-        const copiedKey = `${keyId}-copied`;
-        const copied = getUiState(copiedKey, false);
-        const maxTicks = Math.max(2, ...Array.from(code.matchAll(/`+/g), (m) => m[0].length));
-        const fence = "`".repeat(maxTicks + 1);
-        return div()
+      return renderCodeBlock(lang, code, keyId, ctx);
+    }
+
+    case "MermaidDiagram": {
+      const code = String(p.code ?? "").replace(/\\n/g, "\n").trim();
+      const title = String(p.title ?? "").trim();
+      const { resolveMermaid, onImageClick } = getRenderHooks();
+      const state = resolveMermaid ? resolveMermaid(code) : null;
+
+      let body;
+      if (state?.status === "ready" && state.src) {
+        const displayH = compact ? 72 : Math.max(120, Math.min(480, Math.round(state.h || 280)));
+        let frame = div()
+          .w_full()
+          .min_w(0)
+          .h(displayH)
+          .rounded(RADIUS.lg)
+          .bg(t.surface)
+          .border_1()
+          .border_color(t.border)
+          .overflow_hidden()
+          .flex()
+          .items_center()
+          .justify_center();
+        if (interactive && onImageClick) {
+          const src = state.src;
+          const alt = title || "Mermaid diagram";
+          frame = frame
+            .id(`${keyId}-mmd`)
+            .cursor_pointer()
+            .tooltip("Click to zoom and pan")
+            .hover((s) => s.border_color(t.accent))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              onImageClick(src, alt);
+            });
+        }
+        body = frame.child(image(state.src).w_full().h_full());
+      } else if (state?.status === "loading") {
+        body = div()
+          .w_full()
+          .min_w(0)
+          .h(compact ? 48 : 120)
+          .rounded(RADIUS.lg)
+          .bg(t.surface)
+          .border_1()
+          .border_color(t.border)
+          .flex()
+          .flex_row()
+          .items_center()
+          .justify_center()
+          .gap(8)
+          .child(svg("mods/workspace-chrome/spinner.svg").size(14).text_color(t.muted).spin(900))
+          .child(
+            div()
+              .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
+              .text_color(t.muted)
+              .child(compact ? "Diagram…" : "Rendering diagram…")
+          );
+      } else {
+        const errMsg = state?.error || "Mermaid renderer unavailable";
+        body = div()
           .w_full()
           .min_w(0)
           .flex()
           .flex_col()
-          .gap(2)
-          .when(!compact, (el) =>
-            el.child(
-              div()
-                .h(20)
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .text_size(TYPE.xs)
-                .text_color(t.muted)
-                .child(lang)
-                .child(
-                  div()
-                    .id(`${keyId}-copy`)
-                    .h(20)
-                    .px(6)
-                    .flex()
-                    .items_center()
-                    .rounded(RADIUS.sm)
-                    .text_color(copied ? t.done : t.muted)
-                    .tooltip(copied ? "Copied to clipboard" : "Copy code")
-                    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                    .active((s) => s.opacity(0.75))
-                    .cursor_pointer()
-                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                    .on_click((_e, cx) => {
-                      cx.write_to_clipboard(code);
-                      setUiState(copiedKey, true);
-                      cx.timer.after(1500, () => setUiState(copiedKey, false));
-                    })
-                    .child(copied ? "✓ Copied" : "Copy")
-                )
-            )
-          )
+          .gap(6)
           .child(
             div()
               .w_full()
               .min_w(0)
-              .overflow_x_scroll()
-              .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
-              .text_color(t.foreground)
-              .child(selectableText(`${keyId}-code`, `${fence}\n${code}\n${fence}`, true))
+              .px(10)
+              .py(6)
+              .rounded(RADIUS.md)
+              .bg(t.blocked + "14")
+              .border_1()
+              .border_color(t.blocked + "44")
+              .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
+              .text_color(t.blocked)
+              .child(`Mermaid render failed: ${errMsg}`)
+          )
+          .when(!compact && Boolean(code), (el) =>
+            el.child(renderCodeBlock("mermaid", code, `${keyId}-mmd-src`, ctx))
           );
       }
+
+      if (compact || !title) return body;
       return div()
         .w_full()
         .min_w(0)
         .flex()
         .flex_col()
-        .rounded(RADIUS.md)
-        .bg(canvasBg)
-        .border_1()
-        .border_color(t.border)
-        .overflow_hidden()
-        .when(Boolean(lang) && !compact, (el) =>
-          el.child(
-            div()
-              .px(10)
-              .py(4)
-              .bg(t.raised)
-              .border_b_1()
-              .border_color(t.border)
-              .text_size(TYPE.xs)
-              .text_color(t.muted)
-              .child(lang)
-          )
-        )
+        .gap(4)
         .child(
           div()
-            .p(compact ? 6 : 10)
-            .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
-            .text_color(t.foreground)
-            .child(code)
-        );
+            .text_size(TYPE.xs)
+            .font_medium()
+            .text_color(t.muted)
+            .child(title)
+        )
+        .child(body);
     }
 
     case "Image": {
