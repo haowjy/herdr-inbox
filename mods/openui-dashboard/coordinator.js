@@ -38,6 +38,9 @@ const HIGHLIGHT_MS = 2500;
 const MIN_REFRESH_MS = 5000;
 const PAUSED_KEY = "openui-dashboard.pausedQueries";
 const MAX_ENDED_PER_SPACE = 20;
+const MERMAID_CONCURRENCY = 2;
+const MERMAID_IDLE_MS = 30 * 60 * 1000;
+const MERMAID_SWEEP_MS = 60 * 1000;
 const IMAGE_LOAD_STALE_MS = 30 * 1000;
 const IMAGE_RETRY_BASE_MS = 2000;
 const IMAGE_RETRY_MAX_MS = 60 * 1000;
@@ -485,9 +488,13 @@ class DashboardCoordinator {
     this.imageDims = new Map();
     // Clearing the last run's image copies, started by the first copy
     this.imageCacheCleared = null;
-    // "${themeKey}\0${code}" -> { status, rel?, src?, w?, h?, error?, loadingSince?, gen }
+    // "${themeKey}\0${code}" -> loading, ready (with SVG and dimensions), or error.
     this.mermaidCache = new Map();
-    this.mermaidCacheCleared = null;
+    this.mermaidCachePrepared = null;
+    this.mermaidFilePrefix = Date.now().toString(36);
+    this.mermaidFileSeq = 0;
+    this.mermaidInFlight = 0;
+    this.mermaidSweepAt = 0;
     // Whether the optional `viewer` mod is installed locally (for remote HTML / localhost tunneling)
     this.hasViewerMod = false;
   }
@@ -591,6 +598,7 @@ class DashboardCoordinator {
 
     this.pollTimer = cx.timer.every(2000, () => {
       if (this.ownerCx === cx) {
+        this.sweepMermaidCache(cx);
         this.requestSync(cx);
       }
     });
@@ -2112,35 +2120,58 @@ class DashboardCoordinator {
     const spec = this.mermaidThemeSpec();
     const mapKey = `${spec.themeKey}\0${code}`;
     const entry = this.mermaidCache.get(mapKey);
-    if (entry?.status === "ready") return entry;
-    if (entry?.status === "error") return entry;
-    const now = Date.now();
-    if (entry?.loadingSince && now - entry.loadingSince < IMAGE_LOAD_STALE_MS) {
-      return { status: "loading" };
+    if (entry) {
+      if (entry.status !== "loading") entry.lastUsed = Date.now();
+      return entry;
     }
+
     const runner = liveCx || this.ownerCx;
-    if (runner && !checking()) {
+    // On completion we redraw, so diagrams that are still needed try again
+    // for a slot. Don't queue obsolete edits or diagrams in a closed view.
+    if (runner && !checking() && this.mermaidInFlight < MERMAID_CONCURRENCY) {
       this.renderMermaid(runner, mapKey, code, spec);
     }
     return { status: "loading" };
   }
 
-  renderMermaid(runner, mapKey, code, spec) {
-    const prev = this.mermaidCache.get(mapKey);
-    const gen = (prev?.gen ?? 0) + 1;
-    this.mermaidCache.set(mapKey, { status: "loading", loadingSince: Date.now(), gen });
+  sweepMermaidCache(cx) {
+    const now = Date.now();
+    if (!this.mermaidCache.size || now < this.mermaidSweepAt) return;
+    this.mermaidSweepAt = now + MERMAID_SWEEP_MS;
+    const staleFiles = [];
+    for (const [key, entry] of this.mermaidCache) {
+      if (entry.status === "loading" || now - entry.lastUsed < MERMAID_IDLE_MS) continue;
+      this.mermaidCache.delete(key);
+      if (entry.status === "ready") {
+        this.imageDims.delete(entry.src);
+        staleFiles.push(`${appHome()}/${entry.src}`);
+      }
+    }
+    if (staleFiles.length) {
+      cx.spawn(async () => {
+        for (const path of staleFiles) await fs.unlink(path).catch(() => {});
+      }, { owner: null });
+    }
+  }
 
+  renderMermaid(runner, mapKey, code, spec) {
+    ++this.mermaidInFlight;
+    this.mermaidCache.set(mapKey, { status: "loading" });
+
+    // The map compares exact inputs. A distinct file per attempt also keeps
+    // hash collisions and evictions from reusing a path in GPUI's image cache.
+    const runId = `${this.mermaidFilePrefix}-${++this.mermaidFileSeq}`;
     runner.spawn(async () => {
       const cacheDir = `${appHome()}/data/mermaid-cache`;
-      const rel = `data/mermaid-cache/m-${fnv1a(code)}-${fnv1a(spec.themeKey)}-g${gen}.svg`;
+      const rel = `data/mermaid-cache/m-${fnv1a(code)}-${fnv1a(spec.themeKey)}-${runId}.svg`;
       const dest = `${appHome()}/${rel}`;
       const scriptPath = `${appHome()}/mods/openui-dashboard/mermaid-render.cjs`;
       const tempInput = `${dest}.mmd`;
       let next;
 
       try {
-        this.mermaidCacheCleared ??= LOCAL_IO.rmDir(cacheDir);
-        await this.mermaidCacheCleared;
+        this.mermaidCachePrepared ??= LOCAL_IO.rmDir(cacheDir);
+        await this.mermaidCachePrepared;
         await fs.mkdir(cacheDir, { recursive: true });
         // A file keeps diagram text out of argv and avoids OS argument byte limits.
         await fs.writeFile(tempInput, code);
@@ -2154,30 +2185,25 @@ class DashboardCoordinator {
           throw new Error(message || `Node.js exited with code ${res.code}`);
         }
         const { w, h } = JSON.parse(res.stdout);
-        next = { status: "ready", src: rel, w, h, gen };
+        next = { status: "ready", src: rel, w, h };
       } catch (err) {
         const message = String(err?.message || err).trim().split(/\r?\n/)[0];
         const missingNode = /cannot run node:.*(?:no such file or directory|os error 2\b)/i.test(message);
         next = {
           status: "error",
           error: missingNode ? "Node.js is required to render Mermaid diagrams" : message,
-          gen,
         };
+        await fs.unlink(dest).catch(() => {});
       } finally {
         await fs.unlink(tempInput).catch(() => {});
       }
 
-      if (this.mermaidCache.get(mapKey)?.gen !== gen) {
-        if (next?.status === "ready") await LOCAL_IO.unlink(dest).catch(() => {});
-        return;
-      }
-
-      if (next.status === "ready") {
-        this.imageDims.set(rel, { w: next.w, h: next.h });
-      }
+      next.lastUsed = Date.now();
+      if (next.status === "ready") this.imageDims.set(rel, next);
       this.mermaidCache.set(mapKey, next);
+      --this.mermaidInFlight;
       this.notifyAll();
-    });
+    }, { owner: null }); // The cache is shared; closing the requesting view must not cancel its job.
   }
 
   // Open an @OpenUrl target: delegate local/remote HTML files, file paths, and
@@ -2217,7 +2243,9 @@ class DashboardCoordinator {
   }
 
   getImageDimensions(relPath) {
-    return relPath ? this.imageDims.get(relPath) ?? null : null;
+    const dims = relPath ? this.imageDims.get(relPath) : null;
+    if (dims?.lastUsed != null) dims.lastUsed = Date.now(); // The lightbox still uses this Mermaid image.
+    return dims ?? null;
   }
 }
 
