@@ -6,7 +6,6 @@ video:
   theme: dark
 
 tts:
-  provider: elevenlabs
   voice_id: "KeU8nqWFDbaoi0QVUjD3"
   model_id: "eleven_v4"
   api_key_file: "~/.config/elevenlabs/api_key"
@@ -39,14 +38,36 @@ spaces:
         mode: bg
         initial_patch: demo/patches/bg-billing.oui
 
+# Space shown when recording starts.
 focus_space: api-service
+# Agent whose page is opened once before recording, so its Mermaid diagrams are
+# rendered and cached and the take shows no spinner.
 prewarm_agent: auth-refactor
 
+# Each segment runs its actions, then holds until its narration ends
+# (min_duration when it has no audio). Coordinates in move/click/scroll are
+# x, y pixels in the video.width x video.height sandbox window; retarget them
+# after a layout change. `snapshot` picks the segment's frame for
+# demo/out/contact-sheet.png. A segment list that opens with a `card` shows it
+# from the first frame; `hide_card` fades it out.
 segments:
+  - id: 00-title
+    title: Title Card
+    min_duration: 2.5
+    actions:
+      - card:
+          title: "openui-dashboard"
+          subtitle: "Live pages for your coding agents"
+          fade_in: 0
+      - snapshot: true
+      - wait: 2.0
+      - hide_card: true
+      - wait: 0.5
+
   - id: 01-sidebar
     title: Sidebar Dashboards
-    narration: "Your coding agents run in herdr. Each one keeps a live dashboard page, and when one needs you, its card says so."
-    min_duration: 6.5
+    narration: "herdr is a desktop app for terminals and coding agents. With Open UI Dashboard, each agent keeps a live page: its plan, its questions, its results. When one needs you, its card shows it's waiting."
+    min_duration: 10.0
     actions:
       - wait: 0.6
       - move: [120, 415]
@@ -64,7 +85,7 @@ segments:
 
   - id: 03-diagram
     title: Plan Diagram
-    narration: "It draws its plan as a diagram, so you see the change before reading a line of it."
+    narration: "The agent draws its plan as a diagram, so you see the change before you read any code."
     min_duration: 5.5
     actions:
       - move: [1220, 340]
@@ -73,7 +94,7 @@ segments:
 
   - id: 04-decision
     title: Decision Card
-    narration: "Then it asks the one thing it needs from you, with its recommendation up front."
+    narration: "Then it asks the one question it needs answered, with the recommended option first."
     min_duration: 5.5
     actions:
       - move: [1120, 560]
@@ -95,7 +116,7 @@ segments:
 
   - id: 06-send-and-enter
     title: Send to Terminal & Press Enter
-    narration: "Send pastes your answer into the agent's terminal. Press Enter, and it gets back to work."
+    narration: "Click Send, and your answer is pasted into the agent's terminal. Press Enter, and it gets back to work."
     min_duration: 6.0
     actions:
       - click: [1535, 855]
@@ -106,7 +127,7 @@ segments:
 
   - id: 07-live-update
     title: Live Update & Test Evidence
-    narration: "The page updates live: the question clears, the plan moves forward, and the test run is right there as evidence."
+    narration: "The page updates live: the question disappears, the diagram shows the new flow, and the passing tests appear below."
     min_duration: 7.5
     actions:
       - wait: 3.2
@@ -122,7 +143,7 @@ segments:
     min_duration: 5.0
     actions:
       - hide_cursor: true
-      - end_card:
+      - card:
           title: "openui-dashboard"
           subtitle: "A live page for every agent, in herdr or your browser."
           install: "npx skills add haowjy/openui-dashboard"

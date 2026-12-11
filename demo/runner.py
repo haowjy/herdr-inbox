@@ -5,9 +5,20 @@ Subcommands:
   up       Start isolated headless sandbox, install mod, launch scripted agents,
            apply initial patches, and pre-warm Mermaid.
   record   Generate TTS (or silent fallback), run `up`, record the playbook with
-           GStreamer + Cairo cursor/end-card overlay, mux video+audio into
+           GStreamer + Cairo cursor and title/end card overlay, mux video+audio into
            demo/out/demo.mp4, and build demo/out/contact-sheet.png.
   down     Tear down the isolated demo sandbox cleanly.
+
+Needs: GStreamer 1.x with ximagesrc, openh264enc, mp4mux, mpg123audiodec and
+voaacenc; Python with PyGObject (gi), pycairo, Pillow and PyYAML; uv (it fetches
+python-xlib for demo/input_helper.py); node on PATH (the mod renders MermaidDiagram with it); weston or Xvfb for the
+sandbox display.
+
+Narration: each segment's `narration` is voiced with ElevenLabs and cached in
+demo/cache/tts/ under a hash of (voice_id, model_id, text), so rewording a line
+re-voices only that line. A new line needs ELEVENLABS_API_KEY or the key file
+named in the playbook; cached lines don't. Without either, the take is silent
+and segments use their min_duration.
 """
 
 import argparse
@@ -36,6 +47,7 @@ Gst.init(None)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SANDBOX_SH = REPO_ROOT / "scripts" / "sandbox"
+CARD_FADE_OUT_SEC = 0.5
 INPUT_HELPER = REPO_ROOT / "demo" / "input_helper.py"
 AGENT_PY = REPO_ROOT / "demo" / "agent.py"
 DEFAULT_PLAYBOOK = REPO_ROOT / "demo" / "playbook.yaml"
@@ -184,8 +196,8 @@ def prepare_audio(playbook: dict) -> tuple[bool, dict[str, dict]]:
         min_dur = float(seg.get("min_duration", fallback_sec))
         cached = CACHE_DIR / f"{tts_cache_key(voice_id, model_id, narration)}.mp3"
         if narration and (has_key or (cached.is_file() and cached.stat().st_size > 0)):
-            # A cached take needs no key: lines voiced elsewhere (e.g. the ElevenLabs MCP)
-            # can be dropped into the cache under this name.
+            # A cached take needs no key. To voice a line some other way, save the mp3 as
+            # demo/cache/tts/<tts_cache_key(voice_id, model_id, narration)>.mp3.
             mp3_path = generate_tts_elevenlabs(narration, voice_id, model_id, api_key, CACHE_DIR)
             pcm = decode_mp3_to_pcm(mp3_path)
             audio_sec = len(pcm) / BYTES_PER_SEC
@@ -347,8 +359,9 @@ class ScreenRecorder:
         self.video_out = video_out
 
         self._lock = threading.Lock()
-        self._end_card: dict | None = None
-        self._end_card_t0: float = 0.0
+        self._card: dict | None = None
+        self._card_t0: float = 0.0
+        self._card_hide_t0: float | None = None
         self._snapshot_path: Path | None = None
         self._snapshot_event = threading.Event()
         self._pointer_cache: dict = {"x": width / 2, "y": height / 2, "visible": True}
@@ -468,10 +481,13 @@ class ScreenRecorder:
         ctx.stroke()
         ctx.restore()
 
-    def _draw_end_card(self, ctx: cairo.Context, card: dict, elapsed: float) -> None:
-        alpha = min(1.0, max(0.0, elapsed / 0.55))
+    def _draw_card(self, ctx: cairo.Context, card: dict, elapsed: float, hiding_for: float | None) -> None:
+        fade_in = float(card.get("fade_in", 0.55))
+        alpha = 1.0 if fade_in <= 0 else min(1.0, max(0.0, elapsed / fade_in))
         # Ease-out cubic
         ease = 1.0 - (1.0 - alpha) ** 3
+        if hiding_for is not None:
+            ease *= max(0.0, 1.0 - hiding_for / CARD_FADE_OUT_SEC)
 
         w, h = self.width, self.height
         ctx.save()
@@ -551,8 +567,13 @@ class ScreenRecorder:
 
             ptr = self._read_pointer()
             with self._lock:
-                card = self._end_card
-                card_t0 = self._end_card_t0
+                now = time.monotonic()
+                if self._card_hide_t0 is not None and now - self._card_hide_t0 >= CARD_FADE_OUT_SEC:
+                    self._card = None
+                    self._card_hide_t0 = None
+                card = self._card
+                card_t0 = self._card_t0
+                hide_t0 = self._card_hide_t0
                 snap = self._snapshot_path
                 if snap is not None:
                     self._snapshot_path = None
@@ -563,7 +584,7 @@ class ScreenRecorder:
             )
             ctx = cairo.Context(surface)
             if card is not None:
-                self._draw_end_card(ctx, card, time.monotonic() - card_t0)
+                self._draw_card(ctx, card, now - card_t0, None if hide_t0 is None else now - hide_t0)
             else:
                 self._draw_cursor(ctx, ptr)
             surface.flush()
@@ -600,10 +621,16 @@ class ScreenRecorder:
         self._pump_thread.start()
         return time.monotonic()
 
-    def show_end_card(self, card: dict) -> None:
+    def show_card(self, card: dict) -> None:
         with self._lock:
-            self._end_card = card
-            self._end_card_t0 = time.monotonic()
+            self._card = card
+            self._card_t0 = time.monotonic()
+            self._card_hide_t0 = None
+
+    def hide_card(self) -> None:
+        with self._lock:
+            if self._card is not None:
+                self._card_hide_t0 = time.monotonic()
 
     def capture_frame(self, path: Path, timeout: float = 3.0) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -986,8 +1013,10 @@ def execute_action(
         timeout = float(w.get("timeout", 12.0))
         min_count = int(w.get("min_count", 2))
         wait_for_mermaid_cache(root, min_count=min_count, timeout=timeout)
-    elif "end_card" in action:
-        recorder.show_end_card(action["end_card"])
+    elif "card" in action:
+        recorder.show_card(action["card"])
+    elif "hide_card" in action:
+        recorder.hide_card()
     elif "snapshot" in action:
         if action["snapshot"]:
             recorder.capture_frame(frame_out)
@@ -1036,6 +1065,12 @@ def cmd_record(playbook: dict, keep: bool = False) -> None:
         root, tids, inp = setup_sandbox(playbook)
         pointer_file = root / "pointer.json"
         recorder = ScreenRecorder(sb_display(root), width, height, fps, pointer_file, raw_video)
+
+        # A segment list that opens with a card shows it from the first frame,
+        # so the take never flashes the app before the title.
+        first_actions = playbook["segments"][0].get("actions", [])
+        if first_actions and "card" in first_actions[0]:
+            recorder.show_card(first_actions[0]["card"])
 
         rec_t0 = recorder.start()
         recorder_started = True
