@@ -474,10 +474,18 @@ export default class OpenUIDashboard extends View {
     this.focusHandles.clear();
     this.pendingFocus.clear();
     this.dockScroll.release();
+    coordinator.showPage(this, null);
     coordinator.unsubscribe(this.cx);
   }
 
   render(cx) {
+    this.shownPage = null; // set by renderPageView
+    const el = this.renderMode(cx);
+    if (!checking()) coordinator.showPage(this, this.shownPage);
+    return el;
+  }
+
+  renderMode(cx) {
     this.renderCx = cx;
     const p = props() ?? {};
     const mode = p.mode ?? (p.page ? "page" : "window");
@@ -1116,6 +1124,7 @@ export default class OpenUIDashboard extends View {
   }
 
   renderPageView(pageId, viewOpts = {}) {
+    this.shownPage = pageId ?? null;
     const t = theme();
     const page = pageId ? coordinator.pages.get(pageId) : null;
     const isSplit = Boolean(viewOpts.split);
@@ -1278,7 +1287,7 @@ export default class OpenUIDashboard extends View {
           // Commands this page's Query runs on a timer: named here so nothing
           // runs unseen (hover lists them); clicking pauses or resumes them.
           .when((coordinator.runtimes.get(page.pageId)?.ran.size ?? 0) > 0, (el) => {
-            const ran = [...coordinator.runtimes.get(page.pageId).ran];
+            const ran = [...coordinator.runtimes.get(page.pageId).ran.keys()];
             const paused = coordinator.isQueryPaused(page.pageId);
             const color = paused ? t.muted : t.working;
             return el.child(
@@ -1298,7 +1307,8 @@ export default class OpenUIDashboard extends View {
                 .tooltip(`${paused ? "Paused; click to resume" : "Click to pause"}. Runs: ${ran.join(" · ")}`)
                 .on_click(() => coordinator.setQueryPaused(page.pageId, !paused))
                 .child(modIcon(paused ? "play" : "pause", 10, color))
-                .child(ran.length === 1 ? ran[0] : `${ran.length} commands`)
+                .max_w(240)
+                .child(div().min_w(0).truncate().child(ran.length === 1 ? ran[0] : `${ran.length} commands`))
             );
           })
           .child(

@@ -236,19 +236,22 @@ function resolveLiveTerminals() {
 // A command's stdout is its result: JSON when it parses, else { text, lines }.
 const COMMAND_TIMEOUT_MS = 20000;
 
-function buildPageTools(getPage, config, ran) {
+function buildPageTools(getPage, config, ran, isShown) {
   const entries = Array.isArray(config?.liveTools) ? config.liveTools : null;
   const allowed = entries ? new Set(entries.filter((e) => typeof e === "string")) : null;
 
-  async function runCommand(run, timeoutSec) {
+  async function runCommand(run, timeoutSec, toolName) {
     if (!Array.isArray(run) || run.length === 0 || !run.every((a) => typeof a === "string")) {
       throw new Error('command needs run: ["program", "arg", ...]');
     }
     const p = getPage();
     if (!p?.cwd) throw new Error("No working directory for this terminal");
     const label = run.join(" ");
-    ran.add(label);
-    const timeout = Math.min(120, Math.max(1, Number(timeoutSec) || 0)) * 1000 || COMMAND_TIMEOUT_MS;
+    // Only run for a page someone has open; the first run happens when a view opens it.
+    if (!isShown()) throw new Error("Not run: page not open");
+    ran.set(label, { tool: toolName, args: toolName === "command" ? run : [] });
+    const sec = Number(timeoutSec);
+    const timeout = Number.isFinite(sec) && sec > 0 ? Math.min(120, Math.max(1, sec)) * 1000 : COMMAND_TIMEOUT_MS;
     const res = await exec(run[0], run.slice(1), { cwd: p.cwd, on: p.machine ?? null, timeout });
     if (res.code !== 0) throw new Error(res.stderr?.trim() || `${label} exited with ${res.code}`);
     const text = String(res.stdout ?? "");
@@ -262,7 +265,7 @@ function buildPageTools(getPage, config, ran) {
   const commands = Object.create(null);
   for (const e of entries ?? []) {
     if (e && typeof e === "object" && typeof e.name === "string" && e.name !== "command") {
-      commands[e.name] = () => runCommand(e.run, e.timeout);
+      commands[e.name] = () => runCommand(e.run, e.timeout, e.name);
     }
   }
 
@@ -353,7 +356,8 @@ function buildPageTools(getPage, config, ran) {
     if (!allowed || allowed.has(name)) out[name] = fn;
   }
   Object.assign(out, commands);
-  if (config?.agentCommands !== false) out.command = (args) => runCommand(args?.run, args?.timeout);
+  // Off unless config.json loaded: a config that failed to load must not grant permission.
+  if (config && config.agentCommands !== false) out.command = (args) => runCommand(args?.run, args?.timeout, "command");
   return out;
 }
 
@@ -377,6 +381,7 @@ class DashboardCoordinator {
     this.pages = new Map();
     // pageId -> { runtime, unsubscribe, source, close }
     this.runtimes = new Map();
+    this.shownBy = new Map(); // open view -> the pageId it shows
     // terminal -> created_ms cache (evicted when terminal leaves liveTerms)
     this.createdMsCache = new Map();
     // machine -> resolved remote pages root ("~/.config/herdr-app/data/pages")
@@ -418,7 +423,9 @@ class DashboardCoordinator {
     if (!raw) return;
     try {
       this.rebuildLibrary(JSON.parse(raw));
-    } catch {}
+    } catch (e) {
+      console.warn(`openui-dashboard: config.json not loaded, agent commands off: ${e?.message ?? e}`);
+    }
   }
 
   pagesRoot() {
@@ -518,6 +525,28 @@ class DashboardCoordinator {
     }
   }
 
+  // Which page each open view shows (view -> pageId). Live queries poll only
+  // for pages some view shows; a view that opens a page whose runtime skipped
+  // runs restarts it, so its queries run now instead of at the next interval.
+  showPage(view, pageId) {
+    const prev = this.shownBy.get(view) ?? null;
+    if (prev === pageId) return;
+    if (pageId) this.shownBy.set(view, pageId);
+    else this.shownBy.delete(view);
+    if (!pageId || !this.runtimes.get(pageId)?.skipped) return;
+    queueMicrotask(() => {
+      const p = this.pages.get(pageId);
+      if (!p || !this.runtimes.get(pageId)?.skipped) return;
+      this.disposeRuntime(pageId);
+      this.ensurePageRuntime(pageId, p.source, p.parsed, p.ended);
+    });
+  }
+
+  isPageShown(pageId) {
+    for (const id of this.shownBy.values()) if (id === pageId) return true;
+    return false;
+  }
+
   // Pages whose user paused their live queries, kept in herdr's shared store so a
   // pause survives closing the tab and restarting herdr. Opening the page still
   // runs each query once; only the repeats stop.
@@ -563,7 +592,7 @@ class DashboardCoordinator {
         const clamped = Math.max(MIN_REFRESH_MS, Number(ms) || MIN_REFRESH_MS);
         return ownerCx.timer.every(clamped, () => {
           // Pause live refresh while the window is hidden or the user paused this page
-          if (herdrWindow()?.visible === false || this.isQueryPaused(pageId)) return;
+          if (herdrWindow()?.visible === false || this.isQueryPaused(pageId) || !this.isPageShown(pageId)) return;
           cb();
         });
       },
@@ -574,9 +603,14 @@ class DashboardCoordinator {
       },
     });
     const { library } = createOpenUIHerdrLibrary(rtUi, this.config);
-    // Commands this page has run, for the page header; lives as long as the runtime.
-    const ran = new Set();
-    const tools = buildPageTools(() => this.pages.get(pageId), this.config, ran);
+    // Commands this page's Query runs, for the page header: label -> { tool, args }.
+    const ran = new Map();
+    let skipped = false;
+    const tools = buildPageTools(() => this.pages.get(pageId), this.config, ran, () => {
+      const shown = this.isPageShown(pageId);
+      if (!shown) skipped = true;
+      return shown;
+    });
     const runtime = rtUi.createRendererRuntime({
       library,
       toolProvider: () => tools,
@@ -621,8 +655,17 @@ class DashboardCoordinator {
     this.runtimes.set(pageId, {
       source: curSource,
       ran,
+      get skipped() {
+        return skipped;
+      },
       rerender(nextSource) {
         curSource = nextSource;
+        // Drop commands the new source no longer names, so the header lists what runs now.
+        for (const [label, { tool, args }] of ran) {
+          if (!nextSource.includes(JSON.stringify(tool)) || args.some((a) => !nextSource.includes(JSON.stringify(a)))) {
+            ran.delete(label);
+          }
+        }
         const tree = runtime.render(curSource, false);
         runtime.commit();
         applyTree(tree);
@@ -948,6 +991,7 @@ class DashboardCoordinator {
         await io.writeText(`${dir}/meta.json`, JSON.stringify(meta, null, 2));
         await io.rename(dir, `${baseRoot}/${archivedDir}`);
         this.disposeRuntime(pageId);
+        if (this.isQueryPaused(pageId)) this.setQueryPaused(pageId, false);
         this.pages.delete(pageId);
         this.remoteFingerprints.delete(pageId);
         return true;

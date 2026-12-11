@@ -16,4 +16,4 @@ log = Query("command", { run: ["git", "log", "--oneline", "-5"] }, { text: "" },
 recent = TextContent(log.text)
 ```
 
-Your command runs again every interval while your page is open, until you end or patch the Query away (without an interval it runs once). The page header names it. Keep it read-only and quick: no installs, writes, network loops or anything that needs input.
+Your command runs while the user has your page open (in a tab, window or split), again every interval, until you end or patch the Query away (without an interval it runs once). The page header names it. Keep it read-only and quick: no installs, writes, network loops or anything that needs input.
