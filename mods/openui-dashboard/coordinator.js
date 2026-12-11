@@ -37,7 +37,7 @@ const LONG_IDLE_MS = 30 * 60 * 1000; // 30 minutes
 const HIGHLIGHT_MS = 2500;
 const MIN_REFRESH_MS = 5000;
 const PAUSED_KEY = "openui-dashboard.pausedQueries";
-const PAGE_PANES_KEY = "openui-dashboard.pagePanes";
+const PAGE_PANES_KEY = "openui-dashboard.knownPagePanes";
 const MAX_ENDED_PER_SPACE = 20;
 const MERMAID_CONCURRENCY = 2;
 const MERMAID_IDLE_MS = 30 * 60 * 1000;
@@ -967,6 +967,7 @@ class DashboardCoordinator {
         await fs.mkdir(root, { recursive: true });
       } catch {}
 
+      this.prunePagePanes();
       const liveTerms = resolveLiveTerminals();
       // Evict cached created_ms for terminals no longer live so the ID reuse
       // guard detects a reused terminal ID during the same session.
@@ -1712,280 +1713,104 @@ class DashboardCoordinator {
   }
 
   persistPagePanes() {
-    if (checking()) return;
-    const next = {};
-    for (const [paneId, pageId] of this.pagePanes.entries()) {
-      next[paneId] = pageId;
-    }
-    const prev = shared(PAGE_PANES_KEY);
-    const prevObj = prev && typeof prev === "object" && !Array.isArray(prev) ? prev : null;
-    const nextKeys = Object.keys(next);
-    if (
-      prevObj &&
-      Object.keys(prevObj).length === nextKeys.length &&
-      nextKeys.every((k) => prevObj[k] === next[k])
-    ) {
-      return;
-    }
-    setShared(PAGE_PANES_KEY, next);
+    setShared(PAGE_PANES_KEY, Object.fromEntries(this.pagePanes));
   }
 
-  prunePagePanes(allPanes = panes() ?? []) {
+  prunePagePanes() {
+    if (this.pagePanes.size === 0) return;
     const readyMachines = new Set(
       (machines() ?? []).filter((m) => m.layout === "ready").map((m) => m.name ?? null)
     );
-    if (readyMachines.size === 0) return;
-    const liveIds = new Set(
-      allPanes.filter((p) => p.mod === "openui-dashboard").map((p) => p.pane)
-    );
+    const liveIds = new Set((panes() ?? []).filter((p) => p.mod === "openui-dashboard").map((p) => p.pane));
     let changed = false;
-    for (const paneId of [...this.pagePanes.keys()]) {
+    for (const paneId of this.pagePanes.keys()) {
       const slash = paneId.indexOf("/");
       const machine = slash === -1 ? null : paneId.slice(0, slash);
-      if (!readyMachines.has(machine)) continue;
-      if (!liveIds.has(paneId)) {
+      if (readyMachines.has(machine) && !liveIds.has(paneId)) {
         this.pagePanes.delete(paneId);
-        this.claimedPanes.delete(paneId);
         changed = true;
       }
     }
     if (changed) this.persistPagePanes();
   }
 
-  registerPagePane(paneId, pageId, view = null) {
-    if (!paneId || !pageId) return;
-    if (view) this.claimedPanes.set(paneId, view);
-    if (this.pagePanes.get(paneId) !== pageId) {
-      this.pagePanes.set(paneId, pageId);
-      this.persistPagePanes();
-    }
-  }
-
-  unregisterPagePane(paneId) {
-    if (!paneId) return;
-    this.claimedPanes.delete(paneId);
-    if (this.pagePanes.delete(paneId)) {
-      this.persistPagePanes();
-    }
-  }
-
   releasePagePane(view, paneId) {
-    if (!paneId || this.claimedPanes.get(paneId) !== view) return;
-    this.claimedPanes.delete(paneId);
-    const stillExists = (panes() ?? []).some(
-      (p) => p.pane === paneId && p.mod === "openui-dashboard"
-    );
-    if (!stillExists && this.pagePanes.delete(paneId)) {
-      this.persistPagePanes();
-    }
+    if (paneId && this.claimedPanes.get(paneId) === view) this.claimedPanes.delete(paneId);
   }
 
-  // Adopt a newly mounted mode:"page" view's pane id (Herdr does not pass
-  // props().pane to mod panes or expose mod props on panes(), so we match
-  // against the pane list snapshot taken in init() before publish_model).
-  // If another live pane already shows this page, focus that one and close
-  // this duplicate (handles herdr-file-viewer's inbox button splitting again).
-  adoptPagePane(view, pageId, { panesBeforeMount = null, isSplit = false } = {}) {
-    if (!pageId) return null;
+  // Herdr doesn't expose a mod view's pane ID. A view can claim a pane only
+  // if exactly one slot in the rendered tab could belong to it. In particular,
+  // focus and traversal order don't identify a view when several mount together.
+  adoptPagePane(view, pageId) {
+    const tab = focused()?.tab;
+    if (!tab) return null;
     const allPanes = panes() ?? [];
-    this.prunePagePanes(allPanes);
-    const modPanes = allPanes.filter((p) => p.mod === "openui-dashboard");
+    const candidates = allPanes.filter((p) =>
+      p.tab === tab &&
+      p.mod === "openui-dashboard" &&
+      !this.claimedPanes.has(p.pane) &&
+      (!this.pagePanes.has(p.pane) || this.pagePanes.get(p.pane) === pageId)
+    );
+    if (candidates.length !== 1) return null;
+    const { pane: paneId } = candidates[0];
+    this.claimedPanes.set(paneId, view);
+    if (this.pagePanes.has(paneId)) return paneId;
 
-    const isUnclaimed = (p) => !this.claimedPanes.has(p.pane) && !this.pagePanes.has(p.pane);
-    const added = panesBeforeMount
-      ? modPanes.filter((p) => !panesBeforeMount.has(p.pane) && isUnclaimed(p))
-      : [];
-
-    // If no new pane was added since init(), this view is mounting for an
-    // existing pane in the active tab (e.g. after restart or switching to an
-    // unmounted tab). Only claim a persisted pane in the active tab so a new
-    // pane created in a background tab never steals another tab's persisted id.
-    if (added.length === 0) {
-      const focTab = focused()?.tab ?? null;
-      const persisted = focTab
-        ? modPanes.find(
-            (p) =>
-              p.tab === focTab &&
-              this.pagePanes.get(p.pane) === pageId &&
-              !this.claimedPanes.has(p.pane)
-          )
-        : null;
-      if (persisted) {
-        this.claimedPanes.set(persisted.pane, view);
-        return { paneId: persisted.pane, duplicate: false };
-      }
-    }
-
-    const pool = added.length > 0 ? added : modPanes.filter(isUnclaimed);
-    if (pool.length === 0) return null;
-
-    let candidate = null;
-    if (pool.length === 1) {
-      candidate = pool[0];
-    } else {
-      const focPane = focused()?.pane ?? null;
-      candidate = pool.find((p) => p.pane === focPane) ?? null;
-      const page = this.pages.get(pageId);
-      if (!candidate && isSplit && page?.ownPane) {
-        const agentPane = allPanes.find((p) => p.pane === page.ownPane);
-        if (agentPane) {
-          candidate = pool.find((p) => p.tab === agentPane.tab) ?? null;
-        }
-      }
-      if (!candidate && !isSplit) {
-        const tabPanes = new Map();
-        for (const p of allPanes) {
-          tabPanes.set(p.tab, (tabPanes.get(p.tab) ?? 0) + 1);
-        }
-        candidate = pool.find((p) => tabPanes.get(p.tab) === 1) ?? null;
-      }
-    }
-    if (!candidate) return null;
-
-    const page = this.pages.get(pageId) ?? { pageId };
-    const existing = this.findOpenPagePane(page, { excludePane: candidate.pane });
+    const existing = this.findPagePane(pageId, allPanes);
+    this.pagePanes.set(paneId, pageId);
+    this.persistPagePanes();
     if (existing) {
-      if (existing.tab) run("tab.select", { id: existing.tab });
-      if (existing.pane) run("pane.focus", { pane: existing.pane });
-      run("pane.close", { pane: candidate.pane });
-      return { paneId: candidate.pane, duplicate: true };
-    }
-
-    this.registerPagePane(candidate.pane, pageId, view);
-    return { paneId: candidate.pane, duplicate: false };
-  }
-
-  findTrackedPagePanes(pageId, { excludePane = null } = {}) {
-    if (!pageId) return [];
-    const allPanes = panes() ?? [];
-    this.prunePagePanes(allPanes);
-    return allPanes.filter(
-      (p) =>
-        p.mod === "openui-dashboard" &&
-        p.pane !== excludePane &&
-        this.pagePanes.get(p.pane) === pageId
-    );
-  }
-
-  findSplitPane(page, { excludePane = null } = {}) {
-    if (!page) return null;
-    const allPanes = panes() ?? [];
-    const agentPane = page.ownPane ? allPanes.find((p) => p.pane === page.ownPane) : null;
-    const tracked = this.findTrackedPagePanes(page.pageId, { excludePane });
-    if (tracked.length > 0) {
-      if (agentPane) {
-        const besideAgent = tracked.find((p) => p.tab === agentPane.tab);
-        if (besideAgent) return { pane: besideAgent.pane, tab: besideAgent.tab };
-      }
-      const sharedTab = tracked.find((p) =>
-        allPanes.some((x) => x.tab === p.tab && x.pane !== p.pane)
-      );
-      if (sharedTab) return { pane: sharedTab.pane, tab: sharedTab.tab };
-    }
-    if (!agentPane) return null;
-    // Fallback for an untracked split pane (e.g. opened before persistence):
-    // only for primary pages when this agent is the sole terminal in its tab
-    // and the pane isn't tracked for a different page.
-    const { subName } = parsePageId(page.pageId);
-    if (subName) return null;
-    const tabTerminals = allPanes.filter((p) => p.tab === agentPane.tab && p.terminal);
-    if (tabTerminals.length > 1) return null;
-    const splitPane = allPanes.find(
-      (p) =>
-        p.tab === agentPane.tab &&
-        p.mod === "openui-dashboard" &&
-        p.pane !== excludePane &&
-        (!this.pagePanes.has(p.pane) || this.pagePanes.get(p.pane) === page.pageId)
-    );
-    return splitPane ? { pane: splitPane.pane, tab: splitPane.tab } : null;
-  }
-
-  findStandaloneTab(page, { excludePane = null } = {}) {
-    if (!page) return null;
-    const allPanes = panes() ?? [];
-    const tracked = this.findTrackedPagePanes(page.pageId, { excludePane });
-    const trackedTab = tracked.find(
-      (p) => !allPanes.some((x) => x.tab === p.tab && x.pane !== p.pane)
-    );
-    if (trackedTab) return { pane: trackedTab.pane, tab: trackedTab.tab };
-    if (!page.agent) return null;
-    const { dirName } = parsePageId(page.pageId);
-    const localTabName = `Page: ${page.agent} (${dirName})`;
-    const qualifiedTabName = `Page: ${page.agent} (${page.pageId})`;
-    const modTabIds = new Set(
-      allPanes
-        .filter(
-          (p) =>
-            p.mod === "openui-dashboard" &&
-            p.pane !== excludePane &&
-            (!this.pagePanes.has(p.pane) || this.pagePanes.get(p.pane) === page.pageId)
-        )
-        .map((p) => p.tab)
-    );
-    for (const s of spaces() ?? []) {
-      const sameMachine = (s.machine ?? null) === (page.machine ?? null);
-      const existing = s.tabs?.find(
-        (t) =>
-          modTabIds.has(t.id) &&
-          (t.name === qualifiedTabName || (sameMachine && t.name === localTabName))
-      );
-      if (existing) {
-        const p = allPanes.find(
-          (x) =>
-            x.tab === existing.id &&
-            x.mod === "openui-dashboard" &&
-            x.pane !== excludePane
-        );
-        return { pane: p?.pane ?? null, tab: existing.id };
+      const hasSibling = allPanes.some((p) => p.tab === tab && p.pane !== paneId);
+      const space = (spaces() ?? []).find((s) => s.tabs.some((t) => t.id === tab));
+      // pane.close on the only pane of a space would also close that space.
+      if (hasSibling || (space?.tabs.length ?? 0) > 1) {
+        this.focusPagePane(existing);
+        run("pane.close", { pane: paneId });
       }
     }
-    return null;
+    return paneId;
   }
 
-  // Find an already-open openui-dashboard pane for this page (split beside agent,
-  // split in another tab, or standalone tab), however it was opened.
-  findOpenPagePane(page, opts = {}) {
-    return this.findSplitPane(page, opts) ?? this.findStandaloneTab(page, opts);
+  findPagePane(pageId, allPanes, matches = () => true) {
+    return allPanes.find((p) =>
+      p.mod === "openui-dashboard" && this.pagePanes.get(p.pane) === pageId && matches(p)
+    );
   }
 
-  // Swap from standalone tab -> attached split beside agent.
-  attachBesideAgent(pageId, cx, sourcePaneId = null) {
+  focusPagePane(pane) {
+    run("tab.select", { id: pane.tab });
+    run("pane.focus", { pane: pane.pane });
+  }
+
+  // Don't match by title or location: another dashboard may share the tab.
+  attachBesideAgent(pageId, sourcePaneId) {
     const page = this.pages.get(pageId);
-    if (!page?.ownPane) return;
+    if (!page?.ownPane || !sourcePaneId || this.pagePanes.get(sourcePaneId) !== pageId) return;
     const allPanes = panes() ?? [];
-    const standalone =
-      (sourcePaneId
-        ? (() => {
-            const p = allPanes.find((x) => x.pane === sourcePaneId);
-            return p ? { pane: p.pane, tab: p.tab } : null;
-          })()
-        : null) ?? this.findStandaloneTab(page);
-    if (standalone?.pane) this.unregisterPagePane(standalone.pane);
-    this.splitBesideAgent(pageId, cx);
-    if (standalone?.tab) {
-      run("pane.close", { pane: standalone.pane });
-    }
+    const source = allPanes.find((p) => p.pane === sourcePaneId && p.mod === "openui-dashboard");
+    const agent = allPanes.find((p) => p.pane === page.ownPane);
+    if (!source || !agent || source.tab === agent.tab) return;
+    this.pagePanes.delete(sourcePaneId);
+    this.persistPagePanes();
+    this.splitBesideAgent(pageId);
+    run("pane.close", { pane: sourcePaneId });
   }
 
-  // Swap from attached split -> standalone tab.
-  moveToTab(pageId, sourcePaneId = null) {
-    const page = this.pages.get(pageId);
-    if (!page) return;
-    const splitPaneId = sourcePaneId ?? this.findSplitPane(page)?.pane ?? null;
-    if (splitPaneId) this.unregisterPagePane(splitPaneId);
+  moveToTab(pageId, sourcePaneId) {
+    if (!sourcePaneId || this.pagePanes.get(sourcePaneId) !== pageId) return;
+    // A split can be left alone after the other panes are moved or closed.
+    // If it's already a standalone tab, opening a tab would just find itself.
+    const allPanes = panes() ?? [];
+    const source = allPanes.find((p) => p.pane === sourcePaneId && p.mod === "openui-dashboard");
+    if (!source || !allPanes.some((p) => p.tab === source.tab && p.pane !== sourcePaneId)) return;
+    this.pagePanes.delete(sourcePaneId);
+    this.persistPagePanes();
     this.openPageTab(pageId);
-    if (splitPaneId) {
-      run("pane.close", { pane: splitPaneId });
-    }
+    run("pane.close", { pane: sourcePaneId });
   }
 
-  // Pop out a page into the single floating Dashboards window (optionally closing
-  // the split pane or standalone tab it came from so there's no duplicate).
-  popOutPage(pageId, closeSource = true, sourcePaneId = null) {
-    const page = this.pages.get(pageId);
-    if (!page) return;
-    const split = closeSource ? this.findSplitPane(page) : null;
-    const standalone = closeSource ? this.findStandaloneTab(page) : null;
+  popOutPage(pageId, sourcePaneId = null) {
+    if (!this.pages.has(pageId)) return;
     openOverlay({
       mod: "openui-dashboard",
       kind: "window",
@@ -1993,40 +1818,23 @@ class DashboardCoordinator {
       keep: true,
       props: { mode: "window", page: pageId },
     });
-    if (closeSource) {
-      const closedPanes = new Set();
-      if (split?.pane) {
-        closedPanes.add(split.pane);
-        this.unregisterPagePane(split.pane);
-        run("pane.close", { pane: split.pane });
-      }
-      if (standalone?.tab) {
-        if (standalone.pane) {
-          closedPanes.add(standalone.pane);
-          this.unregisterPagePane(standalone.pane);
-        }
-        run("tab.close", { id: standalone.tab });
-      }
-      if (sourcePaneId && !closedPanes.has(sourcePaneId)) {
-        this.unregisterPagePane(sourcePaneId);
-        run("pane.close", { pane: sourcePaneId });
-      }
+    if (sourcePaneId && this.pagePanes.get(sourcePaneId) === pageId) {
+      run("pane.close", { pane: sourcePaneId });
     }
   }
 
   // Default sidebar click: focus already-open split/tab first; otherwise split
   // beside the live agent (or open a tab if the agent has no live pane).
-  openPageDefault(pageId, cx) {
+  openPageDefault(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return;
-    const existing = this.findOpenPagePane(page);
+    const existing = this.findPagePane(pageId, panes() ?? []);
     if (existing) {
-      if (existing.tab) run("tab.select", { id: existing.tab });
-      if (existing.pane) run("pane.focus", { pane: existing.pane });
+      this.focusPagePane(existing);
       return;
     }
     if (!page.ended && page.ownPane) {
-      this.splitBesideAgent(pageId, cx);
+      this.splitBesideAgent(pageId);
       return;
     }
     this.openPageTab(pageId);
@@ -2040,9 +1848,12 @@ class DashboardCoordinator {
     const targetSpace = page.space || allSpaces.find((s) => s.active)?.id || null;
     if (!targetSpace) return;
 
-    const existing = this.findStandaloneTab(page);
-    if (existing?.tab) {
-      run("tab.select", { id: existing.tab });
+    const allPanes = panes() ?? [];
+    const existing = this.findPagePane(pageId, allPanes, (p) =>
+      !allPanes.some((other) => other.tab === p.tab && other.pane !== p.pane)
+    );
+    if (existing) {
+      this.focusPagePane(existing);
       return;
     }
     const sp = allSpaces.find((s) => s.id === targetSpace);
@@ -2066,20 +1877,18 @@ class DashboardCoordinator {
   }
 
   // Split this page beside its agent's terminal pane and focus it (or focus existing split).
-  splitBesideAgent(pageId, _cx) {
+  splitBesideAgent(pageId) {
     const page = this.pages.get(pageId);
     if (!page?.ownPane) return;
-    const existingSplit = this.findSplitPane(page);
-    if (existingSplit) {
-      run("tab.select", { id: existingSplit.tab });
-      run("pane.focus", { pane: existingSplit.pane });
-      return;
-    }
     const allPanes = panes() ?? [];
     const agentPane = allPanes.find((p) => p.pane === page.ownPane);
-    if (agentPane) {
-      run("tab.select", { id: agentPane.tab });
+    if (!agentPane) return;
+    const existing = this.findPagePane(pageId, allPanes, (p) => p.tab === agentPane.tab);
+    if (existing) {
+      this.focusPagePane(existing);
+      return;
     }
+    run("tab.select", { id: agentPane.tab });
     const { dirName } = parsePageId(pageId);
     run("pane.split", {
       pane: page.ownPane,

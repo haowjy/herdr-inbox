@@ -1,6 +1,6 @@
 import { View, div, image, svg } from "gpui-kit";
 import { InputState, ScrollHandle, TextView, Textarea, TextareaState } from "gpui-base";
-import { appHome, checking, closeOverlay, focused, layout, openOverlay, panes, props, run, spaces, theme } from "herdr";
+import { appHome, checking, closeOverlay, focused, layout, openOverlay, props, run, spaces, theme } from "herdr";
 import { coordinator } from "./coordinator.js";
 import { formatDuration, parentPageId, parseDashboardLink, parsePageId } from "./core.js";
 import { windowFrame, windowSize } from "./window-frame.js";
@@ -221,11 +221,6 @@ export default class OpenUIDashboard extends View {
     });
     this.lastPropPage = initialMode === "window" ? initialPage ?? null : null;
     this.ownPaneId = null;
-    this.dedupClosing = false;
-    this.panesBeforeMount =
-      initialMode === "page" && !initialProps.overlay && !checking()
-        ? new Set((panes() ?? []).filter((p) => p.mod === "openui-dashboard").map((p) => p.pane))
-        : null;
     if (initialMode === "window" && initialPage) {
       this.selectInWindow(initialPage);
     }
@@ -625,18 +620,8 @@ export default class OpenUIDashboard extends View {
     }
     if (mode === "page") {
       const resolvedPage = coordinator.resolvePageId(p.page);
-      if (!p.overlay && !checking() && resolvedPage && !this.ownPaneId && !this.dedupClosing) {
-        const adopted = coordinator.adoptPagePane(this, resolvedPage, {
-          panesBeforeMount: this.panesBeforeMount,
-          isSplit: Boolean(p.split),
-        });
-        if (adopted?.duplicate) {
-          this.dedupClosing = true;
-          this.panesBeforeMount = null;
-        } else if (adopted?.paneId) {
-          this.ownPaneId = adopted.paneId;
-          this.panesBeforeMount = null;
-        }
+      if (!p.overlay && !checking() && resolvedPage && !this.ownPaneId) {
+        this.ownPaneId = coordinator.adoptPagePane(this, resolvedPage);
       }
       return this.renderPageView(resolvedPage, {
         split: Boolean(p.split),
@@ -1005,8 +990,8 @@ export default class OpenUIDashboard extends View {
 
     if (!page.ended && page.ownPane) {
       menu.child(
-        menuItem("ctx-split", "split", "Open beside agent", (cx) => {
-          coordinator.splitBesideAgent(page.pageId, cx);
+        menuItem("ctx-split", "split", "Open beside agent", () => {
+          coordinator.splitBesideAgent(page.pageId);
         })
       );
     }
@@ -1017,7 +1002,7 @@ export default class OpenUIDashboard extends View {
     );
     menu.child(
       menuItem("ctx-popout", "popout", "Pop out window", () => {
-        coordinator.popOutPage(page.pageId, false);
+        coordinator.popOutPage(page.pageId);
       })
     );
     if (!page.ended && page.isLiveAgent) {
@@ -1366,7 +1351,7 @@ export default class OpenUIDashboard extends View {
           }
           cx.notify();
         } else {
-          coordinator.openPageDefault(page.pageId, cx);
+          coordinator.openPageDefault(page.pageId);
         }
       })
       .child(header);
@@ -1504,7 +1489,7 @@ export default class OpenUIDashboard extends View {
                     this.selectInWindow(parentId);
                     cx?.notify();
                   } else {
-                    coordinator.openPageDefault(parentId, cx);
+                    coordinator.openPageDefault(parentId);
                   }
                 },
                 t,
@@ -1613,18 +1598,18 @@ export default class OpenUIDashboard extends View {
                   : statusLabel(page)
               )
           )
-          .when(!inWindow && !isSplit && !page.ended && Boolean(page.ownPane), (el) =>
+          .when(!inWindow && this.ownPaneId && !isSplit && !page.ended && Boolean(page.ownPane), (el) =>
             el.child(
               iconBtn(
                 `attach-agent-${page.pageId}`,
                 "split",
                 "Attach beside agent",
-                (_e, cx) => coordinator.attachBesideAgent(page.pageId, cx, this.ownPaneId),
+                () => coordinator.attachBesideAgent(page.pageId, this.ownPaneId),
                 t
               )
             )
           )
-          .when(!inWindow && isSplit, (el) =>
+          .when(!inWindow && this.ownPaneId && isSplit, (el) =>
             el.child(
               iconBtn(
                 `move-tab-${page.pageId}`,
@@ -1641,7 +1626,7 @@ export default class OpenUIDashboard extends View {
                 `popout-page-${page.pageId}`,
                 "popout",
                 "Pop out into floating window",
-                () => coordinator.popOutPage(page.pageId, true, this.ownPaneId),
+                () => coordinator.popOutPage(page.pageId, this.ownPaneId),
                 t
               )
             )
@@ -1757,9 +1742,9 @@ export default class OpenUIDashboard extends View {
               const src = parsePageId(page.pageId);
               const dst = parsePageId(targetId);
               if (dst.subName && dst.terminalAddr === src.terminalAddr) {
-                coordinator.popOutPage(targetId, false);
+                coordinator.popOutPage(targetId);
               } else {
-                coordinator.openPageDefault(targetId, cx);
+                coordinator.openPageDefault(targetId);
               }
             }
             return;
