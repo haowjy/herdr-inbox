@@ -15,6 +15,7 @@ export {
   createStreamingParser,
   mergeStatements,
   generatePrompt,
+  evaluate,
   evaluateRoot,
 } from "@openuidev/lang-core";
 export { createRendererRuntime } from "@openuidev/lang-core/runtime";

@@ -10,6 +10,8 @@ import {
   panes,
   readTextFile,
   run,
+  setShared,
+  shared,
   spaces,
   terminals,
   watchFolder,
@@ -33,6 +35,7 @@ import {
 const LONG_IDLE_MS = 30 * 60 * 1000; // 30 minutes
 const HIGHLIGHT_MS = 2500;
 const MIN_REFRESH_MS = 5000;
+const PAUSED_KEY = "openui-dashboard.pausedQueries";
 const MAX_ENDED_PER_SPACE = 20;
 const IMAGE_LOAD_STALE_MS = 30 * 1000;
 const IMAGE_RETRY_BASE_MS = 2000;
@@ -234,9 +237,124 @@ function resolveLiveTerminals() {
   return out;
 }
 
-// Fixed, read-only tool map confined to one page's terminal cwd and filtered by config.liveTools.
+// Tools a page's Query can call, all run in the page's terminal cwd on its machine:
+// - built-ins (git_status, git_diff_stat, agents), on when named in config.liveTools;
+// - commands named in config.liveTools as { name, run: [argv...], timeout? };
+// - "command", an inline { run: [argv...] } the agent writes on the page, unless
+//   config.agentCommands is false.
+// A command's stdout is its result: JSON when it parses, else { text, lines }.
+const COMMAND_TIMEOUT_MS = 20000;
+
+function configuredCommands(config) {
+  const entries = Array.isArray(config?.liveTools) ? config.liveTools : [];
+  const map = new Map();
+  for (const e of entries) {
+    if (
+      e &&
+      typeof e === "object" &&
+      typeof e.name === "string" &&
+      e.name !== "command" &&
+      Array.isArray(e.run) &&
+      e.run.length > 0 &&
+      e.run.every((a) => typeof a === "string")
+    ) {
+      map.set(e.name, { run: e.run, timeout: e.timeout });
+    }
+  }
+  return map;
+}
+
+// Describe the shell commands defined by the page's current Query statements
+// (using the runtime's committed query calls and evaluation context), and
+// whether the page has any repeating query that page-wide pause controls.
+function describePageCommands(queryStatements, view, config, evaluateFn) {
+  const named = configuredCommands(config);
+  const allowInline = Boolean(config && config.agentCommands !== false);
+  const byArgv = new Map(); // JSON.stringify(run) -> { label, mode, refreshSec }
+  let hasPolling = false;
+  const evalCtx = view?.evaluationContext;
+  const qm = view?.queryManager;
+
+  for (const qs of queryStatements ?? []) {
+    let refreshRaw = null;
+    if (qs.refreshAST && evalCtx && typeof evaluateFn === "function") {
+      try {
+        refreshRaw = evaluateFn(qs.refreshAST, evalCtx);
+      } catch {}
+    }
+    const refreshSec =
+      typeof refreshRaw === "number" && Number.isFinite(refreshRaw) && refreshRaw > 0
+        ? Math.max(MIN_REFRESH_MS / 1000, refreshRaw)
+        : null;
+    if (refreshSec != null) hasPolling = true;
+
+    const call = qm?.getCall?.(qs.statementId) ?? null;
+    const toolName = call?.toolName;
+    if (typeof toolName !== "string") continue;
+
+    let run = null;
+    if (toolName === "command") {
+      const candidate = call?.args?.run;
+      if (
+        allowInline &&
+        Array.isArray(candidate) &&
+        candidate.length > 0 &&
+        candidate.every((a) => typeof a === "string")
+      ) {
+        run = candidate;
+      }
+    } else if (named.has(toolName)) {
+      run = named.get(toolName).run;
+    }
+    if (!run) continue;
+
+    const mode =
+      refreshSec != null
+        ? "repeat"
+        : (qs.waitFor?.length ?? 0) > 0 || (qs.deps?.length ?? 0) > 0
+        ? "reactive"
+        : "once";
+    const key = JSON.stringify(run);
+    const prev = byArgv.get(key);
+    if (!prev) {
+      byArgv.set(key, { label: run.join(" "), mode, refreshSec });
+    } else if (mode === "repeat" && (prev.mode !== "repeat" || refreshSec < prev.refreshSec)) {
+      byArgv.set(key, { label: prev.label, mode: "repeat", refreshSec });
+    } else if (mode === "reactive" && prev.mode === "once") {
+      byArgv.set(key, { label: prev.label, mode: "reactive", refreshSec: null });
+    }
+  }
+  return { commands: [...byArgv.values()], hasPolling };
+}
+
 function buildPageTools(getPage, config) {
-  const allowed = Array.isArray(config?.liveTools) ? new Set(config.liveTools) : null;
+  const entries = Array.isArray(config?.liveTools) ? config.liveTools : null;
+  const allowed = entries ? new Set(entries.filter((e) => typeof e === "string")) : null;
+
+  async function runCommand(run, timeoutSec) {
+    if (!Array.isArray(run) || run.length === 0 || !run.every((a) => typeof a === "string")) {
+      throw new Error('command needs run: ["program", "arg", ...]');
+    }
+    const p = getPage();
+    if (!p?.cwd) throw new Error("No working directory for this terminal");
+    const label = run.join(" ");
+    const sec = Number(timeoutSec);
+    const timeout = Number.isFinite(sec) && sec > 0 ? Math.min(120, Math.max(1, sec)) * 1000 : COMMAND_TIMEOUT_MS;
+    const res = await exec(run[0], run.slice(1), { cwd: p.cwd, on: p.machine ?? null, timeout });
+    if (res.code !== 0) throw new Error(res.stderr?.trim() || `${label} exited with ${res.code}`);
+    const text = String(res.stdout ?? "");
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { text: text.trimEnd(), lines: text.split("\n").filter((l) => l.length > 0) };
+    }
+  }
+
+  const commands = Object.create(null);
+  for (const [name, spec] of configuredCommands(config)) {
+    commands[name] = () => runCommand(spec.run, spec.timeout);
+  }
+
   const all = {
     async git_status() {
       const p = getPage();
@@ -323,6 +441,9 @@ function buildPageTools(getPage, config) {
   for (const [name, fn] of Object.entries(all)) {
     if (!allowed || allowed.has(name)) out[name] = fn;
   }
+  Object.assign(out, commands);
+  // Off unless config.json loaded: a config that failed to load must not grant permission.
+  if (config && config.agentCommands !== false) out.command = (args) => runCommand(args?.run, args?.timeout);
   return out;
 }
 
@@ -346,6 +467,7 @@ class DashboardCoordinator {
     this.pages = new Map();
     // pageId -> { runtime, unsubscribe, source, close }
     this.runtimes = new Map();
+    this.shownBy = new Map(); // open view -> the pageId it shows
     // terminal -> created_ms cache (evicted when terminal leaves liveTerms)
     this.createdMsCache = new Map();
     // machine -> resolved remote pages root ("~/.config/herdr-app/data/pages")
@@ -387,7 +509,9 @@ class DashboardCoordinator {
     if (!raw) return;
     try {
       this.rebuildLibrary(JSON.parse(raw));
-    } catch {}
+    } catch (e) {
+      console.warn(`openui-dashboard: config.json not loaded, agent commands off: ${e?.message ?? e}`);
+    }
   }
 
   pagesRoot() {
@@ -487,6 +611,48 @@ class DashboardCoordinator {
     }
   }
 
+  // Which page each open view shows (view -> pageId). Live query runtimes mount
+  // and run only while an open page view (tab, split pane, or floating window
+  // selecting that page) is mounted and the page is not ended — never from the
+  // sidebar alone. Herdr keeps background tabs mounted and does not expose
+  // per-tab visibility to mods, so a mounted background tab still counts as
+  // open; hiding the Herdr window pauses repeating intervals.
+  showPage(view, pageId, { immediate = false } = {}) {
+    const prev = this.shownBy.get(view) ?? null;
+    if (prev === pageId) return;
+    if (pageId) this.shownBy.set(view, pageId);
+    else this.shownBy.delete(view);
+    const reconcile = () => {
+      if (prev && !this.isPageShown(prev)) {
+        this.disposeRuntime(prev);
+      }
+      if (pageId && this.isPageShown(pageId)) {
+        const p = this.pages.get(pageId);
+        if (p) this.ensurePageRuntime(pageId, p.source, p.parsed, p.ended);
+      }
+    };
+    if (immediate) reconcile();
+    else queueMicrotask(reconcile);
+  }
+
+  isPageShown(pageId) {
+    for (const id of this.shownBy.values()) if (id === pageId) return true;
+    return false;
+  }
+
+  // Pages whose user paused their live queries, kept in herdr's shared store so a
+  // pause survives closing the tab and restarting herdr. Opening the page still
+  // runs each query once; only the repeats stop.
+  isQueryPaused(pageId) {
+    const ids = shared(PAUSED_KEY);
+    return Array.isArray(ids) && ids.includes(pageId);
+  }
+
+  setQueryPaused(pageId, paused) {
+    const ids = (Array.isArray(shared(PAUSED_KEY)) ? shared(PAUSED_KEY) : []).filter((id) => id !== pageId);
+    setShared(PAUSED_KEY, paused ? [...ids, pageId] : ids);
+  }
+
   disposeRuntime(pageId) {
     const rt = this.runtimes.get(pageId);
     if (!rt) return;
@@ -494,11 +660,20 @@ class DashboardCoordinator {
     try {
       rt.close();
     } catch {}
+    // Keep evaluatedRoot for sidebar previews, but clear loading state since no
+    // query can finish once the runtime is gone.
+    const p = this.pages.get(pageId);
+    if (p && p.isQueryLoading) {
+      p.isQueryLoading = false;
+      this.notifyAll();
+    }
   }
 
   ensurePageRuntime(pageId, source, parsed, isEnded) {
     const hasQueries = (parsed?.queryStatements?.length ?? 0) > 0;
-    if (!hasQueries || isEnded || !this.ownerCx) {
+    // A pause belongs to this agent's run: a later agent in the same terminal starts unpaused.
+    if (isEnded && this.isQueryPaused(pageId)) this.setQueryPaused(pageId, false);
+    if (!hasQueries || isEnded || !this.ownerCx || !this.isPageShown(pageId)) {
       this.disposeRuntime(pageId);
       return;
     }
@@ -516,8 +691,8 @@ class DashboardCoordinator {
       setInterval: (cb, ms) => {
         const clamped = Math.max(MIN_REFRESH_MS, Number(ms) || MIN_REFRESH_MS);
         return ownerCx.timer.every(clamped, () => {
-          // Pause live refresh while the window is hidden
-          if (herdrWindow()?.visible === false) return;
+          // Pause live refresh while the window is hidden or the user paused this page
+          if (herdrWindow()?.visible === false || this.isQueryPaused(pageId) || !this.isPageShown(pageId)) return;
           cb();
         });
       },
@@ -537,11 +712,13 @@ class DashboardCoordinator {
     let closed = false;
     let queued = false;
     let curSource = source;
+    let liveCommands = { commands: [], hasPolling: false };
 
     const applyTree = (out) => {
       const tree = out?.tree ?? out;
       const p = this.pages.get(pageId);
       if (!p || !tree) return;
+      liveCommands = describePageCommands(p.parsed?.queryStatements, out?.view, this.config, rtUi.evaluate);
       if (tree.root) {
         p.evaluatedRoot = tree.root;
         p.analysis = analyzeControls(tree.root, p.source);
@@ -572,6 +749,9 @@ class DashboardCoordinator {
 
     this.runtimes.set(pageId, {
       source: curSource,
+      get liveCommands() {
+        return liveCommands;
+      },
       rerender(nextSource) {
         curSource = nextSource;
         const tree = runtime.render(curSource, false);
@@ -899,6 +1079,7 @@ class DashboardCoordinator {
         await io.writeText(`${dir}/meta.json`, JSON.stringify(meta, null, 2));
         await io.rename(dir, `${baseRoot}/${archivedDir}`);
         this.disposeRuntime(pageId);
+        if (this.isQueryPaused(pageId)) this.setQueryPaused(pageId, false);
         this.pages.delete(pageId);
         this.remoteFingerprints.delete(pageId);
         return true;

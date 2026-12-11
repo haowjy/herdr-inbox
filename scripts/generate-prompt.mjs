@@ -83,31 +83,53 @@ const ui = { ...lc, z };
 const { components, componentGroups, coreComponents } =
   createOpenUIHerdrLibrary(ui, config);
 
-const enabledTools = Array.isArray(config.liveTools)
-  ? config.liveTools.filter((t) => Boolean(TOOL_ROWS[t]))
-  : Object.keys(TOOL_ROWS);
+const liveEntries = Array.isArray(config.liveTools) ? config.liveTools : Object.keys(TOOL_ROWS);
+const builtinTools = liveEntries.filter((t) => typeof t === "string" && TOOL_ROWS[t]);
+const configCommands = liveEntries.filter((t) => t && typeof t === "object" && typeof t.name === "string");
+const agentCommands = config.agentCommands !== false;
+const commandRow = (name, run) =>
+  `| \`${name}\` | \`{}\` | output of \`${run.join(" ")}\`: JSON when it parses, else \`{ text, lines }\` |`;
 
 const extraReferences =
-  enabledTools.length > 0
+  builtinTools.length + configCommands.length > 0 || agentCommands
     ? [
         {
           file: "live-tools.md",
           title: "Live Query Tools",
-          summary: `Read when the page should auto-refresh live repo or workspace data (${enabledTools.join(", ")}) via Query(...)`,
+          summary: `Read when the page should auto-refresh live data via Query(...): ${[
+            ...builtinTools,
+            ...configCommands.map((c) => c.name),
+            ...(agentCommands ? ["command (your own command)"] : []),
+          ].join(", ")}`,
           markdown: [
             "# OpenUI Lang Reference — Live Query Tools",
             "",
-            "Interval is in seconds (clamped `>= 5s`; paused when hidden; off when ended).",
+            "Interval is in seconds (clamped `>= 5s`; paused while herdr's window is hidden; off when ended). Every tool runs in your terminal's working directory, on your machine.",
             "",
             "| Tool | Args | Returns |",
             "|---|---|---|",
-            ...enabledTools.map((t) => TOOL_ROWS[t]),
+            ...builtinTools.map((t) => TOOL_ROWS[t]),
+            ...configCommands.map((c) => commandRow(c.name, c.run ?? [])),
+            ...(agentCommands
+              ? [
+                  "| `command` | `{ run: [\"program\", \"arg\", ...], timeout?: seconds }` | its stdout: JSON when it parses, else `{ text, lines }`. A failing exit shows as a query error. |",
+                ]
+              : []),
             "",
             "```",
             `diff = Query("git_diff_stat", {}, { files: [] }, 5)`,
             `tbl = Table([Col("File", diff.files.file), Col("+", diff.files.added, "number"), Col("-", diff.files.removed, "number")])`,
+            ...(agentCommands
+              ? [`log = Query("command", { run: ["git", "log", "--oneline", "-5"] }, { text: "" }, 30)`, `recent = TextContent(log.text)`]
+              : []),
             "```",
             "",
+            ...(agentCommands
+              ? [
+                  "Your command runs while the user has your page open (in a tab, window or split), again every interval, until you end or patch the Query away (without an interval it runs once). The page header names it. Keep it read-only and quick: no installs, writes, network loops or anything that needs input.",
+                  "",
+                ]
+              : []),
           ].join("\n"),
         },
       ]

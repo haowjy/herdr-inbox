@@ -119,5 +119,6 @@
     "git_status",
     "git_diff_stat",
     "agents"
-  ]
+  ],
+  "agentCommands": true
 }

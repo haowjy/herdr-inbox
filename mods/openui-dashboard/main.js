@@ -596,10 +596,18 @@ export default class OpenUIDashboard extends View {
     this.focusHandles.clear();
     this.pendingFocus.clear();
     this.dockScroll.release();
+    coordinator.showPage(this, null, { immediate: true });
     coordinator.unsubscribe(this.cx);
   }
 
   render(cx) {
+    this.shownPage = null; // set by renderPageView
+    const el = this.renderMode(cx);
+    if (!checking()) coordinator.showPage(this, this.shownPage);
+    return el;
+  }
+
+  renderMode(cx) {
     this.renderCx = cx;
     const p = props() ?? {};
     const mode = p.mode ?? (p.page ? "page" : "window");
@@ -1366,6 +1374,7 @@ export default class OpenUIDashboard extends View {
   }
 
   renderPageView(pageId, viewOpts = {}) {
+    this.shownPage = pageId ?? null;
     const t = theme();
     const page = pageId ? coordinator.pages.get(pageId) : null;
     const isSplit = Boolean(viewOpts.split);
@@ -1525,6 +1534,54 @@ export default class OpenUIDashboard extends View {
           .items_center()
           .gap(8)
           .flex_none()
+          // Commands defined by this page's current Query statements: named here
+          // so nothing runs unseen (hover lists each command and its schedule);
+          // clicking pauses or resumes page polling when any query repeats.
+          .when(
+            !page.ended && (coordinator.runtimes.get(page.pageId)?.liveCommands?.commands?.length ?? 0) > 0,
+            (el) => {
+              const info = coordinator.runtimes.get(page.pageId).liveCommands;
+              const cmds = info.commands;
+              const hasPolling = Boolean(info.hasPolling);
+              const paused = hasPolling && coordinator.isQueryPaused(page.pageId);
+              const color = !hasPolling || paused ? t.muted : t.working;
+              const detail = cmds
+                .map((c) =>
+                  c.mode === "repeat"
+                    ? `${c.label} (every ${c.refreshSec}s)`
+                    : c.mode === "reactive"
+                    ? `${c.label} (when inputs change)`
+                    : `${c.label} (once)`
+                )
+                .join(" · ");
+              const tip = hasPolling
+                ? `${paused ? "Paused; click to resume" : "Click to pause"}. Runs: ${detail}`
+                : `Runs: ${detail}`;
+              let pill = div()
+                .id(`live-cmds-${page.pageId}`)
+                .px(6)
+                .h(18)
+                .flex()
+                .items_center()
+                .gap(4)
+                .rounded(RADIUS.sm)
+                .bg(!hasPolling || paused ? t.hover : t.working + "1f")
+                .text_size(TYPE.xs)
+                .text_color(color)
+                .tooltip(tip)
+                .max_w(240);
+              if (hasPolling) {
+                pill = pill
+                  .cursor_pointer()
+                  .hover((s) => s.opacity(0.8))
+                  .on_click(() => coordinator.setQueryPaused(page.pageId, !paused))
+                  .child(modIcon(paused ? "play" : "pause", 10, color));
+              }
+              return el.child(
+                pill.child(div().min_w(0).truncate().child(cmds.length === 1 ? cmds[0].label : `${cmds.length} commands`))
+              );
+            }
+          )
           .child(
             div()
               .text_size(TYPE.xs)

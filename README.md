@@ -42,7 +42,7 @@ mars add haowjy/openui-dashboard
    herdr-app check ~/.config/herdr-app/mods/openui-dashboard
    ```
 2. Open it from Herdr's command palette (`Ctrl+Shift+P` → **"Dashboards: open this space's pages"**) on the default `main` layout, or apply [patches/herdr-file-viewer/README.md](patches/herdr-file-viewer/README.md) for `dock-main`.
-3. *(Optional)* Edit `~/.config/herdr-app/mods/openui-dashboard/config.json` to change `coreComponents` (loaded up front in `PROMPT.md`), `groups` (each `{ name, summary, components }` becomes `openui/reference/<name>.md`), or `liveTools`, then regenerate:
+3. *(Optional)* Edit `~/.config/herdr-app/mods/openui-dashboard/config.json` to change `coreComponents` (loaded up front in `PROMPT.md`), `groups` (each `{ name, summary, components }` becomes `openui/reference/<name>.md`), `liveTools` (built-in `git_status`, `git_diff_stat`, `agents`, or your own `{ "name": "tests", "run": ["npm", "test", "--json"] }`), or `agentCommands` (`false` stops pages from running commands their agent wrote with `Query("command", { run: [...] })`), then regenerate:
    ```sh
    npm run prompt -- --mod-dir ~/.config/herdr-app/mods/openui-dashboard
    ```
