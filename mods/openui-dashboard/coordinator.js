@@ -35,13 +35,16 @@ const HIGHLIGHT_MS = 2500;
 const MIN_REFRESH_MS = 5000;
 const MAX_ENDED_PER_SPACE = 20;
 const IMAGE_LOAD_STALE_MS = 30 * 1000;
+const IMAGE_RETRY_BASE_MS = 2000;
+const IMAGE_RETRY_MAX_MS = 60 * 1000;
+const IMAGE_RETRY_AUTO_MAX = 5;
 const IMAGE_READ_SCRIPT =
   'n=$(wc -c < "$1") || exit 1; ' +
   'if [ "$n" -gt 6000000 ]; then echo "image too large: $n bytes" >&2; exit 3; fi; ' +
   'base64 < "$1"';
 const IMAGE_FETCH_SCRIPT =
   'tmp=$(mktemp) || exit 1; trap \'rm -f "$tmp"\' EXIT; ' +
-  'curl -fsSL --max-time 15 --max-filesize 6000000 -o "$tmp" -- "$1" || exit 2; ' +
+  'curl -fsSLg --proto =http,https --proto-redir =http,https --max-time 15 --max-filesize 6000000 -o "$tmp" -- "$1" || exit 2; ' +
   'n=$(wc -c < "$tmp") || exit 1; ' +
   'if [ "$n" -eq 0 ] || [ "$n" -gt 6000000 ]; then echo "image too large or empty: $n bytes" >&2; exit 3; fi; ' +
   'base64 < "$tmp"';
@@ -1728,8 +1731,11 @@ class DashboardCoordinator {
       const key = `url:${machine ?? "local"}:${trimmed}`;
       const entry = this.imageCache.get(key);
       if (entry?.rel) return entry.rel;
-      const loading = entry?.loadingSince && Date.now() - entry.loadingSince < IMAGE_LOAD_STALE_MS;
-      if (entry?.stamp !== stamp && !loading) {
+      const now = Date.now();
+      const loading = entry?.loadingSince && now - entry.loadingSince < IMAGE_LOAD_STALE_MS;
+      const retryDue = entry?.retryAt != null && now >= entry.retryAt;
+      const stampChanged = entry?.stamp !== stamp && entry?.failedStamp !== stamp;
+      if (!loading && (stampChanged || retryDue)) {
         const runner = liveCx || this.ownerCx;
         if (runner && !checking()) this.cacheImage(runner, key, trimmed, machine, stamp, { isRemote: true });
       }
@@ -1755,8 +1761,11 @@ class DashboardCoordinator {
     // one file would otherwise retake it on every render.
     const key = `${page?.pageId ?? ""}:${machine ?? "local"}:${path}`;
     const entry = this.imageCache.get(key);
-    const loading = entry?.loadingSince && Date.now() - entry.loadingSince < IMAGE_LOAD_STALE_MS;
-    if (entry?.stamp !== stamp && !loading) {
+    const now = Date.now();
+    const loading = entry?.loadingSince && now - entry.loadingSince < IMAGE_LOAD_STALE_MS;
+    const retryDue = !entry?.rel && entry?.retryAt != null && now >= entry.retryAt;
+    const stampChanged = entry?.stamp !== stamp && entry?.failedStamp !== stamp;
+    if (!loading && (stampChanged || retryDue)) {
       const runner = liveCx || this.ownerCx;
       if (runner && !checking()) this.cacheImage(runner, key, path, machine, stamp);
     }
@@ -1772,8 +1781,8 @@ class DashboardCoordinator {
     const fallbackExt = cleanPath.match(/\.([A-Za-z0-9]{1,5})$/)?.[1].toLowerCase() ?? "png";
     const safeMachine = machine ? machine.replace(/[^A-Za-z0-9_-]/g, "_") : "local";
 
-    runner.spawn(async () => {
-      let next = { rel: prev?.rel ?? null, stamp };
+    runner.spawn(async (taskCx) => {
+      let next = null;
       try {
         // stdout is capped at 8 MiB; refuse files whose base64 wouldn't fit.
         const script = isRemote ? IMAGE_FETCH_SCRIPT : IMAGE_READ_SCRIPT;
@@ -1802,8 +1811,28 @@ class DashboardCoordinator {
           next = { rel, stamp };
         }
       } catch {}
+      if (!next) {
+        const failures = (prev?.failures ?? 0) + 1;
+        const delay = Math.min(IMAGE_RETRY_MAX_MS, IMAGE_RETRY_BASE_MS * Math.pow(2, failures - 1));
+        next = {
+          rel: prev?.rel ?? null,
+          stamp: prev?.rel ? prev.stamp : null,
+          failedStamp: stamp,
+          failures,
+          retryAt: Date.now() + delay,
+        };
+      }
       this.imageCache.set(key, next);
       this.notifyAll();
+      if (isRemote && !next.rel && next.failures <= IMAGE_RETRY_AUTO_MAX && typeof taskCx?.sleep === "function") {
+        const scheduledRetryAt = next.retryAt;
+        const retryDelay = Math.max(0, scheduledRetryAt - Date.now());
+        await taskCx.sleep(retryDelay);
+        const cur = this.imageCache.get(key);
+        if (cur && !cur.rel && cur.retryAt === scheduledRetryAt && !cur.loadingSince) {
+          this.notifyAll();
+        }
+      }
     });
   }
 
