@@ -133,6 +133,123 @@ function buildCalendarWeeks(year, month1) {
   return weeks;
 }
 
+function renderCalendarGrid({
+  idPrefix,
+  weeks,
+  t,
+  onSelect,
+  selectedFrom = null,
+  selectedTo = null,
+  isRange = false,
+  todayIso = null,
+  focusIso = null,
+  cellW = null,
+  cellH = 30,
+  weekdayH = null,
+  weekdayTextSize = TYPE.xs,
+  cellGap = 0,
+  radius = RADIUS.md,
+}) {
+  const sizeCell = (el, h) => (cellW != null ? el.w(cellW).h(h) : el.flex_1().h(h));
+  const headerRow = div()
+    .w_full()
+    .flex()
+    .flex_row()
+    .when(cellGap > 0, (el) => el.gap(cellGap))
+    .children(
+      WEEKDAYS.map((wd) => {
+        let cell = div()
+          .flex()
+          .items_center()
+          .justify_center()
+          .text_size(weekdayTextSize)
+          .text_color(t.muted)
+          .child(wd);
+        cell = cellW != null ? cell.w(cellW) : cell.flex_1();
+        if (weekdayH != null) cell = cell.h(weekdayH);
+        return cell;
+      })
+    );
+
+  const gridBody = div()
+    .w_full()
+    .flex()
+    .flex_col()
+    .gap(2)
+    .children(
+      weeks.map((week, wi) =>
+        div()
+          .w_full()
+          .flex()
+          .flex_row()
+          .when(cellGap > 0, (el) => el.gap(cellGap))
+          .children(
+            week.map((cell, di) => {
+              if (!cell?.inMonth || !cell?.iso) {
+                return sizeCell(div(), cellH);
+              }
+              const isToday = Boolean(todayIso && cell.iso === todayIso);
+              const isStart = Boolean(selectedFrom && selectedFrom === cell.iso);
+              const isEnd = Boolean(selectedTo && selectedTo === cell.iso);
+              const isSingleEndpoint = isStart && (!selectedTo || selectedFrom === selectedTo);
+              const isEndpoint = isStart || isEnd;
+              const isFocusedDay = Boolean(focusIso && cell.iso === focusIso);
+              const isInRange = Boolean(
+                isRange &&
+                  selectedFrom &&
+                  selectedTo &&
+                  cell.iso > selectedFrom &&
+                  cell.iso < selectedTo
+              );
+
+              let dayBtn = sizeCell(BaseButton.new(`${idPrefix}-${wi}-${di}`), cellH)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(TYPE.xs)
+                .cursor_pointer()
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click(() => onSelect(cell.iso))
+                .child(String(cell.day));
+
+              if (isEndpoint) {
+                dayBtn = dayBtn
+                  .bg(t.accent)
+                  .text_color(t.accent_foreground)
+                  .font_semibold()
+                  .hover((s) => s.opacity(0.9));
+                if (isSingleEndpoint || !isRange) {
+                  dayBtn = dayBtn.rounded(radius);
+                } else if (isStart) {
+                  dayBtn = dayBtn.rounded_l(radius);
+                } else {
+                  dayBtn = dayBtn.rounded_r(radius);
+                }
+              } else if (isInRange) {
+                dayBtn = dayBtn
+                  .bg(t.accent + "26")
+                  .text_color(t.foreground)
+                  .hover((s) => s.bg(t.accent + "38"));
+              } else {
+                dayBtn = dayBtn
+                  .rounded(radius)
+                  .when(isToday, (b) => b.bg(t.raised).font_semibold())
+                  .text_color(t.foreground)
+                  .hover((s) => s.bg(t.hover));
+              }
+
+              if (isFocusedDay && !isEndpoint) {
+                dayBtn = dayBtn.border_1().border_color(t.accent);
+              }
+              return dayBtn;
+            })
+          )
+      )
+    );
+
+  return div().w_full().flex().flex_col().gap(2).child(headerRow).child(gridBody);
+}
+
 function formatCompactNumber(num) {
   if (num == null || !Number.isFinite(num)) return "";
   if (Math.abs(num) >= 1000) {
@@ -1017,51 +1134,20 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                           )
                       )
                       .child(
-                        div()
-                          .flex()
-                          .flex_row()
-                          .children(
-                            WEEKDAYS.map((wd) =>
-                              div()
-                                .flex_1()
-                                .text_center()
-                                .text_size(COMPACT_TYPE.xs)
-                                .text_color(t.muted)
-                                .child(wd)
-                            )
-                          )
-                      )
-                      .children(
-                        weeks.map((week, wi) =>
-                          div()
-                            .flex()
-                            .flex_row()
-                            .gap(2)
-                            .children(
-                              week.map((day, di) => {
-                                if (!day) return div().flex_1().h(26);
-                                const isSel = curParsed?.iso === day.iso;
-                                return BaseButton.new(`${keyId}-etd-${rIdx}-${cIdx}-${wi}-${di}`)
-                                  .flex_1()
-                                  .h(26)
-                                  .rounded(RADIUS.sm)
-                                  .flex()
-                                  .items_center()
-                                  .justify_center()
-                                  .bg(isSel ? t.accent : popoverBg)
-                                  .text_size(TYPE.xs)
-                                  .text_color(isSel ? t.solid_foreground : t.foreground)
-                                  .cursor_pointer()
-                                  .hover((s) => s.bg(isSel ? t.accent : t.hover))
-                                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                                  .on_click(() => {
-                                    setFormField(ctrlKey, fieldKey, day.iso);
-                                    setUiState(cellOpenKey, false);
-                                  })
-                                  .child(String(day.day));
-                              })
-                            )
-                        )
+                        renderCalendarGrid({
+                          idPrefix: `${keyId}-etd-${rIdx}-${cIdx}`,
+                          weeks,
+                          t,
+                          selectedFrom: curParsed?.iso ?? null,
+                          cellH: 26,
+                          weekdayTextSize: COMPACT_TYPE.xs,
+                          cellGap: 2,
+                          radius: RADIUS.sm,
+                          onSelect: (iso) => {
+                            setFormField(ctrlKey, fieldKey, iso);
+                            setUiState(cellOpenKey, false);
+                          },
+                        })
                       );
 
                     return wrapCell(
@@ -2477,103 +2563,24 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           )
         )
         .when(!openSubMenu, (el) =>
-          el
-            .child(
-              div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .children(
-                  WEEKDAYS.map((wd) =>
-                    div()
-                      .w(34)
-                      .h(24)
-                      .flex()
-                      .items_center()
-                      .justify_center()
-                      .text_size(TYPE.xs)
-                      .text_color(t.muted)
-                      .child(wd)
-                  )
-                )
-            )
-            .child(
-              div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(2)
-                .children(
-                  weeks.map((week, wi) =>
-                    div()
-                      .w_full()
-                      .flex()
-                      .flex_row()
-                      .children(
-                        week.map((cell, di) => {
-                          if (!cell.inMonth || !cell.iso) {
-                            return div().w(34).h(30);
-                          }
-                          const isToday = cell.iso === todayIso;
-                          const isStart = parsedRange.from === cell.iso;
-                          const isEnd = parsedRange.to === cell.iso;
-                          const isSingleEndpoint = isStart && (!parsedRange.to || parsedRange.from === parsedRange.to);
-                          const isEndpoint = isStart || isEnd;
-                          const isFocusedDay = cell.iso === focusIso;
-                          const isInRange = Boolean(
-                            isRange &&
-                              parsedRange.from &&
-                              parsedRange.to &&
-                              cell.iso > parsedRange.from &&
-                              cell.iso < parsedRange.to
-                          );
-
-                          let dayBtn = BaseButton.new(`${keyId}-dp-d-${wi}-${di}`)
-                            .w(34)
-                            .h(30)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(TYPE.xs)
-                            .cursor_pointer()
-                            .on_click(() => selectDay(cell.iso))
-                            .child(String(cell.day));
-
-                          if (isEndpoint) {
-                            dayBtn = dayBtn
-                              .bg(t.accent)
-                              .text_color(t.accent_foreground)
-                              .font_semibold()
-                              .hover((s) => s.opacity(0.9));
-                            if (isSingleEndpoint || !isRange) {
-                              dayBtn = dayBtn.rounded(RADIUS.md);
-                            } else if (isStart) {
-                              dayBtn = dayBtn.rounded_l(RADIUS.md);
-                            } else {
-                              dayBtn = dayBtn.rounded_r(RADIUS.md);
-                            }
-                          } else if (isInRange) {
-                            dayBtn = dayBtn
-                              .bg(t.accent + "26")
-                              .text_color(t.foreground)
-                              .hover((s) => s.bg(t.accent + "38"));
-                          } else {
-                            dayBtn = dayBtn
-                              .rounded(RADIUS.md)
-                              .when(isToday, (b) => b.bg(t.raised).font_semibold())
-                              .text_color(t.foreground)
-                              .hover((s) => s.bg(t.hover));
-                          }
-
-                          if (isFocusedDay && !isEndpoint) {
-                            dayBtn = dayBtn.border_1().border_color(t.accent);
-                          }
-                          return dayBtn;
-                        })
-                      )
-                  )
-                )
-            )
+          el.child(
+            renderCalendarGrid({
+              idPrefix: `${keyId}-dp-d`,
+              weeks,
+              t,
+              selectedFrom: parsedRange.from,
+              selectedTo: parsedRange.to,
+              isRange,
+              todayIso,
+              focusIso,
+              cellW: 34,
+              cellH: 30,
+              weekdayH: 24,
+              weekdayTextSize: TYPE.xs,
+              radius: RADIUS.md,
+              onSelect: selectDay,
+            })
+          )
         );
 
       return div()
