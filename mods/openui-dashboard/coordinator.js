@@ -1250,8 +1250,8 @@ class DashboardCoordinator {
     const optionLabel = meta?.options.get(String(value)) ?? String(value);
     page.staged.set(control.key, {
       control,
-      label: meta?.question || optionLabel,
-      pick: meta?.question ? optionLabel : "",
+      label: control.question || optionLabel,
+      pick: control.question ? optionLabel : "",
       message: `${meta?.name || meta?.question || "answer"}: ${value}`,
     });
     page.lastSendError = null;
@@ -1359,7 +1359,15 @@ class DashboardCoordinator {
     if (existing && existing.message === message) {
       page.staged.delete(controlKey);
     } else {
-      page.staged.set(controlKey, { control, label, message });
+      // Labeled by the question it answers when the page shows one, with the
+      // picked option beside it in the composer's answers dock.
+      const question = control.question ?? "";
+      page.staged.set(controlKey, {
+        control,
+        label: question || label,
+        pick: question ? label : "",
+        message,
+      });
     }
     page.lastSendError = null;
     this.notifyAll();

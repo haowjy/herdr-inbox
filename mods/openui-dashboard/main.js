@@ -1,5 +1,5 @@
 import { View, div, image, svg } from "gpui-kit";
-import { InputState, TextView, Textarea, TextareaState } from "gpui-base";
+import { InputState, ScrollHandle, TextView, Textarea, TextareaState } from "gpui-base";
 import { appHome, checking, closeOverlay, focused, layout, openOverlay, props, run, spaces, theme } from "herdr";
 import { coordinator } from "./coordinator.js";
 import { formatDuration, parentPageId, parseDashboardLink } from "./core.js";
@@ -156,8 +156,11 @@ function openImageLightbox(src, alt) {
 // The note box and each answer's details box swap in the same composer slot,
 // so they share a size: switching between them must not move the composer.
 const COMPOSER_ROWS = { min: 2, max: 6 };
-// The open answers dock shows six rows, then scrolls.
-const DOCK_LIST_MAX_H = 6 * 29;
+// The open answers dock shows six rows, then scrolls. Its list gets an exact
+// height: overflow_y_scrollbar wraps the list, so a max_h never limits the
+// part that scrolls.
+const DOCK_ROWS = 6;
+const DOCK_ROW_H = 29; // 28 px row + 1 px gap
 
 // Floating windows this mod opens, by render mode: their window key and sizes.
 const WINDOWS = {
@@ -201,6 +204,7 @@ export default class OpenUIDashboard extends View {
     // What the composer writes to, per page: a staged answer's key, or absent for the general note.
     this.composerTarget = new Map();
     this.dockOpen = new Map(); // pageId -> whether the answers dock is open
+    this.dockScroll = ScrollHandle.new(); // the open dock's list, to reveal the selected row
     this.pendingFocus = new Set();
     this.focusFlushScheduled = false;
     this.seenFocusIds = null;
@@ -395,6 +399,7 @@ export default class OpenUIDashboard extends View {
   targetComposer(pageId, ctrlKey, { focus = true } = {}) {
     if (ctrlKey) this.composerTarget.set(pageId, ctrlKey);
     else this.composerTarget.delete(pageId);
+    this.revealDockRow(pageId);
     if (!focus) {
       this.getViewDetailsState(pageId, ctrlKey, true);
       this.cx?.notify();
@@ -405,6 +410,17 @@ export default class OpenUIDashboard extends View {
       : this.textStates.get(`composer::${pageId}`)?.state;
     state?.focus();
     this.cx?.notify();
+  }
+
+  // Scrolls the open answers dock to the row the composer writes to (the
+  // Note row is last). The request runs after the next layout.
+  revealDockRow(pageId) {
+    const page = coordinator.pages.get(pageId);
+    if (!page || !this.dockOpen.get(pageId)) return;
+    const keys = coordinator.stagedInPageOrder(page).map(([k]) => k);
+    const target = this.composerTarget.get(pageId);
+    const idx = target ? keys.indexOf(target) : keys.length;
+    this.dockScroll.scroll_to_item(idx < 0 ? keys.length : idx);
   }
 
   // One details box per staged answer; the composer shows the selected one. Created
@@ -457,6 +473,7 @@ export default class OpenUIDashboard extends View {
     this.textStates.clear();
     this.focusHandles.clear();
     this.pendingFocus.clear();
+    this.dockScroll.release();
     coordinator.unsubscribe(this.cx);
   }
 
@@ -1542,7 +1559,11 @@ export default class OpenUIDashboard extends View {
                 .gap(8)
                 .cursor_pointer()
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click(() => { this.dockOpen.set(page.pageId, !dockOpen); this.cx?.notify(); })
+                .on_click(() => {
+                  this.dockOpen.set(page.pageId, !dockOpen);
+                  this.revealDockRow(page.pageId);
+                  this.cx?.notify();
+                })
                 .child(modIcon(dockOpen ? "chevron-down" : "chevron-right", 12, t.muted))
                 .child(div().size(6).flex_none().rounded_full().bg(t.accent))
                 .child(div().text_size(TYPE.xs).text_color(t.foreground).child(totalQuestions > 0 ? `${stagedCount} of ${totalQuestions} answered` : `${stagedCount} answered`))
@@ -1550,7 +1571,7 @@ export default class OpenUIDashboard extends View {
             )
             .when(dockOpen, (el) =>
               el.child(
-                div().id(`dock-list-${page.pageId}`).px(4).max_h(DOCK_LIST_MAX_H).overflow_y_scrollbar().flex().flex_col().gap(1)
+                div().id(`dock-list-${page.pageId}`).track_scroll(this.dockScroll).px(4).h(Math.min(stagedEntries.length + 1, DOCK_ROWS) * DOCK_ROW_H).overflow_y_scrollbar().flex().flex_col().gap(1)
                   .children(stagedEntries.map(([ctrlKey, item], idx) => {
                     return dockRow(`dock-row-${page.pageId}-${idx}`, String(item.label || "").split("\n")[0], item.pick ?? "", target === ctrlKey,
                       Boolean(String(page.details.get(ctrlKey) ?? "").trim()),

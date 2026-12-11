@@ -272,7 +272,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     const stmt = node.statementId || enclosingStmt;
 
     if (node.typeName === "RadioGroup") {
-      const ctrl = { ...nextKey(stmt), kind: "choice" };
+      const ctrl = { ...nextKey(stmt), kind: "choice", question: question || String(node.props?.name ?? "") };
       controls.push(ctrl);
       nodeToControlKey.set(node, ctrl.key);
       if (annotate) node._ctrlKey = ctrl.key;
@@ -286,6 +286,15 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
       return;
     }
 
+    // Buttons in a Card answer the card's heading.
+    if (node.typeName === "Card") {
+      const kids = Array.isArray(node.props?.children) ? node.props.children : [];
+      const header = kids.find((k) => k?.typeName === "CardHeader");
+      const title = String(header?.props?.title ?? "").trim();
+      for (const k of kids) walk(k, stmt, insideButtons, title || question);
+      return;
+    }
+
     if (node.typeName === "FormControl") {
       walk(node.props?.input, stmt, insideButtons, String(node.props?.label ?? ""));
       return;
@@ -295,7 +304,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
       const btns = Array.isArray(node.props?.buttons) ? node.props.buttons : [];
       const interactive = btns.filter((b) => b && !isOpenUrlButton(b));
       if (interactive.length > 0) {
-        const ctrl = { ...nextKey(stmt), kind: "buttons" };
+        const ctrl = { ...nextKey(stmt), kind: "buttons", question };
         controls.push(ctrl);
         nodeToControlKey.set(node, ctrl.key);
         if (annotate) node._ctrlKey = ctrl.key;
@@ -309,7 +318,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
 
     if ((node.typeName === "Button" || node.typeName === "IconButton") && !insideButtons) {
       if (!isOpenUrlButton(node)) {
-        const ctrl = { ...nextKey(stmt), kind: "button" };
+        const ctrl = { ...nextKey(stmt), kind: "button", question };
         controls.push(ctrl);
         nodeToControlKey.set(node, ctrl.key);
         if (annotate) node._ctrlKey = ctrl.key;
@@ -353,7 +362,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     if (ACTION_BLOCK_TYPES.has(node.typeName)) {
       const act = node.props?.action;
       if (act && typeof act === "object" && !isOpenUrlAction(node)) {
-        const ctrl = { ...nextKey(stmt), kind: "action" };
+        const ctrl = { ...nextKey(stmt), kind: "action", question };
         controls.push(ctrl);
         nodeToControlKey.set(node, ctrl.key);
         if (annotate) node._ctrlKey = ctrl.key;
@@ -367,9 +376,9 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
     for (const val of Object.values(props)) {
       if (Array.isArray(val)) {
-        for (const item of val) walk(item, stmt, insideButtons);
+        for (const item of val) walk(item, stmt, insideButtons, question);
       } else if (val && typeof val === "object" && val.type === "element") {
-        walk(val, stmt, insideButtons);
+        walk(val, stmt, insideButtons, question);
       }
     }
   }
