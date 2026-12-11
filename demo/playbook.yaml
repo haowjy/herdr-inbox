@@ -156,6 +156,18 @@ segments:
       - wait: 0.6
       - snapshot: true
 
+  - id: 075-numbers
+    title: Token Savings
+    narration: "It's cheap, too. In one test, the page cost the agent about six thousand tokens. Raw HTML took thirty-one thousand."
+    min_duration: 7.0
+    actions:
+      - hide_cursor: true
+      - card:
+          title: "5x fewer tokens than raw HTML"
+          subtitle: "6,183 vs 31,217 output tokens  ·  55 s vs 4 min 10 s  ·  one 2-turn test, Claude Opus"
+      - wait: 1.0
+      - snapshot: true
+
   - id: 08-end-card
     title: End Card
     narration: "Open UI Dashboard. A page for every agent, in herdr or your browser."
