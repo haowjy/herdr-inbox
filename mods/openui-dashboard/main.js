@@ -153,6 +153,10 @@ function openImageLightbox(src, alt) {
   });
 }
 
+// The note box and each answer's details box swap in the same composer slot,
+// so they share a size: switching chips must not move the composer.
+const COMPOSER_ROWS = { min: 2, max: 6 };
+
 // Floating windows this mod opens, by render mode: their window key and sizes.
 const WINDOWS = {
   window: { key: "openui-dashboard", size: { w: 940, h: 640 }, min: { w: 540, h: 360 } },
@@ -275,9 +279,9 @@ export default class OpenUIDashboard extends View {
     const state = TextareaState.new({
       placeholder: "Add context, follow-up questions, or a note for this agent…",
       value: page?.composerNote ?? "",
-      rows: 2,
+      rows: COMPOSER_ROWS.min,
     });
-    state.set_auto_grow(2, 6);
+    state.set_auto_grow(COMPOSER_ROWS.min, COMPOSER_ROWS.max);
     state.set_soft_wrap(true);
     state.on("change", () => {
       coordinator.setComposerNote(pageId, state.value());
@@ -410,9 +414,9 @@ export default class OpenUIDashboard extends View {
       const state = TextareaState.new({
         placeholder: label ? `Details for “${label}”…` : "Details for this answer…",
         value: page?.details.get(ctrlKey) ?? "",
-        rows: 1,
+        rows: COMPOSER_ROWS.min,
       });
-      state.set_auto_grow(1, 4);
+      state.set_auto_grow(COMPOSER_ROWS.min, COMPOSER_ROWS.max);
       state.set_soft_wrap(true);
       state.on("change", () => coordinator.setAnswerDetails(pageId, ctrlKey, state.value()));
       this.textStates.set(key, { state, isDetails: true, pageId, ctrlKey });
