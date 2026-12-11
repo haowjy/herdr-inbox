@@ -52,21 +52,6 @@ function formatCompactNum(v) {
   return String(Number(n.toFixed(abs < 1 ? 2 : 1)));
 }
 
-function addCommas(numStr) {
-  const parts = String(numStr).split(".");
-  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return parts.join(".");
-}
-
-function formatTooltipNum(v) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return "0";
-  const abs = Math.abs(n);
-  if (abs >= 1e9) return formatCompactNum(n);
-  if (Number.isInteger(n)) return addCommas(String(n));
-  return addCommas(String(Number(n.toFixed(abs < 10 ? 2 : 1))));
-}
-
 // D3-style nice step inside a tight [lo, hi] domain so charts don't waste
 // plot area rounding the domain up to the next power-of-10 step.
 function computeTightTicks(rawMin, rawMax, targetCount = 6) {
@@ -284,19 +269,60 @@ function renderAxisCaption(xLabel, yLabel, t, compact) {
   return row;
 }
 
+function estimateLegendItemWidth(it) {
+  const labelChars = String(it.label ?? "").length;
+  const metaChars = it.meta != null ? String(it.meta).length : 0;
+  return 10 + 6 + labelChars * 6.8 + (metaChars > 0 ? 6 + metaChars * 6.8 : 0) + 8 + 12;
+}
+
 function renderInlineLegend(items, opts) {
-  const { t, compact, interactive, keyId, hiddenSet, onToggle, onHover } = opts;
+  const {
+    t,
+    compact,
+    interactive,
+    keyId,
+    stateBase,
+    getUiState,
+    setUiState,
+    focusable,
+    hiddenSet,
+    onToggle,
+    onHover,
+  } = opts;
   if (compact || items.length === 0) return null;
-  return div()
+
+  const LINE_BUDGET = 740;
+  const TOGGLE_BTN_W = 92;
+  const totalEstW = items.reduce((acc, it) => acc + estimateLegendItemWidth(it), 0);
+  const canCollapse = Boolean(stateBase && getUiState && setUiState && totalEstW > LINE_BUDGET && items.length > 3);
+  const expandKey = canCollapse ? `${stateBase}-leg-exp` : null;
+  const isExpanded = canCollapse && interactive ? Boolean(getUiState(expandKey, false)) : false;
+
+  let visibleCount = items.length;
+  if (canCollapse && !isExpanded) {
+    let used = 0;
+    visibleCount = 0;
+    for (const it of items) {
+      const w = estimateLegendItemWidth(it);
+      if (visibleCount > 0 && used + w > LINE_BUDGET - TOGGLE_BTN_W) break;
+      used += w;
+      visibleCount++;
+    }
+    if (visibleCount >= items.length) visibleCount = items.length;
+  }
+  const showToggle = canCollapse && (isExpanded || visibleCount < items.length);
+  const displayItems = showToggle && !isExpanded ? items.slice(0, visibleCount) : items;
+
+  const container = div()
     .w_full()
     .flex()
     .flex_row()
-    .flex_wrap()
+    .when(!showToggle || isExpanded, (el) => el.flex_wrap())
     .justify_center()
     .items_center()
     .gap(12)
     .children(
-      items.map((it, idx) => {
+      displayItems.map((it, idx) => {
         const isHidden = hiddenSet?.has(idx) ?? false;
         let row = div()
           .flex()
@@ -306,20 +332,21 @@ function renderInlineLegend(items, opts) {
           .px(4)
           .py(2)
           .rounded(RADIUS.sm)
-          .when(isHidden, (el) => el.opacity(0.4))
-          .child(div().w(8).h(8).flex_none().rounded(2).bg(it.color))
+          .when(isHidden, (el) => el.opacity(0.3))
+          .child(div().w(10).h(10).flex_none().rounded(2).bg(it.color))
           .child(
             div()
               .text_size(TYPE.xs)
-              .text_color(isHidden ? t.dim : t.foreground)
-              .when(isHidden, (el) => el.line_through())
-              .child(selectablePlain(`${keyId}-il-${idx}`, it.label, interactive && !onToggle, isHidden ? t.dim : t.foreground))
+              .text_color(t.foreground)
+              .whitespace_nowrap()
+              .child(selectablePlain(`${keyId}-il-${idx}`, it.label, interactive && !onToggle, t.foreground))
           );
         if (it.meta != null) {
           row = row.child(
             div()
               .text_size(TYPE.xs)
               .text_color(t.muted)
+              .whitespace_nowrap()
               .child(String(it.meta))
           );
         }
@@ -343,6 +370,44 @@ function renderInlineLegend(items, opts) {
         return row;
       })
     );
+
+  if (showToggle) {
+    const hiddenCount = items.length - visibleCount;
+    const toggleLabel = isExpanded ? "Show Less ▴" : `${hiddenCount} more ▾`;
+    const toggleFn = () => setUiState(expandKey, !isExpanded);
+    let btn = div()
+      .id(`${keyId}-leg-more`)
+      .flex_none()
+      .px(6)
+      .py(2)
+      .rounded(RADIUS.sm)
+      .border_1()
+      .border_color("#00000000")
+      .text_size(TYPE.xs)
+      .text_color(t.foreground)
+      .whitespace_nowrap()
+      .child(toggleLabel);
+    if (interactive) {
+      btn = btn
+        .map((el) => (focusable ? focusable(el, `${stateBase}-leg-more`) : el))
+        .cursor_pointer()
+        .hover((s) => s.bg(t.raised))
+        .focus((s) => s.border_color(t.accent))
+        .on_click((_e, cx) => {
+          cx?.stop_propagation?.();
+          toggleFn();
+        })
+        .on_key_down((e, cx) => {
+          if (e.key === "enter" || e.key === "space") {
+            toggleFn();
+            cx.stop_propagation();
+          }
+        });
+    }
+    container.child(btn);
+  }
+
+  return container;
 }
 
 function renderStackedLegend(items, opts) {
@@ -419,42 +484,46 @@ function renderChartTooltip(title, rows, opts) {
   // `x` (percent of the parent's width) puts the card beside the hovered
   // column or point, on whichever side has room, like Recharts' cursor-following
   // tooltip; without it the card sits in a top corner.
-  const { t, popoverBg, alignRight = false, x = null } = opts;
+  const { t, popoverBg, alignRight = false, x = null, top = 6 } = opts;
   let card = div()
     .absolute()
-    .top(6)
+    .top(top)
     .map((el) =>
       x == null
         ? alignRight
           ? el.right(8)
           : el.left(8)
         : x < 50
-        ? el.left(`${x}%`).ml(12)
-        : el.right(`${100 - x}%`).mr(12)
+        ? el.left(`${x.toFixed(2)}%`).ml(12)
+        : el.right(`${(100 - x).toFixed(2)}%`).mr(12)
     )
-    .min_w(132)
+    .min_w(128)
     .max_w(240)
-    .px(10)
-    .py(7)
-    .rounded(RADIUS.md)
+    .p(8)
+    .rounded(10)
     .bg(popoverBg)
     .border_1()
     .border_color(t.border)
     .shadow_md()
     .flex()
     .flex_col()
-    .gap(4);
+    .gap(5);
 
   if (title) {
-    card = card.child(
-      div()
-        .text_size(TYPE.xs)
-        .font_semibold()
-        .text_color(t.foreground)
-        .child(String(title))
-    );
+    card = card
+      .child(
+        div()
+          .text_size(TYPE.xs)
+          .font_semibold()
+          .text_color(t.foreground)
+          .child(String(title))
+      )
+      .child(div().w_full().h(1).bg(t.border));
   }
-  for (const r of rows) {
+  rows.forEach((r, ri) => {
+    if (ri > 0) {
+      card = card.child(div().w_full().h(1).bg(t.border).opacity(0.45));
+    }
     card = card.child(
       div()
         .w_full()
@@ -471,7 +540,7 @@ function renderChartTooltip(title, rows, opts) {
             .gap(6)
             .min_w(0)
             .when(Boolean(r.color), (el) =>
-              el.child(div().w(7).h(7).flex_none().rounded(RADIUS.sm).bg(r.color))
+              el.child(div().w(10).h(10).flex_none().rounded(2).bg(r.color))
             )
             .child(div().text_size(TYPE.xs).text_color(t.muted).child(String(r.label)))
         )
@@ -479,12 +548,12 @@ function renderChartTooltip(title, rows, opts) {
           div()
             .flex_none()
             .text_size(TYPE.xs)
-            .font_semibold()
+            .font_medium()
             .text_color(t.foreground)
             .child(String(r.value))
         )
     );
-  }
+  });
   return card;
 }
 
@@ -666,7 +735,7 @@ function showXLabel(i, n, compact) {
 }
 
 export function renderChartNode(node, keyId, _activeFormKey, ctx) {
-  const { t, canvasBg, popoverBg, interactive, compact, getUiState, setUiState } = ctx;
+  const { t, canvasBg, popoverBg, interactive, compact, getUiState, setUiState, focusable } = ctx;
   const sel = interactive && !compact;
   const p = node.props ?? {};
   const palette = chartPalette(t);
@@ -674,6 +743,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
   switch (node.typeName) {
     case "SingleStackedBarChart": {
       const slices = normalizeSlices(p.labels, p.values);
+      if (slices.length === 0 || slices.every((s) => s.value <= 0)) return div();
       const stateBase = chartStateBaseKey(keyId, node, slices.map((s) => s.label));
       const hiddenKey = `${stateBase}-hidden`;
       const hoverKey = `${stateBase}-hover`;
@@ -695,11 +765,17 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         .p(compact ? 1 : 2)
         .flex()
         .flex_row()
-        .gap(2);
+        .gap(1);
 
+      let hoverMidPct = 50;
       if (total > 0) {
+        let cumPct = 0;
         visibleEntries.forEach((entry, vi) => {
           const pct = Math.max(1.5, (entry.value / total) * 100);
+          if (hoveredIdx === entry.origIdx) {
+            hoverMidPct = Math.min(95, Math.max(5, cumPct + pct / 2));
+          }
+          cumPct += pct;
           const isFirst = vi === 0;
           const isLast = vi === visibleEntries.length - 1;
           const isDimmed = hoveredIdx >= 0 && hoveredIdx !== entry.origIdx;
@@ -729,8 +805,6 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
           }
           barTrack.child(seg);
         });
-      } else {
-        barTrack.child(div().w_full().h_full().rounded(RADIUS.sm).bg(t.raised));
       }
 
       const legendItems = slices.map((s, i) => {
@@ -754,17 +828,23 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         .gap(compact ? 4 : 10)
         .child(barTrack)
         .when(!compact && legendItems.length > 0, (el) =>
-          el.child(
-            renderInlineLegend(legendItems, {
-              t,
-              compact,
-              interactive,
-              keyId,
-              hiddenSet,
-              onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, slices.length, getUiState, setUiState),
-              onHover: (idx, hovered) => makeHoverSetter(hoverKey, idx, getUiState, setUiState)(hovered),
-            })
-          )
+          el
+            .child(div().w_full().h(1).bg(t.border))
+            .child(
+              renderInlineLegend(legendItems, {
+                t,
+                compact,
+                interactive,
+                keyId,
+                stateBase,
+                getUiState,
+                setUiState,
+                focusable,
+                hiddenSet,
+                onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, slices.length, getUiState, setUiState),
+                onHover: (idx, hovered) => makeHoverSetter(hoverKey, idx, getUiState, setUiState)(hovered),
+              })
+            )
         )
         .when(Boolean(hoveredSlice) && !compact, (el) =>
           el.child(
@@ -774,10 +854,15 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
                 {
                   color: palette[hoveredIdx % palette.length],
                   label: "Value",
-                  value: `${formatTooltipNum(hoveredSlice.value)} (${hoveredPct}%)`,
+                  value: formatCompactNum(hoveredSlice.value),
+                },
+                {
+                  color: palette[hoveredIdx % palette.length],
+                  label: "Percentage",
+                  value: `${hoveredPct}%`,
                 },
               ],
-              { t, popoverBg, alignRight: hoveredIdx > slices.length / 2 }
+              { t, popoverBg, x: hoverMidPct, top: 26 }
             )
           )
         );
@@ -1260,7 +1345,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
             visibleSeries.map((s) => ({
               color: s.color,
               label: s.category,
-              value: formatTooltipNum(s.values[hoveredCol] ?? 0),
+              value: formatCompactNum(s.values[hoveredCol] ?? 0),
             })),
             { t, popoverBg, x: ((hoveredCol + 0.5) / labels.length) * 100 }
           )
@@ -1308,6 +1393,10 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
               compact,
               interactive,
               keyId,
+              stateBase,
+              getUiState,
+              setUiState,
+              focusable,
               hiddenSet,
               onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, seriesList.length, getUiState, setUiState),
             }
@@ -1545,6 +1634,10 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
               compact,
               interactive,
               keyId,
+              stateBase,
+              getUiState,
+              setUiState,
+              focusable,
               hiddenSet,
               onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, seriesList.length, getUiState, setUiState),
             }
@@ -1553,15 +1646,17 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
       }
 
       if (hoveredRow >= 0 && hoveredRow < labels.length && !compact) {
+        const estRowH = isStacked ? 48 : 24 + visibleSeries.length * 26;
+        const rowTopPx = Math.max(6, hoveredRow * (estRowH + 16) + 8);
         box.child(
           renderChartTooltip(
             labels[hoveredRow],
             visibleSeries.map((s) => ({
               color: s.color,
               label: s.category,
-              value: formatTooltipNum(s.values[hoveredRow] ?? 0),
+              value: formatCompactNum(s.values[hoveredRow] ?? 0),
             })),
-            { t, popoverBg, alignRight: true }
+            { t, popoverBg, alignRight: true, top: rowTopPx }
           )
         );
       }
@@ -1784,7 +1879,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
             visibleSeries.map((s) => ({
               color: s.color,
               label: s.category,
-              value: formatTooltipNum(s.values[hoveredCol] ?? 0),
+              value: formatCompactNum(s.values[hoveredCol] ?? 0),
             })),
             { t, popoverBg, x: toXPct(hoveredCol) }
           )
@@ -1832,6 +1927,10 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
               compact,
               interactive,
               keyId,
+              stateBase,
+              getUiState,
+              setUiState,
+              focusable,
               hiddenSet,
               onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, seriesList.length, getUiState, setUiState),
             }
@@ -2024,6 +2123,10 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
                 compact,
                 interactive,
                 keyId,
+                stateBase,
+                getUiState,
+                setUiState,
+                focusable,
                 hiddenSet,
                 onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, seriesList.length, getUiState, setUiState),
               }
@@ -2163,11 +2266,11 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
 
       if (hoveredInfo && !compact) {
         const rows = [
-          { color: hoveredInfo.ds.color, label: p.xLabel || "X", value: formatTooltipNum(hoveredInfo.pt.x) },
-          { color: hoveredInfo.ds.color, label: p.yLabel || "Y", value: formatTooltipNum(hoveredInfo.pt.y) },
+          { color: hoveredInfo.ds.color, label: p.xLabel || "X", value: formatCompactNum(hoveredInfo.pt.x) },
+          { color: hoveredInfo.ds.color, label: p.yLabel || "Y", value: formatCompactNum(hoveredInfo.pt.y) },
         ];
         if (hoveredInfo.pt.z != null) {
-          rows.push({ color: hoveredInfo.ds.color, label: "Size", value: formatTooltipNum(hoveredInfo.pt.z) });
+          rows.push({ color: hoveredInfo.ds.color, label: "Size", value: formatCompactNum(hoveredInfo.pt.z) });
         }
         plotCol.child(renderChartTooltip(hoveredInfo.ds.name, rows, { t, popoverBg, x: hoveredInfo.xPct }));
       }
@@ -2202,6 +2305,10 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
               compact,
               interactive,
               keyId,
+              stateBase,
+              getUiState,
+              setUiState,
+              focusable,
               hiddenSet,
               onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, datasets.length, getUiState, setUiState),
             }
