@@ -12,7 +12,7 @@ import {
 } from "./render-shared.js";
 
 export function renderContentNode(node, keyId, _activeFormKey, ctx) {
-  const { t, canvasBg, interactive, compact, getUiState, setUiState, onAction } = ctx;
+  const { t, canvasBg, page, interactive, compact, getUiState, setUiState, onAction } = ctx;
   const p = node.props ?? {};
 
   switch (node.typeName) {
@@ -28,7 +28,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
         .w_full()
         .min_w(0)
         .text_size(px)
-        .text_color(size === "small" ? t.muted : t.foreground)
+        .text_color(t.foreground)
         .child(selectableText(`${keyId}-txt`, p.text ?? "", interactive));
       if (size === "small-heavy" || size === "large-heavy") {
         el = el.font_semibold();
@@ -56,71 +56,38 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
       }
     }
 
-    case "Callout": {
-      const variant = p.variant ?? "info";
-      const stripeColor = variant === "neutral" ? t.border : variantColor(variant, t);
-      return div()
-        .w_full()
-        .min_w(0)
-        .flex()
-        .flex_row()
-        .rounded(RADIUS.md)
-        .bg(canvasBg)
-        .border_1()
-        .border_color(t.border)
-        .overflow_hidden()
-        .child(div().w(3).flex_none().bg(stripeColor))
-        .child(
-          div()
-            .flex()
-            .flex_col()
-            .gap(2)
-            .p(compact ? 5 : 10)
-            .flex_1()
-            .min_w(0)
-            .child(
-              div()
-                .w_full()
-                .min_w(0)
-                .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
-                .font_semibold()
-                .text_color(t.foreground)
-                .child(String(p.title ?? ""))
-            )
-            .child(
-              div()
-                .w_full()
-                .min_w(0)
-                .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
-                .text_color(t.muted)
-                .child(selectableText(`${keyId}-cdesc`, p.description ?? "", interactive))
-            )
-        );
-    }
-
+    case "Callout":
     case "TextCallout": {
-      const fg = variantColor(p.variant ?? "neutral", t);
+      const variant = p.variant ?? (node.typeName === "Callout" ? "info" : "neutral");
+      const accentColor = variant === "neutral" ? t.foreground : variantColor(variant, t);
       return div()
         .w_full()
         .min_w(0)
         .flex()
         .flex_col()
         .gap(2)
-        .px(10)
-        .py(6)
-        .rounded(RADIUS.md)
-        .bg(t.raised)
+        .border_l_2()
+        .border_color(accentColor)
+        .pl(compact ? 8 : 14)
         .when(Boolean(p.title), (el) =>
-          el.child(div().text_size(TYPE.sm).font_semibold().text_color(fg).child(String(p.title)))
+          el.child(
+            div()
+              .w_full()
+              .min_w(0)
+              .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
+              .font_semibold()
+              .text_color(accentColor)
+              .child(String(p.title))
+          )
         )
         .when(Boolean(p.description), (el) =>
           el.child(
             div()
               .w_full()
               .min_w(0)
-              .text_size(TYPE.sm)
-              .text_color(t.muted)
-              .child(String(p.description))
+              .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
+              .text_color(t.foreground)
+              .child(selectableText(`${keyId}-cdesc`, p.description, interactive))
           )
         );
     }
@@ -211,40 +178,21 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
     }
 
     case "Image": {
-      const imgEl = renderSafeImage(
+      return renderSafeImage(
         p.src,
         p.alt,
         { height: compact ? 72 : 160, radius: RADIUS.md, canvasBg },
         t
       );
-      if (!p.alt || !p.src || compact) return imgEl;
-      return div()
-        .w_full()
-        .min_w(0)
-        .flex()
-        .flex_col()
-        .gap(4)
-        .child(imgEl)
-        .child(div().text_size(TYPE.xs).text_color(t.muted).child(String(p.alt)));
     }
 
     case "ImageBlock": {
-      const imgEl = renderSafeImage(
+      return renderSafeImage(
         p.src,
         p.alt,
         { height: compact ? 84 : 200, radius: RADIUS.lg, canvasBg },
         t
       );
-      return div()
-        .w_full()
-        .min_w(0)
-        .flex()
-        .flex_col()
-        .gap(5)
-        .child(imgEl)
-        .when(Boolean(p.alt) && !compact, (el) =>
-          el.child(div().text_size(TYPE.xs).text_color(t.muted).child(String(p.alt)))
-        );
     }
 
     case "ImageGallery": {
@@ -378,44 +326,52 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
         .min_w(0)
         .flex()
         .flex_col()
-        .rounded(RADIUS.md)
-        .border_1()
-        .border_color(t.border)
-        .bg(t.surface)
-        .overflow_hidden()
+        .gap(isSmall ? 8 : 14)
         .children(
           items.map((item, idx) => {
             const ip = item?.props ?? {};
+            const hasSub = Boolean(ip.subtitle);
+            const hasAct = Boolean(ip.actionLabel);
+            const boxPx = hasSub ? (isSmall ? 30 : 36) : (isSmall ? 20 : 24);
             const leading =
               isImage && ip.image?.src
                 ? renderSafeImage(
                     ip.image.src,
                     ip.image.alt,
-                    { width: isSmall ? 24 : 32, height: isSmall ? 24 : 32, radius: RADIUS.sm, canvasBg },
+                    { width: boxPx, height: boxPx, radius: RADIUS.md, canvasBg },
                     t
                   )
                 : div()
-                    .text_size(isSmall ? COMPACT_TYPE.xs : TYPE.xs)
-                    .font_semibold()
-                    .text_color(t.dim)
-                    .child(`${idx + 1}.`);
+                    .w(boxPx)
+                    .h(boxPx)
+                    .flex_none()
+                    .rounded(hasSub ? RADIUS.md : RADIUS.sm)
+                    .bg(t.raised)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(isSmall ? COMPACT_TYPE.xs : TYPE.sm)
+                    .font_medium()
+                    .text_color(t.muted)
+                    .child(String(idx + 1));
 
             const row = div()
               .id(`${keyId}-li-${idx}`)
+              .w_full()
               .flex()
               .flex_row()
-              .items_center()
+              [hasSub ? "items_start" : "items_center"]()
               .justify_between()
-              .gap(8)
-              .px(isSmall ? 8 : 12)
-              .py(isSmall ? 5 : 8)
-              .when(idx < items.length - 1, (el) => el.border_b_1().border_color(t.border))
+              .gap(isSmall ? 8 : 12)
+              .when(hasAct && idx < items.length - 1, (el) =>
+                el.pb(isSmall ? 8 : 12).border_b_1().border_color(t.border)
+              )
               .child(
                 div()
                   .flex()
                   .flex_row()
-                  .items_start()
-                  .gap(8)
+                  [hasSub ? "items_start" : "items_center"]()
+                  .gap(isSmall ? 8 : 12)
                   .flex_1()
                   .min_w(0)
                   .child(leading)
@@ -429,11 +385,10 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                       .child(
                         div()
                           .text_size(isSmall ? COMPACT_TYPE.sm : TYPE.md)
-                          .font_medium()
                           .text_color(t.foreground)
                           .child(String(ip.title ?? ""))
                       )
-                      .when(Boolean(ip.subtitle), (el) =>
+                      .when(hasSub, (el) =>
                         el.child(
                           div()
                             .text_size(isSmall ? COMPACT_TYPE.xs : TYPE.sm)
@@ -444,20 +399,25 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                   )
               );
 
-            if (ip.actionLabel) {
+            if (hasAct) {
               let actEl = div()
                 .id(`${keyId}-li-act-${idx}`)
-                .text_size(TYPE.xs)
-                .font_medium()
-                .text_color(t.accent)
-                .child(String(ip.actionLabel));
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(4)
+                .flex_none()
+                .text_size(isSmall ? COMPACT_TYPE.xs : TYPE.sm)
+                .text_color(t.muted)
+                .child(String(ip.actionLabel))
+                .child("›");
               if (interactive && ip.action) {
                 const act = extractButtonAction({ props: { label: ip.actionLabel, action: ip.action } });
                 const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
-                const itemCtrlKey = page.analysis?.nodeToControlKey?.get(it) ?? `${keyId}-li-${idx}`;
+                const itemCtrlKey = page?.analysis?.nodeToControlKey?.get(item) ?? `${keyId}-li-${idx}`;
                 actEl = actEl
                   .cursor_pointer()
-                  .hover((s) => s.opacity(0.8))
+                  .hover((s) => s.text_color(t.foreground))
                   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                   .on_click((_e, cx) => {
                     if (act.kind === "open_url") openUrl?.(cx);
@@ -485,20 +445,15 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
     case "EntityList": {
       const rows = Array.isArray(p.rows) ? p.rows : [];
       const isSmall = p.size === "small" || compact;
-      const padX = isSmall ? 8 : 12;
-      const padY = isSmall ? 4 : 7;
+      const padY = isSmall ? 5 : 9;
       const textSz = isSmall ? COMPACT_TYPE.xs : TYPE.sm;
+      const hasFooter = !isSmall && Boolean(p.footer);
 
       const box = div()
         .w_full()
         .min_w(0)
         .flex()
-        .flex_col()
-        .rounded(RADIUS.md)
-        .border_1()
-        .border_color(t.border)
-        .bg(t.surface)
-        .overflow_hidden();
+        .flex_col();
 
       if (!isSmall && p.header) {
         box.child(
@@ -506,48 +461,46 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
             .w_full()
             .flex()
             .flex_row()
-            .items_center()
+            .items_start()
             .justify_between()
             .gap(12)
-            .px(padX)
             .py(padY)
-            .bg(t.raised)
             .border_b_1()
             .border_color(t.border)
-            .child(div().text_size(TYPE.xs).font_semibold().text_color(t.muted).child(String(p.header.left ?? "")))
-            .child(div().text_size(TYPE.xs).font_semibold().text_color(t.muted).text_right().child(String(p.header.right ?? "")))
+            .child(div().flex_1().min_w(0).text_size(textSz).text_color(t.muted).child(String(p.header.left ?? "")))
+            .child(div().flex_1().min_w(0).text_size(textSz).font_semibold().text_color(t.muted).text_right().child(String(p.header.right ?? "")))
         );
       }
 
       if (rows.length === 0) {
-        box.child(div().px(padX).py(padY).text_size(TYPE.xs).text_color(t.dim).child("No entries"));
+        box.child(div().py(padY).text_size(TYPE.xs).text_color(t.dim).child("No entries"));
       } else {
         rows.forEach((r, idx) => {
-          const isNum = r?.rightVariant === "number";
+          const isLast = idx === rows.length - 1 && !hasFooter;
           box.child(
             div()
               .w_full()
               .flex()
               .flex_row()
-              .items_center()
+              .items_start()
               .justify_between()
               .gap(12)
-              .px(padX)
               .py(padY)
-              .when(idx < rows.length - 1, (el) => el.border_b_1().border_color(t.border))
+              .when(!isLast, (el) => el.border_b_1().border_color(t.border))
               .child(
                 div()
                   .flex_1()
                   .min_w(0)
                   .text_size(textSz)
-                  .text_color(t.muted)
+                  .text_color(t.foreground)
                   .child(String(r?.left ?? ""))
               )
               .child(
                 div()
-                  .flex_none()
+                  .flex_1()
+                  .min_w(0)
                   .text_size(textSz)
-                  .when(isNum, (el) => el.font_medium())
+                  .font_semibold()
                   .text_color(t.foreground)
                   .text_right()
                   .child(String(r?.right ?? ""))
@@ -556,22 +509,18 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
         });
       }
 
-      if (!isSmall && p.footer) {
+      if (hasFooter) {
         box.child(
           div()
             .w_full()
             .flex()
             .flex_row()
-            .items_center()
+            .items_start()
             .justify_between()
             .gap(12)
-            .px(padX)
             .py(padY)
-            .bg(t.raised)
-            .border_t_1()
-            .border_color(t.border)
-            .child(div().text_size(TYPE.sm).font_semibold().text_color(t.foreground).child(String(p.footer.left ?? "")))
-            .child(div().text_size(TYPE.sm).font_semibold().text_color(t.foreground).text_right().child(String(p.footer.right ?? "")))
+            .child(div().flex_1().min_w(0).text_size(TYPE.sm).text_color(t.foreground).child(String(p.footer.left ?? "")))
+            .child(div().flex_1().min_w(0).text_size(TYPE.lg).font_semibold().text_color(t.foreground).text_right().child(String(p.footer.right ?? "")))
         );
       }
 

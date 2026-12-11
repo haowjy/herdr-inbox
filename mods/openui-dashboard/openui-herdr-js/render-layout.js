@@ -29,9 +29,9 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       const variant = p.variant ?? "card";
       let box = applyFlexProps(div().w_full().min_w(0).rounded(RADIUS.lg), p, "column", "m");
       if (variant === "clear") {
-        box = box.p(6);
+        box = box.px(12);
       } else if (variant === "sunk") {
-        box = box.p(12).bg(canvasBg).border_1().border_color(t.border);
+        box = box.p(14).bg(canvasBg).border_1().border_color(t.border);
       } else {
         box = box.p(14).bg(t.surface).border_1().border_color(t.border);
       }
@@ -74,7 +74,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       if (p.description) {
         col.child(
           div()
-            .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
+            .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
             .text_color(t.muted)
             .child(String(p.description))
         );
@@ -91,31 +91,30 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
         items.find((it) => String(it.props.value) === activeVal) ?? items[0];
 
       const strip = div()
+        .w_full()
         .flex()
         .flex_row()
         .flex_wrap()
-        .gap(4)
+        .gap(compact ? 10 : 16)
         .border_b_1()
         .border_color(t.border)
-        .pb(6)
         .children(
           items.map((it, idx) => {
             const val = String(it.props.value);
             const isActive = val === String(activeItem.props.value);
             let tabBtn = div()
               .id(`${keyId}-tab-${idx}`)
-              .px(10)
-              .py(4)
-              .rounded(RADIUS.md)
-              .bg(isActive ? t.selected : t.surface)
+              .py(compact ? 4 : 7)
+              .border_b_2()
+              .border_color(isActive ? t.foreground : "#00000000")
               .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
-              .font_medium()
+              [isActive ? "font_semibold" : "font_medium"]()
               .text_color(isActive ? t.foreground : t.muted)
               .child(String(it.props.trigger ?? val));
             if (interactive) {
               tabBtn = tabBtn
                 .cursor_pointer()
-                .hover((s) => s.bg(isActive ? t.selected : t.hover).text_color(t.foreground))
+                .hover((s) => s.text_color(t.foreground))
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click(() => setUiState(stateKey, val));
             }
@@ -146,19 +145,16 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
 
     case "Accordion": {
       const items = (Array.isArray(p.items) ? p.items : []).filter((it) => it?.props?.value != null);
+      if (items.length === 0) return div();
       const stateKey = `acc:${node.statementId || keyId}`;
-      const openVal = getUiState(stateKey, "");
+      const defaultOpen = compact ? "" : String(items[0].props.value);
+      const openVal = getUiState(stateKey, defaultOpen);
 
       return div()
         .w_full()
         .min_w(0)
         .flex()
         .flex_col()
-        .rounded(RADIUS.md)
-        .border_1()
-        .border_color(t.border)
-        .bg(t.surface)
-        .overflow_hidden()
         .children(
           items.map((it, idx) => {
             const val = String(it.props.value);
@@ -175,9 +171,8 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
               .flex_row()
               .items_center()
               .justify_between()
-              .px(10)
-              .py(7)
-              .bg(isOpen ? t.raised : t.surface)
+              .py(compact ? 6 : 10)
+              .when(idx === 0, (el) => el.pt(0))
               .child(
                 div()
                   .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
@@ -189,12 +184,12 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                 div()
                   .text_size(TYPE.xs)
                   .text_color(t.muted)
-                  .child(isOpen ? "▾" : "▸")
+                  .child(isOpen ? "▴" : "▾")
               );
             if (interactive) {
               trigger = trigger
                 .cursor_pointer()
-                .hover((s) => s.bg(t.hover))
+                .hover((s) => s.opacity(0.85))
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click(() => setUiState(stateKey, isOpen ? "" : val));
             }
@@ -210,11 +205,10 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                   div()
                     .w_full()
                     .min_w(0)
-                    .p(10)
+                    .pb(compact ? 6 : 12)
                     .flex()
                     .flex_col()
-                    .gap(6)
-                    .bg(canvasBg)
+                    .gap(8)
                     .children(bodyKids)
                 )
               );
@@ -245,33 +239,43 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
         .min_w(0)
         .flex()
         .flex_col()
-        .gap(compact ? 4 : 10)
         .children(
           items.map((item, idx) => {
             const ip = item?.props ?? {};
+            const isLast = idx === items.length - 1;
             return div()
               .flex()
               .flex_row()
-              .gap(8)
-              .items_start()
+              .gap(compact ? 8 : 12)
+              .items_stretch()
               .w_full()
               .min_w(0)
               .child(
                 div()
-                  .w(compact ? 16 : 22)
-                  .h(compact ? 16 : 22)
-                  .flex_none()
-                  .rounded(RADIUS.full)
-                  .bg(t.raised)
-                  .border_1()
-                  .border_color(t.border)
                   .flex()
+                  .flex_col()
                   .items_center()
-                  .justify_center()
-                  .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                  .font_semibold()
-                  .text_color(t.foreground)
-                  .child(String(idx + 1))
+                  .flex_none()
+                  .child(
+                    div()
+                      .w(compact ? 18 : 24)
+                      .h(compact ? 18 : 24)
+                      .flex_none()
+                      .rounded(RADIUS.full)
+                      .bg(t.raised)
+                      .border_1()
+                      .border_color(t.border)
+                      .flex()
+                      .items_center()
+                      .justify_center()
+                      .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
+                      .font_medium()
+                      .text_color(t.muted)
+                      .child(String(idx + 1))
+                  )
+                  .when(!isLast, (el) =>
+                    el.child(div().w(1).flex_1().min_h(10).bg(t.border))
+                  )
               )
               .child(
                 div()
@@ -280,6 +284,8 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                   .gap(2)
                   .flex_1()
                   .min_w(0)
+                  .pt(2)
+                  .when(!isLast, (el) => el.pb(compact ? 6 : 14))
                   .child(
                     div()
                       .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
@@ -287,11 +293,13 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                       .text_color(t.foreground)
                       .child(String(ip.title ?? ""))
                   )
-                  .child(
-                    div()
-                      .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
-                      .text_color(t.muted)
-                      .child(String(ip.details ?? ""))
+                  .when(Boolean(ip.details), (el) =>
+                    el.child(
+                      div()
+                        .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
+                        .text_color(t.muted)
+                        .child(String(ip.details))
+                    )
                   )
               );
           })
@@ -318,108 +326,79 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       const slides = Array.isArray(p.children) ? p.children : [];
       if (slides.length === 0) return div();
       const stateKey = `carousel:${node.statementId || keyId}`;
+      const visibleCount = compact ? 1 : Math.min(slides.length, 2);
+      const maxStart = Math.max(0, slides.length - visibleCount);
       const rawIdx = Number(getUiState(stateKey, 0)) || 0;
-      const idx = ((rawIdx % slides.length) + slides.length) % slides.length;
-      const currentSlide = Array.isArray(slides[idx]) ? slides[idx] : [slides[idx]];
-      const slideKids = currentSlide.map((c) => renderNode(c, activeFormKey)).filter(Boolean);
+      const startIdx = Math.min(maxStart, Math.max(0, rawIdx));
       const isSunk = p.variant === "sunk";
 
-      const slideBox = div()
+      const visibleSlides = slides.slice(startIdx, startIdx + visibleCount).map((rawSlide) => {
+        const currentSlide = Array.isArray(rawSlide) ? rawSlide : [rawSlide];
+        const slideKids = currentSlide.map((c) => renderNode(c, activeFormKey)).filter(Boolean);
+        return div()
+          .flex_1()
+          .min_w(0)
+          .flex()
+          .flex_col()
+          .gap(compact ? 4 : 10)
+          .p(compact ? 6 : 12)
+          .rounded(RADIUS.lg)
+          .bg(isSunk ? canvasBg : t.surface)
+          .border_1()
+          .border_color(t.border)
+          .children(slideKids);
+      });
+
+      const row = div()
         .w_full()
         .min_w(0)
         .flex()
-        .flex_col()
-        .gap(compact ? 4 : 8)
-        .p(compact ? 6 : 12)
-        .rounded(RADIUS.lg)
-        .bg(isSunk ? canvasBg : t.surface)
-        .border_1()
-        .border_color(t.border)
-        .children(slideKids);
+        .flex_row()
+        .items_stretch()
+        .gap(compact ? 6 : 12)
+        .children(visibleSlides);
 
-      if (compact || slides.length <= 1) return slideBox;
+      if (compact || maxStart === 0) return row;
 
-      const makeNavBtn = (btnId, label, delta) => {
+      const makeNavBtn = (btnId, label, nextIdx, disabled) => {
         let btn = div()
           .id(btnId)
-          .w(24)
-          .h(24)
-          .rounded(RADIUS.full)
-          .bg(t.raised)
+          .w(28)
+          .h(28)
+          .flex_none()
+          .rounded(RADIUS.md)
+          .bg(t.surface)
           .border_1()
           .border_color(t.border)
+          .shadow_sm()
           .flex()
           .items_center()
           .justify_center()
-          .text_size(TYPE.sm)
+          .text_size(TYPE.md)
           .text_color(t.foreground)
           .child(label);
-        if (interactive) {
+        if (disabled || !interactive) {
+          btn = btn.opacity(0.35);
+        } else {
           btn = btn
             .cursor_pointer()
-            .hover((s) => s.bg(t.hover).border_color(t.accent))
+            .hover((s) => s.bg(t.hover))
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click(() => setUiState(stateKey, (idx + delta + slides.length) % slides.length));
+            .on_click(() => setUiState(stateKey, nextIdx));
         }
         return btn;
       };
-
-      const dots = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(5)
-        .children(
-          slides.map((_, di) => {
-            const active = di === idx;
-            let dot = div()
-              .id(`${keyId}-dot-${di}`)
-              .w(active ? 14 : 6)
-              .h(6)
-              .rounded(RADIUS.full)
-              .bg(active ? t.accent : t.border);
-            if (interactive) {
-              dot = dot
-                .cursor_pointer()
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click(() => setUiState(stateKey, di));
-            }
-            return dot;
-          })
-        );
-
-      const controls = div()
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap(8)
-        .child(
-          div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(6)
-            .child(makeNavBtn(`${keyId}-prev`, "‹", -1))
-            .child(makeNavBtn(`${keyId}-next`, "›", 1))
-        )
-        .child(dots)
-        .child(
-          div()
-            .text_size(TYPE.xs)
-            .text_color(t.muted)
-            .child(`${idx + 1} / ${slides.length}`)
-        );
 
       return div()
         .w_full()
         .min_w(0)
         .flex()
-        .flex_col()
-        .gap(6)
-        .child(slideBox)
-        .child(controls);
+        .flex_row()
+        .items_center()
+        .gap(8)
+        .child(makeNavBtn(`${keyId}-prev`, "‹", Math.max(0, startIdx - 1), startIdx <= 0))
+        .child(div().flex_1().min_w(0).child(row))
+        .child(makeNavBtn(`${keyId}-next`, "›", Math.min(maxStart, startIdx + 1), startIdx >= maxStart));
     }
 
     case "Modal": {
@@ -445,16 +424,16 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
           .child(`Open "${String(p.title ?? "Dialog")}"`);
       }
 
-      const maxW = p.size === "sm" ? 380 : p.size === "lg" ? 680 : 520;
+      const maxW = p.size === "sm" ? 400 : p.size === "lg" ? 720 : 560;
       const kids = (Array.isArray(p.children) ? p.children : [])
         .map((c) => renderNode(c, activeFormKey))
         .filter(Boolean);
 
       let closeBtn = div()
         .id(`${keyId}-close`)
-        .w(24)
-        .h(24)
-        .rounded(RADIUS.sm)
+        .w(28)
+        .h(28)
+        .rounded(RADIUS.md)
         .flex()
         .items_center()
         .justify_center()
@@ -478,7 +457,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
         .rounded(RADIUS.lg)
         .bg(popoverBg)
         .border_1()
-        .border_color(t.accent)
+        .border_color(t.border)
         .shadow_lg()
         .overflow_hidden()
         .child(
@@ -489,14 +468,13 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
             .items_center()
             .justify_between()
             .gap(8)
-            .px(14)
+            .px(12)
             .py(10)
-            .bg(t.raised)
             .border_b_1()
             .border_color(t.border)
             .child(
               div()
-                .text_size(compact ? COMPACT_TYPE.sm : TYPE.lg)
+                .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
                 .font_semibold()
                 .text_color(t.foreground)
                 .child(String(p.title ?? ""))
@@ -509,8 +487,8 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
             .min_w(0)
             .flex()
             .flex_col()
-            .gap(compact ? 4 : 10)
-            .p(compact ? 8 : 14)
+            .gap(compact ? 4 : 12)
+            .p(compact ? 8 : 12)
             .children(kids)
         );
     }
