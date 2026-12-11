@@ -101,24 +101,12 @@ function buildPalette(raw) {
   };
 }
 
-function escapeAttr(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-}
-
-function flattenSvg(svg, rawColors, font) {
+function flattenSvg(svg, rawColors) {
   const p = buildPalette(rawColors);
   let out = svg.replace(/<style>[\\s\\S]*?<\\/style>/g, "");
-  out = out.replace(/var\\(--([a-z0-9_-]+)(?:\\s*,[^)]*)?\\)/gi, (_all, name) => p[name] ?? p.fg);
-  const safeFont = escapeAttr(font || "sans-serif");
-  if (/<svg[^>]*\\sstyle="/.test(out)) {
-    out = out.replace(/(<svg\\b[^>]*?)\\sstyle="[^"]*"/, \`$1 font-family="\${safeFont}"\`);
-  } else {
-    out = out.replace(/<svg\\b/, \`<svg font-family="\${safeFont}"\`);
-  }
+  out = out.replace(/(\\s(?:fill|stroke|stop-color)=")var\\(--([a-z0-9_-]+)(?:\\s*,[^)]*)?\\)"/gi,
+    (_all, attr, name) => attr + (p[name] ?? p.fg) + '"');
+  out = out.replace(/(<svg\\b[^>]*?)\\sstyle="[^"]*"/, '$1 font-family="Inter, DejaVu Sans, sans-serif"');
   out = out.replace(/(<svg\\b[^>]*>)/, \`$1<rect width="100%" height="100%" fill="\${p.bg}"/>\`);
   return out;
 }
@@ -133,24 +121,8 @@ function parseSvgSize(svg) {
 }
 
 try {
-  const args = process.argv.slice(2);
-  let outPath = null;
-  let colorsJson = "{}";
-  let font = "Inter, DejaVu Sans, sans-serif";
-  let code = null;
-  let codeFile = null;
-
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === "--out") outPath = args[++i];
-    else if (a === "--colors") colorsJson = args[++i] ?? "{}";
-    else if (a === "--font") font = args[++i] ?? font;
-    else if (a === "--code") code = args[++i] ?? "";
-    else if (a === "--file") codeFile = args[++i];
-  }
-
-  if (!outPath) throw new Error("Missing --out path");
-  const src = codeFile ? readFileSync(codeFile, "utf8") : (code ?? "");
+  const [codeFile, outPath, colorsJson] = process.argv.slice(2);
+  const src = readFileSync(codeFile, "utf8");
   if (!src.trim()) throw new Error("Empty Mermaid diagram");
 
   const colors = JSON.parse(colorsJson);
@@ -164,7 +136,7 @@ try {
     border: colors.border,
     line: colors.line,
   });
-  const flatSvg = flattenSvg(rawSvg, colors, font);
+  const flatSvg = flattenSvg(rawSvg, colors);
   const renderMs = +(performance.now() - t0).toFixed(1);
   const { w, h } = parseSvgSize(rawSvg);
   writeFileSync(outPath, flatSvg, "utf8");

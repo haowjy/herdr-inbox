@@ -2135,57 +2135,36 @@ class DashboardCoordinator {
       const rel = `data/mermaid-cache/m-${fnv1a(code)}-${fnv1a(spec.themeKey)}-g${gen}.svg`;
       const dest = `${appHome()}/${rel}`;
       const scriptPath = `${appHome()}/mods/openui-dashboard/mermaid-render.cjs`;
-      let tempInput = null;
-      let next = null;
+      const tempInput = `${dest}.mmd`;
+      let next;
 
       try {
         this.mermaidCacheCleared ??= LOCAL_IO.rmDir(cacheDir);
         await this.mermaidCacheCleared;
         await fs.mkdir(cacheDir, { recursive: true });
-
-        const args = [
-          scriptPath,
-          "--out",
-          dest,
-          "--colors",
-          JSON.stringify(spec.colors),
-          "--font",
-          "Inter, DejaVu Sans, sans-serif",
-        ];
-        if (code.length > 60000) {
-          tempInput = `${dest}.mmd`;
-          await fs.writeFile(tempInput, code);
-          args.push("--file", tempInput);
-        } else {
-          args.push("--code", code);
-        }
+        // A file keeps diagram text out of argv and avoids OS argument byte limits.
+        await fs.writeFile(tempInput, code);
 
         // Always run on herdr's own machine (never `on: page.machine`).
-        const res = await exec("node", args, { timeout: 20000 });
-        if (res.code === 0) {
-          let w = 400;
-          let h = 280;
-          try {
-            const meta = JSON.parse(res.stdout || "{}");
-            if (Number.isFinite(meta.w) && meta.w > 0) w = meta.w;
-            if (Number.isFinite(meta.h) && meta.h > 0) h = meta.h;
-          } catch {}
-          next = { status: "ready", rel, src: rel, w, h, gen };
-        } else {
-          const rawErr = String(res.stderr || res.stdout || "").split(/\r?\n/).find((l) => l.trim()) || "";
-          const errMsg = /enoent|not found|cannot find/i.test(rawErr)
-            ? "Node.js is required to render Mermaid diagrams"
-            : rawErr.trim() || `node exited with code ${res.code}`;
-          next = { status: "error", error: errMsg, gen };
+        const res = await exec("node", [scriptPath, tempInput, dest, JSON.stringify(spec.colors)], {
+          timeout: 20000,
+        });
+        if (res.code !== 0) {
+          const message = (res.stderr || res.stdout || "").trim().split(/\r?\n/)[0];
+          throw new Error(message || `Node.js exited with code ${res.code}`);
         }
+        const { w, h } = JSON.parse(res.stdout);
+        next = { status: "ready", src: rel, w, h, gen };
       } catch (err) {
-        const rawErr = String(err?.message || err || "").split(/\r?\n/)[0].trim();
-        const errMsg = /enoent|not found|spawn/i.test(rawErr)
-          ? "Node.js is required to render Mermaid diagrams"
-          : rawErr || "Failed to run mermaid renderer";
-        next = { status: "error", error: errMsg, gen };
+        const message = String(err?.message || err).trim().split(/\r?\n/)[0];
+        const missingNode = /cannot run node:.*(?:no such file or directory|os error 2\b)/i.test(message);
+        next = {
+          status: "error",
+          error: missingNode ? "Node.js is required to render Mermaid diagrams" : message,
+          gen,
+        };
       } finally {
-        if (tempInput) await LOCAL_IO.unlink(tempInput).catch(() => {});
+        await fs.unlink(tempInput).catch(() => {});
       }
 
       if (this.mermaidCache.get(mapKey)?.gen !== gen) {
