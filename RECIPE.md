@@ -31,7 +31,7 @@ A Herdr mod that renders live, agent-designed OpenUI Lang dashboards inside Herd
 
 ## Browser fallback
 
-`npm ci` and `npm run serve` start the standalone server on `http://127.0.0.1:4173`. It watches `~/.openui-dashboard/pages` by default, builds the React renderer from `bin/browser-app.jsx` in memory, and copies staged answers instead of pasting them into a terminal. Live queries run from literal tool names and arguments in the page file; the browser does not send commands to the server. See [Standalone fallback](README.md#standalone-fallback-no-herdr) for the command and network settings.
+`npm ci` and `npm run serve` start the standalone server on `http://127.0.0.1:4173`. It watches `~/.openui-dashboard/pages` by default, builds the React renderer from `bin/browser-app.jsx` in memory, and copies staged answers instead of pasting them into a terminal. Live queries run from literal tool names and arguments in the page file; the browser does not send commands to the server. Why the server trusts only the page files on disk: [bin/.context/CONTEXT.md](bin/.context/CONTEXT.md). See [Standalone fallback](README.md#standalone-fallback-no-herdr) for the command and network settings.
 
 ## Watch out
 
@@ -47,6 +47,9 @@ A Herdr mod that renders live, agent-designed OpenUI Lang dashboards inside Herd
 - `TextView.html`, which `selectablePlain` uses to make text selectable, ignores its parent's font weight and `<strong>`. Bold text is drawn as plain GPUI text instead, so it can't be selected.
 - A checked `Radio` fires no `on_change` when clicked again. `render-forms.js` adds an `on_mouse_up` so that clicking an already-checked option still stages the answer.
 - GPUI in herdr has no HTTP client, so `image()` can't load `http(s)` URLs. The coordinator downloads them with `curl` first ([mods/openui-dashboard/.context/images-and-drafts.md](mods/openui-dashboard/.context/images-and-drafts.md)).
+- herdr kills mod JS that runs too long, and the code can't catch it: 50 ms per frame in `render()`, 500 ms per step of a `cx.spawn` task (the code between two `await`s). In `render()` the view freezes on herdr's "showing the last version that worked" banner; in a task the work just never finishes, with `interrupted` in app.log and no error in `herdr-app status`. Mod JS also runs on GPUI's main thread, so anything slow blocks every terminal. Heavy work goes to a subprocess through `exec`, as Mermaid does ([mods/openui-dashboard/.context/mermaid.md](mods/openui-dashboard/.context/mermaid.md)).
+- herdr's QuickJS differs from a browser or node in ways that break bundled libraries: `Object.prototype` is frozen, so assigning an inherited name such as `obj.toString = …` throws in strict mode; `window` is a host object, not `globalThis`; `setTimeout` is a stub that always throws (use `cx.timer` or `queueMicrotask`). esbuild's identifier minification can rename a variable to `of` inside a `for (…)`, which QuickJS fails to parse; elkjs hit this, `lang-core.js` doesn't. A bundle that hits it needs `minifyIdentifiers: false`.
+- GPUI's SVG renderer ignores CSS variables, `color-mix()` and `<style>`, and draws the affected shapes solid black with no error. `image()` doesn't load `data:` URIs ("invalid format" in the log): write the file under `appHome()` and pass its path, with a new name per version, because GPUI caches images by path. `svg()` draws a single-color mask, so it can't show a multi-color image.
 
 ## Done when
 
