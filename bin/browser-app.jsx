@@ -800,10 +800,14 @@ function DashboardApp() {
     const pid = page.pageId;
     return {
       async callTool({ name, arguments: args }) {
+        const call = page.queries?.find((q) =>
+          q.toolName === name && JSON.stringify(q.args) === JSON.stringify(args ?? {}),
+        );
+        if (!call) throw new Error("Standalone queries require a literal tool name and arguments");
         const res = await fetch("/api/query", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pageId: pid, toolName: name, args: args ?? {} }),
+          body: JSON.stringify({ pageId: pid, statementId: call.statementId }),
         });
         const body = await res.json();
         if (!res.ok) {
@@ -814,7 +818,7 @@ function DashboardApp() {
         };
       },
     };
-  }, [page?.pageId]);
+  }, [page]);
 
   // Derived staged entries in page order
   const stagedMap = useMemo(

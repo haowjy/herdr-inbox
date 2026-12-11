@@ -29,6 +29,10 @@ A Herdr mod that renders live, agent-designed OpenUI Lang dashboards inside Herd
 - **Components rendered:** All 82 `@openuidev/react-ui` components via `packages/openui-herdr-js` (layout, prose, tables/editable tables, entity lists, KPI/rich cards, 10 chart families, and all form controls). Unknown components render as `[ComponentName]`.
 - **Adding a custom component:** Define its Zod schema in `packages/openui-herdr-js/library.js`, add its GPUI renderer in `packages/openui-herdr-js/render-*.js` (and dispatch in `renderer.js`), optionally add its name to `mods/openui-dashboard/config.json`, and run `npm run build` (which syncs `openui-herdr-js/` into the mod and regenerates `openui/PROMPT.md` + `reference/*.md`).
 
+## Browser fallback
+
+`npm ci` and `npm run serve` start the standalone server on `http://127.0.0.1:4173`. It watches `~/.openui-dashboard/pages` by default, builds the React renderer from `bin/browser-app.jsx` in memory, and copies staged answers instead of pasting them into a terminal. Live queries run from literal tool names and arguments in the page file; the browser does not send commands to the server. See [Standalone fallback](README.md#standalone-fallback-no-herdr) for the command and network settings.
+
 ## Watch out
 
 - Herdr keeps every pane mod copy mounted in background tabs, inactive spaces and zoomed-away panes, and doesn't tell a mod which copies are on screen. A view that is mounted may not be visible, so work gated on "a view shows this page" still runs behind another tab ([mods/openui-dashboard/.context/live-queries.md](mods/openui-dashboard/.context/live-queries.md)).

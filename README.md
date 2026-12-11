@@ -14,7 +14,7 @@ When you run several coding agents in terminals, status and open decisions get b
 - **Small live patches, not full rewrites:** Built on `@openuidev/lang-core` Edit Mode. Agents drop small `.oui` patch files (1–10 lines) containing only changed statements; each patch merges into `page.oui` and redraws immediately with changed sections highlighted.
 - **Answers back to the agent:** Clicking buttons or editing form fields stages your answers in the floating bottom composer alongside any extra context or questions you type. Clicking **Send** pastes the combined `[openui-dashboard: <pageDir>]` bundle into that agent's terminal **without pressing Enter** and jumps you to the agent, so you can review or add a note before submitting (with a **Copy** fallback and an idle-gap notice on long-idle sessions).
 - **Live read-only data:** Pages can include OpenUI `Query` statements (`git_status` for branch/dirty files, `git_diff_stat` for changed line counts, and `agents` for live Herdr agents) that refresh automatically on a timer (at least every 5s, paused when hidden, stopped when the agent ends).
-- **Standalone web fallback (no Herdr):** Run `npm run serve` (`node bin/openui-dashboard-serve.mjs`) to watch the same `.oui` patch format under `~/.openui-dashboard/pages`, render all 82 OpenUI components in your browser via `@openuidev/react-lang` and `@openuidev/react-ui` (with live `Query` support, page-relative images, and light/dark mode), and copy `[openui-dashboard: <pageDir>]` answers into any terminal agent.
+- **Standalone web fallback (no Herdr):** Run `npm ci`, then `npm run serve` to watch the same `.oui` patch format under `~/.openui-dashboard/pages`, render all 82 OpenUI components in your browser via `@openuidev/react-lang` and `@openuidev/react-ui` (with page-relative images and light/dark mode), and copy `[openui-dashboard: <pageDir>]` answers into any terminal agent.
 
 ## Install
 
@@ -53,6 +53,10 @@ mars add haowjy/openui-dashboard
 ## Standalone fallback (no Herdr)
 
 You don't need Herdr to use this: just install the skill (`npx skills add haowjy/openui-dashboard` or `mars add haowjy/openui-dashboard`). When `HC_TERMINAL_ID` isn't set, the skill tells your coding agent to write the same `.oui` patches under `~/.openui-dashboard/pages` and launch the included local web server (`npm run serve` / `openui-dashboard`, default `http://127.0.0.1:4173`) to render live dashboards in your browser and copy `[openui-dashboard: <pageDir>]` answers back into your terminal.
+
+Run `npm ci` in the repository before starting the server. The server bundles the React client in memory at startup.
+
+The browser runs live `Query` statements with a literal tool name and literal arguments from the page file. It uses `liveTools` and `agentCommands` from `mods/openui-dashboard/config.json`. Commands run in the page's `meta.json` `cwd` (an absolute path), or in the server's working directory if none is set. Keep the server on loopback: it has no authentication. If you bind it to another address with `--host`, use that specific address to open the dashboard and only expose it on a trusted network.
 
 ## How it works
 

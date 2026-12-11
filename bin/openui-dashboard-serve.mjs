@@ -23,7 +23,6 @@ import {
   formatDuration,
   isSafeName,
   parseAnswersJsonl,
-  serializeFormMeta,
 } from "../mods/openui-dashboard/core.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -97,17 +96,33 @@ async function readTextSafe(p) {
   }
 }
 
-function serializeChoiceMeta(choiceMeta) {
-  const out = {};
-  if (!choiceMeta) return out;
-  for (const [k, v] of choiceMeta) {
-    out[k] = {
-      name: v.name,
-      question: v.question,
-      options: Object.fromEntries(v.options ?? []),
-    };
+// The browser can select a statement, but never supply its tool, cwd or argv.
+function literalQueryCall(query, ui) {
+  function isLiteral(node) {
+    switch (node?.k) {
+      case "Str": case "Num": case "Bool": case "Null": return true;
+      case "Arr": return node.els.every(isLiteral);
+      case "Obj": return node.entries.every(([, value]) => isLiteral(value));
+      default: return false;
+    }
   }
-  return out;
+  if (!query.complete || query.toolAST?.k !== "Str") return null;
+  if (query.argsAST && (query.argsAST.k !== "Obj" || !isLiteral(query.argsAST))) return null;
+  return {
+    toolName: query.toolAST.v,
+    args: query.argsAST ? ui.evaluate(query.argsAST, {}) : {},
+  };
+}
+
+async function readPageFile(pagesDir, pageId, relativePath) {
+  const root = await fsp.realpath(pagesDir);
+  const page = await fsp.realpath(path.join(root, pageId));
+  if (page !== path.join(root, pageId)) return null;
+  const target = path.resolve(page, relativePath);
+  if (!target.startsWith(page + path.sep)) return null;
+  const resolved = await fsp.realpath(target);
+  if (!resolved.startsWith(page + path.sep) || !(await fsp.stat(resolved)).isFile()) return null;
+  return fsp.readFile(resolved);
 }
 
 function configuredCommands(config) {
@@ -134,7 +149,7 @@ function runExecFile(program, args, { cwd, timeout = COMMAND_TIMEOUT_MS }) {
     execFile(
       program,
       args,
-      { cwd, timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+      { cwd, timeout, shell: false, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
       (err, stdout, stderr) => {
         if (err) {
           const msg = String(stderr || err.message || `${program} failed`).trim();
@@ -147,11 +162,10 @@ function runExecFile(program, args, { cwd, timeout = COMMAND_TIMEOUT_MS }) {
   });
 }
 
-async function executeQueryTool(store, page, toolName, args) {
+async function executeQueryTool(store, cwd, { toolName, args }) {
   const config = store.config;
   const entries = Array.isArray(config?.liveTools) ? config.liveTools : null;
   const allowedBuiltins = entries ? new Set(entries.filter((e) => typeof e === "string")) : null;
-  const cwd = page.cwd || process.cwd();
 
   async function runCmd(run, timeoutSec) {
     if (!Array.isArray(run) || run.length === 0 || !run.every((a) => typeof a === "string")) {
@@ -169,6 +183,10 @@ async function executeQueryTool(store, page, toolName, args) {
       return { text: stdout.trimEnd(), lines: stdout.split("\n").filter((l) => l.length > 0) };
     }
   }
+
+  // As in Herdr, a configured command takes precedence over a built-in.
+  const spec = store.commands.get(toolName);
+  if (spec) return runCmd(spec.run, spec.timeout);
 
   if (toolName === "git_status" && (!allowedBuiltins || allowedBuiltins.has("git_status"))) {
     const { stdout } = await runExecFile("git", [...GIT_READ, "status", "--porcelain=v2", "--branch"], {
@@ -234,12 +252,6 @@ async function executeQueryTool(store, page, toolName, args) {
     return { rows, count: rows.length };
   }
 
-  const named = configuredCommands(config);
-  if (named.has(toolName)) {
-    const spec = named.get(toolName);
-    return runCmd(spec.run, spec.timeout);
-  }
-
   if (toolName === "command" && config && config.agentCommands !== false) {
     return runCmd(args?.run, args?.timeout);
   }
@@ -302,6 +314,7 @@ class StandaloneStore {
       config = JSON.parse(fs.readFileSync(path.join(MOD_DIR, "config.json"), "utf8"));
     } catch {}
     this.config = config;
+    this.commands = configuredCommands(config);
 
     this.ui = createOpenUI();
     const { library, componentSignatures } = createOpenUIHerdrLibrary(this.ui, config);
@@ -412,14 +425,14 @@ class StandaloneStore {
 
     let parsed = null;
     let controls = [];
-    let formMeta = {};
-    let choiceMeta = {};
+    const queries = [];
     if (currentSource) {
       parsed = this.parser.parse(currentSource);
-      const analysis = analyzeControls(parsed.root, currentSource);
-      controls = analysis.controls;
-      formMeta = serializeFormMeta(analysis.formMeta);
-      choiceMeta = serializeChoiceMeta(analysis.choiceMeta);
+      controls = analyzeControls(parsed.root, currentSource).controls;
+      for (const query of parsed.queryStatements ?? []) {
+        const call = literalQueryCall(query, this.ui);
+        if (call) queries.push({ statementId: query.statementId, ...call });
+      }
     }
 
     const sentMap = parseAnswersJsonl(answersRaw);
@@ -431,12 +444,10 @@ class StandaloneStore {
       space_name: meta.space_name || "Standalone",
       ended: Boolean(meta.ended),
       updated_at: meta.updated_at || Date.now(),
-      cwd: meta.cwd || null,
       source: currentSource,
       hasRoot: Boolean(parsed?.root),
       controls,
-      formMeta,
-      choiceMeta,
+      queries,
       waitingCount,
       errorText,
       answersRaw,
@@ -466,7 +477,7 @@ class StandaloneStore {
         }
         return (b.updated_at || 0) - (a.updated_at || 0);
       })
-      .map(({ hasRoot, answersRaw, metaRaw, cwd, ...rest }) => rest);
+      .map(({ hasRoot, answersRaw, metaRaw, ...rest }) => rest);
 
     return {
       version: this.version,
@@ -1022,29 +1033,54 @@ before writing patches, then exits.`);
         return;
       }
 
-      if (url.pathname === "/api/query" && req.method === "POST") {
-        const body = await readJsonBody(req);
-        const pageId = String(body?.pageId ?? "");
-        const toolName = String(body?.toolName ?? "");
-        const args = body?.args && typeof body.args === "object" ? body.args : {};
-        const page = store.pages.get(pageId);
-        if (!page) {
-          res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ error: `Unknown page: ${pageId}` }));
-          return;
-        }
-        try {
-          const result = await executeQueryTool(store, page, toolName, args);
-          res.writeHead(200, {
+      if (url.pathname === "/api/query") {
+        const reply = (status, body) => {
+          res.writeHead(status, {
             "Content-Type": "application/json; charset=utf-8",
             "Cache-Control": "no-store",
           });
-          res.end(JSON.stringify({ result }));
-        } catch (err) {
-          res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-          res.end(JSON.stringify({ error: String(err?.message ?? err) }));
+          res.end(JSON.stringify(body));
+        };
+        if (req.method !== "POST") return reply(405, { error: "Use POST" });
+        const port = server.address().port;
+        const hosts = isLoopbackHost ? ["localhost", "127.0.0.1", "::1"] : [opts.host];
+        const sameOrigin = hosts.some((host) => {
+          const name = host.includes(":") ? `[${host}]` : host;
+          const own = new URL(`http://${name}:${port}`);
+          return req.headers.host?.toLowerCase() === own.host && req.headers.origin === own.origin;
+        });
+        if (!sameOrigin) return reply(403, { error: "Queries require the dashboard's own origin" });
+        if (req.headers["content-type"]?.split(";")[0] !== "application/json") {
+          return reply(415, { error: "Expected application/json" });
         }
-        return;
+        try {
+          const body = await readJsonBody(req);
+          const { pageId, statementId } = body ?? {};
+          if (!isSafeName(pageId) || !isSafeName(statementId) || Object.keys(body).length !== 2) {
+            return reply(400, { error: "Expected pageId and statementId" });
+          }
+          if (!store.pages.has(pageId)) return reply(404, { error: "Unknown page" });
+          const [source, metadata] = await Promise.all([
+            readPageFile(pagesDir, pageId, "page.oui"),
+            readPageFile(pagesDir, pageId, "meta.json"),
+          ]);
+          if (!source || !metadata) return reply(404, { error: "Unknown page" });
+          const meta = JSON.parse(metadata.toString());
+          if (meta.ended) return reply(403, { error: "Page has ended" });
+          const parsed = store.parser.parse(source.toString());
+          const query = parsed.queryStatements?.find((q) => q.statementId === statementId);
+          const call = query && literalQueryCall(query, store.ui);
+          if (!parsed.root || parsed.meta.errors.length || parsed.meta.unresolved.length || !call) {
+            return reply(404, { error: "No literal Query with that statement name" });
+          }
+          if (meta.cwd != null && (typeof meta.cwd !== "string" || !path.isAbsolute(meta.cwd))) {
+            return reply(400, { error: "Expected an absolute cwd in page metadata" });
+          }
+          const result = await executeQueryTool(store, meta.cwd ?? process.cwd(), call);
+          return reply(200, { result });
+        } catch (err) {
+          return reply(400, { error: String(err?.message ?? err) });
+        }
       }
 
       if (url.pathname.startsWith("/files/")) {
@@ -1074,25 +1110,17 @@ before writing patches, then exits.`);
           res.end("Forbidden");
           return;
         }
-        const pageDir = path.resolve(pagesDir, pageId);
-        const target = path.resolve(pageDir, relPath);
-        if (!target.startsWith(pageDir + path.sep)) {
-          res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
-          res.end("Forbidden");
-          return;
-        }
         try {
-          const st = await fsp.stat(target);
-          if (!st.isFile()) {
+          const data = await readPageFile(pagesDir, pageId, relPath);
+          if (!data) {
             res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
             res.end("Not found");
             return;
           }
-          const ext = path.extname(target).toLowerCase();
-          const ct = MIME_TYPES[ext] || "application/octet-stream";
-          const data = await fsp.readFile(target);
+          const ext = path.extname(relPath).toLowerCase();
           res.writeHead(200, {
-            "Content-Type": ct,
+            "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+            "Content-Security-Policy": "sandbox",
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-cache",
           });
@@ -1130,6 +1158,9 @@ before writing patches, then exits.`);
     const displayHost =
       opts.host.includes(":") && !opts.host.startsWith("[") ? `[${opts.host}]` : opts.host;
     console.log(`openui-dashboard standalone server listening on http://${displayHost}:${port}`);
+    if (!isLoopbackHost) {
+      console.warn("Warning: non-loopback bind exposes dashboard pages to the network. This server has no authentication.");
+    }
     console.log(`Watching pages: ${pagesDir}`);
     console.log(`Agent prompt: ${PROMPT_PATH}`);
   });
