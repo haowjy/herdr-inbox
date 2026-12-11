@@ -5,6 +5,10 @@
 **/jsconfig.json
 Cargo.lock.bak
 /snapshots/out
+/demo/out/
+/demo/cache/
+__pycache__/
+*.pyc
 .env
 # local design notes, spikes, and agent tooling (kept out of public repo)
 /spikes/

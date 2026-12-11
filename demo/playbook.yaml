@@ -1,0 +1,130 @@
+title: openui-dashboard narrated demo
+video:
+  width: 1600
+  height: 900
+  fps: 30
+  theme: dark
+
+tts:
+  provider: elevenlabs
+  voice_id: "JBFqnCBsd6RMkjVDRZzb"
+  model_id: "eleven_multilingual_v2"
+  api_key_file: "~/.config/openui-dashboard/elevenlabs.key"
+  fallback_segment_sec: 5.5
+  post_pad_sec: 0.6
+
+# Spaces and scripted agents created by `scripts/demo-video up`
+spaces:
+  - name: api-service
+    agents:
+      - role: auth-refactor
+        tab: auth-refactor
+        app: claude-code
+        state: done
+        mode: star
+        initial_patch: demo/patches/01-auth-plan.oui
+        followup_patch: demo/patches/02-auth-done.oui
+  - name: platform-ops
+    agents:
+      - role: eval-runner
+        tab: eval-runner
+        app: codex
+        state: working
+        mode: bg
+        initial_patch: demo/patches/bg-eval.oui
+      - role: webhook-retry
+        tab: webhook-retry
+        app: claude-code
+        state: working
+        mode: bg
+        initial_patch: demo/patches/bg-billing.oui
+
+focus_space: api-service
+prewarm_agent: auth-refactor
+
+segments:
+  - id: 01-sidebar
+    title: Sidebar Dashboards
+    narration: "Your coding agents run in herdr. Each one keeps a live dashboard page, and when one needs you, its card says so."
+    min_duration: 6.5
+    actions:
+      - wait: 0.6
+      - move: [120, 415]
+      - wait: 0.8
+      - snapshot: true
+
+  - id: 02-open-page
+    title: Split Page Beside Terminal
+    narration: "Click it, and the agent's page opens right beside its terminal."
+    min_duration: 5.0
+    actions:
+      - click: [120, 415]
+      - wait: 1.0
+      - snapshot: true
+
+  - id: 03-diagram
+    title: Plan Diagram
+    narration: "It draws its plan as a diagram, so you see the change before reading a line of it."
+    min_duration: 5.5
+    actions:
+      - move: [1220, 340]
+      - wait: 0.8
+      - snapshot: true
+
+  - id: 04-decision
+    title: Decision Card
+    narration: "Then it asks the one thing it needs from you, with its recommendation up front."
+    min_duration: 5.5
+    actions:
+      - move: [1120, 560]
+      - wait: 0.8
+      - snapshot: true
+
+  - id: 05-pick-and-note
+    title: Pick Option & Add Note
+    narration: "Pick an option, add a note if you want."
+    min_duration: 5.5
+    actions:
+      - click: [1080, 588]
+      - wait: 0.5
+      - click: [1120, 820]
+      - wait: 0.3
+      - type: "keep the old store read-only"
+      - wait: 0.5
+      - snapshot: true
+
+  - id: 06-send-and-enter
+    title: Send to Terminal & Press Enter
+    narration: "Send pastes your answer into the agent's terminal. Press Enter, and it gets back to work."
+    min_duration: 6.0
+    actions:
+      - click: [1535, 855]
+      - wait: 1.4
+      - snapshot: true
+      - key: Return
+      - wait: 0.6
+
+  - id: 07-live-update
+    title: Live Update & Test Evidence
+    narration: "The page updates live: the question clears, the plan moves forward, and the test run is right there as evidence."
+    min_duration: 7.5
+    actions:
+      - wait: 3.2
+      - wait_page_contains: { agent: auth-refactor, text: "Rollout progress", timeout: 12 }
+      - wait_mermaid: { timeout: 10, min_count: 2 }
+      - scroll: { x: 1220, y: 500, clicks: 7, direction: down }
+      - wait: 0.6
+      - snapshot: true
+
+  - id: 08-end-card
+    title: End Card
+    narration: "openui-dashboard. A page for every agent, in herdr or your browser."
+    min_duration: 5.0
+    actions:
+      - hide_cursor: true
+      - end_card:
+          title: "openui-dashboard"
+          subtitle: "A live page for every agent, in herdr or your browser."
+          install: "npx skills add haowjy/openui-dashboard"
+      - wait: 1.0
+      - snapshot: true

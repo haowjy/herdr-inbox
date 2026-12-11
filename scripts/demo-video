@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Repeatable, scripted, narrated demo video pipeline for openui-dashboard.
+# Usage:
+#   ./scripts/demo-video up       # start isolated sandbox & pre-warm Mermaid
+#   ./scripts/demo-video record   # generate TTS (or silent fallback), record & mux demo/out/demo.mp4
+#   ./scripts/demo-video down     # tear down isolated sandbox
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/.." && pwd)
+exec python3 "$repo/demo/runner.py" "$@"

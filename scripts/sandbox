@@ -26,8 +26,10 @@ start_display() {
   mkdir -p "$root"
   if [[ -f $root/xpid ]] && kill -0 "$(cat "$root/xpid")" 2>/dev/null; then return 0; fi
   rm -f "$root/weston.log" "$root/xvfb.log" "$root/display"
+  local width=${HERDR_APP_SANDBOX_WIDTH:-1400}
+  local height=${HERDR_APP_SANDBOX_HEIGHT:-900}
   if command -v weston >/dev/null 2>&1; then
-    weston --backend=headless --xwayland --socket="herdr-app-$name" --width=1400 --height=900 \
+    weston --backend=headless --xwayland --socket="herdr-app-$name" --width="$width" --height="$height" \
       --log="$root/weston.log" >/dev/null 2>&1 &
     echo $! >"$root/xpid"
     for _ in $(seq 50); do
@@ -45,7 +47,7 @@ start_display() {
   else
     # Pick a free Xvfb display via -displayfd
     exec 3>"$root/display_num"
-    setsid Xvfb -displayfd 3 -screen 0 1400x900x24 -nolisten tcp >"$root/xvfb.log" 2>&1 </dev/null &
+    setsid Xvfb -displayfd 3 -screen 0 "${width}x${height}x24" -nolisten tcp >"$root/xvfb.log" 2>&1 </dev/null &
     echo $! >"$root/xpid"
     exec 3>&-
     for _ in $(seq 50); do

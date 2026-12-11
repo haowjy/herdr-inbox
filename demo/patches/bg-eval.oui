@@ -1,0 +1,3 @@
+root = Stack([hdr, bar])
+hdr = CardHeader("Eval Harness (16k ctx)", "Running 48/60 prompts · 92.4% pass")
+bar = SingleStackedBarChart(["Passed", "Running", "Queued"], [44, 4, 12])
