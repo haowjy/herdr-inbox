@@ -128,6 +128,56 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
     case "CodeBlock": {
       const lang = String(p.language ?? "");
       const code = String(p.codeString ?? "").replace(/\\n/g, "\n");
+      // Interactive: the markdown view draws the code box (selectable), so the
+      // language and Copy sit in one slim row above it instead of a second frame.
+      if (interactive) {
+        const copiedKey = `${keyId}-copied`;
+        const copied = getUiState(copiedKey, false);
+        return div()
+          .w_full()
+          .min_w(0)
+          .flex()
+          .flex_col()
+          .gap(2)
+          .when(!compact, (el) =>
+            el.child(
+              div()
+                .h(20)
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .text_size(TYPE.xs)
+                .text_color(t.muted)
+                .child(lang)
+                .child(
+                  div()
+                    .id(`${keyId}-copy`)
+                    .h(20)
+                    .px(6)
+                    .flex()
+                    .items_center()
+                    .rounded(RADIUS.sm)
+                    .text_color(copied ? t.done : t.muted)
+                    .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                    .cursor_pointer()
+                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                    .on_click((_e, cx) => {
+                      cx.write_to_clipboard(code);
+                      setUiState(copiedKey, true);
+                      cx.timer.after(1500, () => setUiState(copiedKey, false));
+                    })
+                    .child(copied ? "Copied" : "Copy")
+                )
+            )
+          )
+          .child(
+            div()
+              .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
+              .text_color(t.foreground)
+              .child(selectableText(`${keyId}-code`, "```\n" + code + "\n```", true))
+          );
+      }
       return div()
         .w_full()
         .min_w(0)
@@ -156,11 +206,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
             .p(compact ? 6 : 10)
             .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
             .text_color(t.foreground)
-            .child(
-              interactive
-                ? selectableText(`${keyId}-code`, "```" + lang + "\n" + code + "\n```", true)
-                : code
-            )
+            .child(code)
         );
     }
 
