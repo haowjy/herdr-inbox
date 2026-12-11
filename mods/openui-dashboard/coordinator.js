@@ -1044,10 +1044,13 @@ class DashboardCoordinator {
       }
     }
     const composerNote = existingState?.composerNote ?? "";
+    // Per-answer details, keyed by control. Kept through unstage/re-pick so a
+    // slip doesn't lose typing; cleared on Send (for sent answers) and Clear.
+    const details = new Map();
+    for (const [k, v] of existingState?.details ?? []) {
+      if (validKeys.has(k)) details.set(k, v);
+    }
     const composerResetSeq = existingState?.composerResetSeq ?? 0;
-    const composerTarget = staged.has(existingState?.composerTarget)
-      ? existingState.composerTarget
-      : null;
 
     const liveControls = analysis.controls.filter((c) => !sentMap.has(c.key));
     const isEnded = Boolean(meta.ended);
@@ -1086,7 +1089,7 @@ class DashboardCoordinator {
       formValues,
       composerNote,
       composerResetSeq,
-      composerTarget,
+      details,
       uiState: existingState?.uiState ?? new Map(),
       changedStatements,
       liveControls,
@@ -1255,11 +1258,9 @@ class DashboardCoordinator {
       control,
       label,
       message,
-      details: prev?.details ?? "",
       buttonLabel: buttonLabel ?? prev?.buttonLabel ?? null,
       buttonMessage: buttonMessage ?? prev?.buttonMessage ?? null,
     });
-    if (!prev || buttonLabel !== undefined) this.setComposerTarget(pageId, formKey);
     page.lastSendError = null;
     this.notifyAll();
   }
@@ -1267,11 +1268,31 @@ class DashboardCoordinator {
   formatStagedAnswers(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return "";
-    return formatAnswers([...page.staged.values()], page.composerNote, page.pageDir);
+    return formatAnswers(this.stagedWithDetails(page), page.composerNote, page.pageDir);
   }
 
-  // The composer edits the details of the staged answer named by
-  // composerTarget, or the general note when composerTarget is null.
+  // Staged answers in the order their questions appear on the page.
+  stagedInPageOrder(page) {
+    const order = new Map(page.analysis.controls.map((c, i) => [c.key, i]));
+    return [...page.staged.entries()].sort(
+      ([a], [b]) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity)
+    );
+  }
+
+  stagedWithDetails(page) {
+    return this.stagedInPageOrder(page).map(([key, item]) => ({
+      ...item,
+      details: page.details.get(key) ?? "",
+    }));
+  }
+
+  setAnswerDetails(pageId, controlKey, text) {
+    const page = this.pages.get(pageId);
+    if (!page) return;
+    page.details.set(controlKey, String(text ?? ""));
+    this.notifyAll();
+  }
+
   setComposerNote(pageId, text) {
     const page = this.pages.get(pageId);
     if (!page) return;
@@ -1279,33 +1300,10 @@ class DashboardCoordinator {
     this.notifyAll();
   }
 
-  setAnswerDetails(pageId, text) {
-    const item = this.targetAnswer(this.pages.get(pageId));
-    if (!item) return;
-    item.details = String(text ?? "");
-    this.notifyAll();
-  }
-
-  targetAnswer(page) {
-    return page?.composerTarget ? page.staged.get(page.composerTarget) ?? null : null;
-  }
-
-  // Bumping composerResetSeq makes each view reload its composer textareas.
-  setComposerTarget(pageId, controlKey) {
-    const page = this.pages.get(pageId);
-    if (!page) return;
-    const next = controlKey && page.staged.has(controlKey) ? controlKey : null;
-    if (next === page.composerTarget) return;
-    page.composerTarget = next;
-    page.composerResetSeq = (page.composerResetSeq ?? 0) + 1;
-    this.notifyAll();
-  }
-
   unstage(pageId, controlKey) {
     const page = this.pages.get(pageId);
     if (!page || !page.staged.has(controlKey)) return;
     page.staged.delete(controlKey);
-    if (page.composerTarget === controlKey) this.setComposerTarget(pageId, null);
     this.notifyAll();
   }
 
@@ -1313,8 +1311,8 @@ class DashboardCoordinator {
     const page = this.pages.get(pageId);
     if (!page) return;
     page.staged.clear();
+    page.details.clear();
     page.composerNote = "";
-    page.composerTarget = null;
     page.composerResetSeq = (page.composerResetSeq ?? 0) + 1;
     page.lastSendError = null;
     this.notifyAll();
@@ -1329,10 +1327,9 @@ class DashboardCoordinator {
 
     const existing = page.staged.get(controlKey);
     if (existing && existing.message === message) {
-      this.unstage(pageId, controlKey);
+      page.staged.delete(controlKey);
     } else {
-      page.staged.set(controlKey, { control, label, message, details: existing?.details ?? "" });
-      this.setComposerTarget(pageId, controlKey);
+      page.staged.set(controlKey, { control, label, message });
     }
     page.lastSendError = null;
     this.notifyAll();
@@ -1341,7 +1338,7 @@ class DashboardCoordinator {
   async sendStagedAnswers(pageId, cx) {
     const page = this.pages.get(pageId);
     if (!page || page.sending) return;
-    const items = [...page.staged.values()];
+    const items = this.stagedWithDetails(page);
     const note = String(page.composerNote ?? "").trim();
     const pageDir = page.pageDir ?? `${this.pagesRoot()}/${page.pageId}`;
     const combinedText = formatAnswers(items, note, pageDir);
@@ -1376,13 +1373,13 @@ class DashboardCoordinator {
           const key = `${e.statement}#${e.place}@${e.hash}`;
           latest.sentMap.set(key, e);
           latest.staged.delete(key);
+          latest.details.delete(key);
         }
         latest.liveControls = latest.analysis.controls.filter((c) => !latest.sentMap.has(c.key));
         latest.waitingCount = latest.ended ? 0 : latest.liveControls.length;
       }
       const latest = this.pages.get(pageId) ?? cur;
       latest.composerNote = "";
-      latest.composerTarget = null;
       latest.composerResetSeq = (latest.composerResetSeq ?? 0) + 1;
       latest.lastSendError = appendErr;
     } finally {

@@ -456,10 +456,13 @@ export function formatAnswers(items, note = "", pageDir = "") {
     : "[openui-dashboard]";
   const parts = [header];
   if (hasItems) {
-    const numbered = items.length > 1;
-    const indent = numbered ? "   " : "";
-    for (const [idx, it] of items.entries()) {
-      parts.push(numbered ? `${idx + 1}. ${it.message}` : it.message);
+    // Bullets, not numbers: questions on a page aren't numbered, and answers
+    // are in click order, so "2." would point at nothing.
+    const bulleted = items.length > 1;
+    const indent = bulleted ? "  " : "";
+    for (const it of items) {
+      const [first, ...rest] = String(it.message ?? "").split("\n");
+      parts.push(bulleted ? `- ${first}` : first, ...rest.map((l) => indent + l));
       const details = String(it.details ?? "").trim();
       if (details) {
         const lines = details.split("\n");
