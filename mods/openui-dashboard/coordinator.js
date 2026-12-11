@@ -225,9 +225,44 @@ function resolveLiveTerminals() {
   return out;
 }
 
-// Fixed, read-only tool map confined to one page's terminal cwd and filtered by config.liveTools.
-function buildPageTools(getPage, config) {
-  const allowed = Array.isArray(config?.liveTools) ? new Set(config.liveTools) : null;
+// Tools a page's Query can call, all run in the page's terminal cwd on its machine:
+// - built-ins (git_status, git_diff_stat, agents), on when named in config.liveTools;
+// - commands named in config.liveTools as { name, run: [argv...], timeout? };
+// - "command", an inline { run: [argv...] } the agent writes on the page, unless
+//   config.agentCommands is false.
+// A command's stdout is its result: JSON when it parses, else { text, lines }.
+const COMMAND_TIMEOUT_MS = 20000;
+
+function buildPageTools(getPage, config, ran) {
+  const entries = Array.isArray(config?.liveTools) ? config.liveTools : null;
+  const allowed = entries ? new Set(entries.filter((e) => typeof e === "string")) : null;
+
+  async function runCommand(run, timeoutSec) {
+    if (!Array.isArray(run) || run.length === 0 || !run.every((a) => typeof a === "string")) {
+      throw new Error('command needs run: ["program", "arg", ...]');
+    }
+    const p = getPage();
+    if (!p?.cwd) throw new Error("No working directory for this terminal");
+    const label = run.join(" ");
+    ran.add(label);
+    const timeout = Math.min(120, Math.max(1, Number(timeoutSec) || 0)) * 1000 || COMMAND_TIMEOUT_MS;
+    const res = await exec(run[0], run.slice(1), { cwd: p.cwd, on: p.machine ?? null, timeout });
+    if (res.code !== 0) throw new Error(res.stderr?.trim() || `${label} exited with ${res.code}`);
+    const text = String(res.stdout ?? "");
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { text: text.trimEnd(), lines: text.split("\n").filter((l) => l.length > 0) };
+    }
+  }
+
+  const commands = Object.create(null);
+  for (const e of entries ?? []) {
+    if (e && typeof e === "object" && typeof e.name === "string" && e.name !== "command") {
+      commands[e.name] = () => runCommand(e.run, e.timeout);
+    }
+  }
+
   const all = {
     async git_status() {
       const p = getPage();
@@ -314,6 +349,8 @@ function buildPageTools(getPage, config) {
   for (const [name, fn] of Object.entries(all)) {
     if (!allowed || allowed.has(name)) out[name] = fn;
   }
+  Object.assign(out, commands);
+  if (config?.agentCommands !== false) out.command = (args) => runCommand(args?.run, args?.timeout);
   return out;
 }
 
@@ -519,7 +556,9 @@ class DashboardCoordinator {
       },
     });
     const { library } = createOpenUIHerdrLibrary(rtUi, this.config);
-    const tools = buildPageTools(() => this.pages.get(pageId), this.config);
+    // Commands this page has run, for the page header; lives as long as the runtime.
+    const ran = new Set();
+    const tools = buildPageTools(() => this.pages.get(pageId), this.config, ran);
     const runtime = rtUi.createRendererRuntime({
       library,
       toolProvider: () => tools,
@@ -563,6 +602,7 @@ class DashboardCoordinator {
 
     this.runtimes.set(pageId, {
       source: curSource,
+      ran,
       rerender(nextSource) {
         curSource = nextSource;
         const tree = runtime.render(curSource, false);

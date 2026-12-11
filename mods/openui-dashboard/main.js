@@ -1275,6 +1275,28 @@ export default class OpenUIDashboard extends View {
           .items_center()
           .gap(8)
           .flex_none()
+          // Commands this page's Query runs on a timer: named here so nothing
+          // runs unseen; hover lists them.
+          .when((coordinator.runtimes.get(page.pageId)?.ran.size ?? 0) > 0, (el) =>
+            el.child(
+              div()
+                .id(`live-cmds-${page.pageId}`)
+                .px(6)
+                .h(18)
+                .flex()
+                .items_center()
+                .rounded(RADIUS.sm)
+                .bg(t.working + "1f")
+                .text_size(TYPE.xs)
+                .text_color(t.working)
+                .tooltip(`Runs: ${[...coordinator.runtimes.get(page.pageId).ran].join(" · ")}`)
+                .child(
+                  coordinator.runtimes.get(page.pageId).ran.size === 1
+                    ? `runs ${[...coordinator.runtimes.get(page.pageId).ran][0]}`
+                    : `runs ${coordinator.runtimes.get(page.pageId).ran.size} commands`
+                )
+            )
+          )
           .child(
             div()
               .text_size(TYPE.xs)

@@ -98,4 +98,4 @@ Before finishing, walk your output and verify:
 | `reference/cards.md` | Read when you need comparison/feature card grids, strikethrough before/after metrics, or image-header cards (13 components) |
 | `reference/charts.md` | Read when comparing numbers visually: bar/stacked/horizontal bars, line/area trends, pie/donut shares, radar, radial progress, or X/Y scatter plots (13 components) |
 | `reference/layout.md` | Read when tucking dense detail into collapsible accordions, swipeable carousels, or confirmation modals (4 components) |
-| `reference/live-tools.md` | Read when the page should auto-refresh live repo or workspace data (git_status, git_diff_stat, agents) via Query(...) |
+| `reference/live-tools.md` | Read when the page should auto-refresh live data via Query(...): git_status, git_diff_stat, agents, command (your own command) |
