@@ -1,4 +1,4 @@
-import { div, image } from "gpui-kit";
+import { div, image, svg } from "gpui-kit";
 import { TextView } from "gpui-base";
 import { exec } from "herdr";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
@@ -362,6 +362,97 @@ export function extractIconSpec(iconProp) {
   };
 }
 
+export const LUCIDE_ICONS = new Set([
+  "activity", "alert-circle", "alert-triangle", "arrow-down", "arrow-down-right", "arrow-left",
+  "arrow-right", "arrow-up", "arrow-up-down", "arrow-up-right", "award", "ban", "bar-chart",
+  "bar-chart-2", "bar-chart-3", "bell", "bell-ring", "book", "book-open", "bookmark", "box",
+  "bug", "building", "building-2", "calendar", "calendar-days", "camera", "chart-bar",
+  "chart-column", "chart-line", "chart-pie", "check", "check-check", "check-circle",
+  "check-circle-2", "check-square", "chevron-down", "chevron-left", "chevron-right", "chevron-up",
+  "chevrons-left", "chevrons-right", "circle-alert", "circle-check", "circle-check-big",
+  "circle-help", "circle-plus", "circle-x", "clipboard", "clock", "cloud", "code", "code-2",
+  "cog", "command", "compass", "copy", "cpu", "credit-card", "database", "dollar-sign",
+  "download", "edit", "edit-2", "ellipsis", "ellipsis-vertical", "external-link", "eye",
+  "eye-off", "file", "file-code", "file-text", "filter", "flag", "flame", "folder", "folder-open",
+  "funnel", "gauge", "git-branch", "git-commit", "git-commit-horizontal", "git-merge",
+  "git-pull-request", "globe", "grid", "hash", "heart", "help-circle", "home", "house", "image",
+  "inbox", "info", "key", "layers", "layout", "layout-dashboard", "layout-grid", "line-chart",
+  "link", "link-2", "list", "lock", "lock-open", "mail", "map-pin", "maximize", "maximize-2",
+  "menu", "message-circle", "message-square", "minimize", "minimize-2", "minus", "moon",
+  "more-horizontal", "more-vertical", "music", "package", "pause", "pencil", "percent", "phone",
+  "pie-chart", "pin", "play", "plus", "plus-circle", "redo", "redo-2", "refresh-cw", "rocket",
+  "rotate-ccw", "rotate-cw", "search", "send", "server", "settings", "share", "share-2", "shield",
+  "shield-alert", "shield-check", "sliders", "sliders-horizontal", "sliders-vertical", "sparkles",
+  "square", "square-check", "square-pen", "star", "sun", "table", "tag", "tags", "target",
+  "terminal", "thumbs-down", "thumbs-up", "timer", "trash", "trash-2", "trending-down",
+  "trending-up", "triangle-alert", "trophy", "type", "undo", "undo-2", "unlock", "upload", "user",
+  "user-check", "users", "video", "wallet", "wifi", "wrench", "x", "x-circle", "zap",
+]);
+
+const CATEGORY_ICONS = {
+  status: "circle-check",
+  navigation: "arrow-right",
+  action: "zap",
+  media: "image",
+  chart: "bar-chart-2",
+  finance: "dollar-sign",
+  communication: "mail",
+  development: "code",
+  code: "code",
+  file: "file",
+  files: "folder",
+  user: "user",
+  users: "users",
+  time: "clock",
+  calendar: "calendar",
+  security: "shield",
+  weather: "sun",
+  location: "map-pin",
+  alert: "alert-circle",
+};
+
+export function resolveLucideIcon(name, category = "") {
+  const key = String(name ?? "").trim().toLowerCase().replace(/[_\s]+/g, "-");
+  if (key && LUCIDE_ICONS.has(key)) return key;
+  if (key) {
+    const parts = key.split("-");
+    for (const part of parts) {
+      if (LUCIDE_ICONS.has(part)) return part;
+    }
+  }
+  const cat = String(category ?? "").trim().toLowerCase();
+  if (cat && CATEGORY_ICONS[cat] && LUCIDE_ICONS.has(CATEGORY_ICONS[cat])) {
+    return CATEGORY_ICONS[cat];
+  }
+  return null;
+}
+
+export function renderLucideIcon(nameOrSpec, opts = {}) {
+  const spec = typeof nameOrSpec === "string"
+    ? { name: nameOrSpec, category: opts.category ?? "" }
+    : extractIconSpec(nameOrSpec);
+  const size = opts.size ?? 14;
+  const color = opts.color ?? null;
+  const resolved = resolveLucideIcon(spec.name, spec.category || opts.category || "");
+  if (resolved) {
+    let el = svg(`mods/openui-dashboard/icons/lucide/${resolved}.svg`).size(size).flex_none();
+    if (color) el = el.text_color(color);
+    return el;
+  }
+  const glyph = iconGlyph(spec.name, spec.category || opts.category || "");
+  let fallback = div()
+    .w(size)
+    .h(size)
+    .flex_none()
+    .flex()
+    .items_center()
+    .justify_center()
+    .text_size(Math.max(10, size - 2))
+    .child(glyph);
+  if (color) fallback = fallback.text_color(color);
+  return fallback;
+}
+
 export function iconGlyph(name, category = "") {
   const key = String(name ?? "").trim().toLowerCase().replace(/[_\s]+/g, "-");
   if (key && LUCIDE_GLYPHS[key]) return LUCIDE_GLYPHS[key];
@@ -379,8 +470,6 @@ export function iconGlyph(name, category = "") {
 }
 
 export function renderIconBadge(iconProp, opts, t) {
-  const { name, category } = extractIconSpec(iconProp);
-  const glyph = iconGlyph(name, category);
   const variant = opts?.variant ?? "neutral";
   const size = opts?.size ?? "m";
 
@@ -393,15 +482,17 @@ export function renderIconBadge(iconProp, opts, t) {
       ? 36
       : size === "xl"
       ? 42
-      : 30;
-  const fontSize =
+      : 32;
+  const iconPx =
     size === "xs"
-      ? COMPACT_TYPE.xs
+      ? 12
       : size === "s" || size === "sm"
-      ? TYPE.xs
-      : size === "l" || size === "lg" || size === "xl"
-      ? TYPE.lg
-      : TYPE.sm;
+      ? 14
+      : size === "l" || size === "lg"
+      ? 18
+      : size === "xl"
+      ? 20
+      : 16;
 
   let bg = t.raised;
   let fg = t.foreground;
@@ -438,17 +529,14 @@ export function renderIconBadge(iconProp, opts, t) {
     .w(boxPx)
     .h(boxPx)
     .flex_none()
-    .rounded(RADIUS.md)
+    .rounded(RADIUS.lg)
     .bg(bg)
     .border_1()
     .border_color(border)
     .flex()
     .items_center()
     .justify_center()
-    .text_size(fontSize)
-    .font_semibold()
-    .text_color(fg)
-    .child(glyph);
+    .child(renderLucideIcon(iconProp, { size: iconPx, color: fg }));
 }
 
 export function variantTint(variant, t) {
@@ -468,15 +556,16 @@ export function variantTint(variant, t) {
 }
 
 export function renderTag(text, variant, size, t, iconProp = null, interactive = false, tagId = "tag") {
+  const height = size === "sm" ? 24 : size === "lg" ? 36 : 32;
   const px = size === "sm" ? 6 : size === "lg" ? 12 : 8;
-  const py = size === "sm" ? 3 : size === "lg" ? 6 : 5;
-  const radius = size === "lg" ? RADIUS.md : RADIUS.sm;
+  const radius = size === "lg" ? RADIUS.lg : RADIUS.md;
   const fontSize = size === "sm" ? COMPACT_TYPE.xs : size === "lg" ? TYPE.sm : TYPE.xs;
   const { bg, fg } = variantTint(variant, t);
   const spec = iconProp ? extractIconSpec(iconProp) : null;
-  const glyph = spec && (spec.name || spec.category) ? iconGlyph(spec.name, spec.category) : null;
+  const hasIcon = Boolean(spec && (spec.name || spec.category));
 
   return div()
+    .h(height)
     .max_w_full()
     .overflow_hidden()
     .flex()
@@ -484,13 +573,12 @@ export function renderTag(text, variant, size, t, iconProp = null, interactive =
     .items_center()
     .gap(size === "sm" ? 4 : 6)
     .px(px)
-    .py(py)
     .rounded(radius)
     .bg(bg)
     .text_size(fontSize)
     .font_medium()
     .text_color(fg)
-    .when(Boolean(glyph), (el) => el.child(div().flex_none().text_size(fontSize).text_color(fg).child(glyph)))
+    .when(hasIcon, (el) => el.child(renderLucideIcon(spec, { size: 14, color: fg })))
     .child(div().min_w(0).whitespace_nowrap().truncate().child(selectablePlain(`${tagId}-txt`, text, interactive, fg)));
 }
 

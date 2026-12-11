@@ -3,7 +3,7 @@ import { TextView } from "gpui-base";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 import {
   extractButtonAction,
-  iconGlyph,
+  renderLucideIcon,
   urlOpener,
   renderSafeImage,
   renderTag,
@@ -490,11 +490,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
     }
 
     case "Icon": {
-      const glyph = iconGlyph(p.name, p.category);
-      return div()
-        .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
-        .text_color(t.foreground)
-        .child(glyph);
+      return renderLucideIcon(p, { size: compact ? 13 : 16, color: t.foreground });
     }
 
     case "ListBlock": {
