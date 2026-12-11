@@ -1608,6 +1608,26 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         rowsEl.child(row);
       }
 
+      if (hoveredRow >= 0 && hoveredRow < labels.length && !compact) {
+        const estRowH = isStacked ? 48 : 24 + visibleSeries.length * 26;
+        const rowStride = estRowH + 16;
+        const totalEstH = labels.length * rowStride;
+        const estTooltipH = 38 + visibleSeries.length * 22;
+        const rawTop = hoveredRow * rowStride + 8;
+        const rowTopPx = Math.max(4, Math.min(rawTop, Math.max(4, totalEstH - estTooltipH)));
+        rowsEl.child(
+          renderChartTooltip(
+            labels[hoveredRow],
+            visibleSeries.map((s) => ({
+              color: s.color,
+              label: s.category,
+              value: formatCompactNum(s.values[hoveredRow] ?? 0),
+            })),
+            { t, popoverBg, alignRight: true, top: rowTopPx }
+          )
+        );
+      }
+
       const xAxisRow = compact ? null : renderPositionedXAxis(ticks, toXPct, t);
       const explicitH = !compact && Number(p.height) > 0 ? Math.max(120, Number(p.height) - 40) : null;
       const rowsBody = explicitH != null ? div().w_full().h(explicitH).overflow_y_scrollbar().child(rowsEl) : rowsEl;
@@ -1641,22 +1661,6 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
               hiddenSet,
               onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, seriesList.length, getUiState, setUiState),
             }
-          )
-        );
-      }
-
-      if (hoveredRow >= 0 && hoveredRow < labels.length && !compact) {
-        const estRowH = isStacked ? 48 : 24 + visibleSeries.length * 26;
-        const rowTopPx = Math.max(6, hoveredRow * (estRowH + 16) + 8);
-        box.child(
-          renderChartTooltip(
-            labels[hoveredRow],
-            visibleSeries.map((s) => ({
-              color: s.color,
-              label: s.category,
-              value: formatCompactNum(s.values[hoveredRow] ?? 0),
-            })),
-            { t, popoverBg, alignRight: true, top: rowTopPx }
           )
         );
       }
