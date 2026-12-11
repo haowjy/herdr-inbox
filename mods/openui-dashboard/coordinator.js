@@ -10,6 +10,8 @@ import {
   panes,
   readTextFile,
   run,
+  setShared,
+  shared,
   spaces,
   terminals,
   watchFolder,
@@ -33,6 +35,7 @@ import {
 const LONG_IDLE_MS = 30 * 60 * 1000; // 30 minutes
 const HIGHLIGHT_MS = 2500;
 const MIN_REFRESH_MS = 5000;
+const PAUSED_KEY = "openui-dashboard.pausedQueries";
 const MAX_ENDED_PER_SPACE = 20;
 const IMAGE_LOAD_STALE_MS = 30 * 1000;
 const IMAGE_READ_SCRIPT =
@@ -515,6 +518,19 @@ class DashboardCoordinator {
     }
   }
 
+  // Pages whose user paused their live queries, kept in herdr's shared store so a
+  // pause survives closing the tab and restarting herdr. Opening the page still
+  // runs each query once; only the repeats stop.
+  isQueryPaused(pageId) {
+    const ids = shared(PAUSED_KEY);
+    return Array.isArray(ids) && ids.includes(pageId);
+  }
+
+  setQueryPaused(pageId, paused) {
+    const ids = (Array.isArray(shared(PAUSED_KEY)) ? shared(PAUSED_KEY) : []).filter((id) => id !== pageId);
+    setShared(PAUSED_KEY, paused ? [...ids, pageId] : ids);
+  }
+
   disposeRuntime(pageId) {
     const rt = this.runtimes.get(pageId);
     if (!rt) return;
@@ -526,6 +542,8 @@ class DashboardCoordinator {
 
   ensurePageRuntime(pageId, source, parsed, isEnded) {
     const hasQueries = (parsed?.queryStatements?.length ?? 0) > 0;
+    // A pause belongs to this agent's run: a later agent in the same terminal starts unpaused.
+    if (isEnded && this.isQueryPaused(pageId)) this.setQueryPaused(pageId, false);
     if (!hasQueries || isEnded || !this.ownerCx) {
       this.disposeRuntime(pageId);
       return;
@@ -544,8 +562,8 @@ class DashboardCoordinator {
       setInterval: (cb, ms) => {
         const clamped = Math.max(MIN_REFRESH_MS, Number(ms) || MIN_REFRESH_MS);
         return ownerCx.timer.every(clamped, () => {
-          // Pause live refresh while the window is hidden
-          if (herdrWindow()?.visible === false) return;
+          // Pause live refresh while the window is hidden or the user paused this page
+          if (herdrWindow()?.visible === false || this.isQueryPaused(pageId)) return;
           cb();
         });
       },

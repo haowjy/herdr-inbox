@@ -1276,27 +1276,31 @@ export default class OpenUIDashboard extends View {
           .gap(8)
           .flex_none()
           // Commands this page's Query runs on a timer: named here so nothing
-          // runs unseen; hover lists them.
-          .when((coordinator.runtimes.get(page.pageId)?.ran.size ?? 0) > 0, (el) =>
-            el.child(
+          // runs unseen (hover lists them); clicking pauses or resumes them.
+          .when((coordinator.runtimes.get(page.pageId)?.ran.size ?? 0) > 0, (el) => {
+            const ran = [...coordinator.runtimes.get(page.pageId).ran];
+            const paused = coordinator.isQueryPaused(page.pageId);
+            const color = paused ? t.muted : t.working;
+            return el.child(
               div()
                 .id(`live-cmds-${page.pageId}`)
                 .px(6)
                 .h(18)
                 .flex()
                 .items_center()
+                .gap(4)
                 .rounded(RADIUS.sm)
-                .bg(t.working + "1f")
+                .bg(paused ? t.hover : t.working + "1f")
                 .text_size(TYPE.xs)
-                .text_color(t.working)
-                .tooltip(`Runs: ${[...coordinator.runtimes.get(page.pageId).ran].join(" · ")}`)
-                .child(
-                  coordinator.runtimes.get(page.pageId).ran.size === 1
-                    ? `runs ${[...coordinator.runtimes.get(page.pageId).ran][0]}`
-                    : `runs ${coordinator.runtimes.get(page.pageId).ran.size} commands`
-                )
-            )
-          )
+                .text_color(color)
+                .cursor_pointer()
+                .hover((s) => s.opacity(0.8))
+                .tooltip(`${paused ? "Paused; click to resume" : "Click to pause"}. Runs: ${ran.join(" · ")}`)
+                .on_click(() => coordinator.setQueryPaused(page.pageId, !paused))
+                .child(modIcon(paused ? "play" : "pause", 10, color))
+                .child(ran.length === 1 ? ran[0] : `${ran.length} commands`)
+            );
+          })
           .child(
             div()
               .text_size(TYPE.xs)
