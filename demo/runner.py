@@ -8,6 +8,9 @@ Subcommands:
   record   Generate TTS (or silent fallback), run `up`, record the playbook with
            GStreamer + Cairo cursor, speed-up badge and title/end card overlay,
            mux video+audio into demo/out/demo.mp4, and build demo/out/contact-sheet.png.
+  remux    Lay current playbook narration over an existing recorded MP4 using its
+           timings.json (no new Claude run or screen capture), verifying every
+           voiced line fits inside its segment with post_pad margin.
   down     Tear down the isolated demo sandbox cleanly.
 
 Needs: GStreamer 1.x with ximagesrc, openh264enc, mp4mux, mpg123audiodec and
@@ -1405,6 +1408,7 @@ def assemble_and_mux(
 
     pcm_path = final_mp4.with_suffix(".audio.pcm")
     pcm_path.write_bytes(buf)
+    tmp_mp4 = final_mp4.with_suffix(".mux.tmp.mp4")
 
     cmd = [
         "gst-launch-1.0",
@@ -1413,6 +1417,8 @@ def assemble_and_mux(
         f"location={video_mp4}",
         "!",
         "qtdemux",
+        "name=demux",
+        "demux.video_0",
         "!",
         "h264parse",
         "!",
@@ -1442,14 +1448,16 @@ def assemble_and_mux(
         "name=mux",
         "!",
         "filesink",
-        f"location={final_mp4}",
+        f"location={tmp_mp4}",
     ]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             raise RuntimeError(f"Failed to mux {final_mp4}: {res.stderr.strip()}")
+        tmp_mp4.replace(final_mp4)
     finally:
         pcm_path.unlink(missing_ok=True)
+        tmp_mp4.unlink(missing_ok=True)
 
 
 def build_contact_sheet(frames: list[dict], out_path: Path) -> None:
@@ -2432,11 +2440,82 @@ def cmd_record(playbook: dict, keep: bool = False, out_mp4: Path | None = None, 
         print(f"  {t['id']:20s}  start={t['start_sec']:5.2f}s  dur={t['duration_sec']:5.2f}s{extra}")
 
 
+def cmd_remux(
+    playbook: dict,
+    in_mp4: Path | None = None,
+    timings_path: Path | None = None,
+    out_mp4: Path | None = None,
+    no_tts: bool = False,
+) -> None:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    t_path = timings_path if timings_path is not None else (OUT_DIR / "timings.json")
+    if not t_path.is_file():
+        raise FileNotFoundError(f"Timings file not found: {t_path}")
+    timings_data = json.loads(t_path.read_text(encoding="utf-8"))
+
+    src_mp4 = in_mp4 if in_mp4 is not None else Path(timings_data.get("video", OUT_DIR / "demo.mp4"))
+    if not src_mp4.is_file():
+        raise FileNotFoundError(f"Input video not found: {src_mp4}")
+    final_mp4 = out_mp4 if out_mp4 is not None else (OUT_DIR / "demo.mp4")
+
+    has_narration, audio_plan = prepare_audio(playbook, no_tts=no_tts)
+    post_pad = float(playbook.get("tts", {}).get("post_pad_sec", 0.6))
+    total_sec = float(timings_data["total_sec"])
+    segments = timings_data["segments"]
+
+    audio_segments: list[tuple[float, bytes]] = []
+    updated_segments: list[dict] = []
+    overflows: list[str] = []
+
+    for i, seg in enumerate(segments):
+        sid = seg["id"]
+        if sid not in audio_plan:
+            raise KeyError(f"Segment {sid!r} in {t_path} not found in playbook")
+        start_sec = float(seg["start_sec"])
+        dur_sec = float(seg["duration_sec"])
+        next_start = float(segments[i + 1]["start_sec"]) if i + 1 < len(segments) else total_sec
+        window_sec = min(dur_sec, max(0.0, next_start - start_sec))
+        audio_sec = float(audio_plan[sid]["audio_sec"])
+        if audio_sec > 0.0 and audio_sec + post_pad > window_sec:
+            overflows.append(
+                f"{sid}: audio={audio_sec:.2f}s + pad={post_pad:.2f}s ({audio_sec + post_pad:.2f}s) > window={window_sec:.2f}s"
+            )
+        audio_segments.append((start_sec, audio_plan[sid]["pcm"]))
+        updated = dict(seg)
+        updated["audio_sec"] = round(audio_sec, 3)
+        updated_segments.append(updated)
+
+    if overflows:
+        raise RuntimeError(
+            "Cannot remux without clipping or crowding narration:\n  " + "\n  ".join(overflows)
+        )
+
+    print(f"[remux] Muxing {src_mp4} + {'narration' if has_narration else 'silent audio'} -> {final_mp4}")
+    assemble_and_mux(src_mp4, audio_segments, total_sec, final_mp4)
+
+    timings_data["narrated"] = has_narration
+    timings_data["video"] = str(final_mp4)
+    timings_data["segments"] = updated_segments
+    t_path.write_text(json.dumps(timings_data, indent=2) + "\n", encoding="utf-8")
+
+    print("\n=== Demo video remux complete ===")
+    print(f"Source:        {src_mp4}")
+    print(f"Video:         {final_mp4}")
+    print(f"Timings:       {t_path}")
+    print(f"Total:         {total_sec:.2f}s ({'narrated' if has_narration else 'silent'})")
+    for t in updated_segments:
+        margin = t["duration_sec"] - t["audio_sec"]
+        audio_info = f"  audio={t['audio_sec']:5.2f}s  margin=+{margin:.2f}s" if t["audio_sec"] > 0 else "  (silent)"
+        print(f"  {t['id']:20s}  start={t['start_sec']:5.2f}s  dur={t['duration_sec']:5.2f}s{audio_info}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Narrated demo video pipeline for openui-dashboard")
-    ap.add_argument("command", choices=["up", "record", "down"])
+    ap.add_argument("command", choices=["up", "record", "remux", "down"])
     ap.add_argument("--playbook", default=str(DEFAULT_PLAYBOOK), help="Path to playbook YAML")
     ap.add_argument("--keep", action="store_true", help="Keep sandbox running after record")
+    ap.add_argument("--in", dest="in_mp4", default="", help="Input MP4 for remux (default: video from timings.json)")
+    ap.add_argument("--timings", default="", help="Timings JSON for remux (default: demo/out/timings.json)")
     ap.add_argument("--out", default="", help="Optional output MP4 path (default: demo/out/demo.mp4)")
     ap.add_argument("--no-tts", action="store_true", help="Use cached TTS only; leave uncached lines silent")
     args = ap.parse_args()
@@ -2449,6 +2528,11 @@ def main() -> None:
     elif args.command == "record":
         out_mp4 = Path(args.out).resolve() if args.out else None
         cmd_record(playbook, keep=args.keep, out_mp4=out_mp4, no_tts=args.no_tts)
+    elif args.command == "remux":
+        in_mp4 = Path(args.in_mp4).resolve() if args.in_mp4 else None
+        timings_path = Path(args.timings).resolve() if args.timings else None
+        out_mp4 = Path(args.out).resolve() if args.out else None
+        cmd_remux(playbook, in_mp4=in_mp4, timings_path=timings_path, out_mp4=out_mp4, no_tts=args.no_tts)
 
 
 if __name__ == "__main__":

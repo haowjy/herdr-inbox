@@ -3,6 +3,7 @@
 # Usage:
 #   ./scripts/demo-video up       # start isolated sandbox & wait for Claude prompt
 #   ./scripts/demo-video record   # generate TTS (or silent fallback), record & mux demo/out/demo.mp4
+#   ./scripts/demo-video remux    # lay narration over an existing MP4 using timings.json
 #   ./scripts/demo-video down     # tear down isolated sandbox
 set -euo pipefail
 
