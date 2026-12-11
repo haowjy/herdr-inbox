@@ -31,6 +31,20 @@ const MONTH_NAMES = [
   "November",
   "December",
 ];
+const MONTH_SHORT = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 // When a popup trigger is clicked while its popup is open, the popup's
@@ -72,26 +86,35 @@ function parseDateRange(str) {
   return { from, to };
 }
 
+function formatHumanDate(iso) {
+  const p = parseIsoDate(iso);
+  if (!p) return "";
+  return `${MONTH_SHORT[p.month - 1]} ${p.day}, ${p.year}`;
+}
+
+function formatHumanDateValue(raw, isRange) {
+  if (!raw) return "";
+  if (!isRange) return formatHumanDate(raw) || raw;
+  const { from, to } = parseDateRange(raw);
+  if (!from) return "";
+  if (!to || from === to) return formatHumanDate(from);
+  return `${formatHumanDate(from)} - ${formatHumanDate(to)}`;
+}
+
+function addDaysIso(iso, deltaDays) {
+  const p = parseIsoDate(iso);
+  if (!p) return iso;
+  const d = new Date(p.year, p.month - 1, p.day + deltaDays);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
 function buildCalendarWeeks(year, month1) {
   const firstDow = new Date(year, month1 - 1, 1).getDay();
   const daysInMonth = new Date(year, month1, 0).getDate();
-  const prevMonthDate = new Date(year, month1 - 1, 0);
-  const prevYear = prevMonthDate.getFullYear();
-  const prevMonth1 = prevMonthDate.getMonth() + 1;
-  const daysInPrev = prevMonthDate.getDate();
-
-  const nextMonthDate = new Date(year, month1, 1);
-  const nextYear = nextMonthDate.getFullYear();
-  const nextMonth1 = nextMonthDate.getMonth() + 1;
 
   const cells = [];
-  for (let i = firstDow - 1; i >= 0; i--) {
-    const day = daysInPrev - i;
-    cells.push({
-      day,
-      inMonth: false,
-      iso: `${prevYear}-${pad2(prevMonth1)}-${pad2(day)}`,
-    });
+  for (let i = 0; i < firstDow; i++) {
+    cells.push({ day: null, inMonth: false, iso: null });
   }
   for (let day = 1; day <= daysInMonth; day++) {
     cells.push({
@@ -100,14 +123,8 @@ function buildCalendarWeeks(year, month1) {
       iso: `${year}-${pad2(month1)}-${pad2(day)}`,
     });
   }
-  let nextDay = 1;
-  while (cells.length % 7 !== 0 || cells.length < 42) {
-    cells.push({
-      day: nextDay,
-      inMonth: false,
-      iso: `${nextYear}-${pad2(nextMonth1)}-${pad2(nextDay)}`,
-    });
-    nextDay++;
+  while (cells.length % 7 !== 0) {
+    cells.push({ day: null, inMonth: false, iso: null });
   }
   const weeks = [];
   for (let i = 0; i < cells.length; i += 7) {
@@ -1885,41 +1902,73 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           ? [p.value.from, p.value.to].filter(Boolean).join(" to ")
           : "";
       const current = String(getFormField(formKey, fieldName, initVal) ?? "");
+      const displayText = formatHumanDateValue(current, isRange);
+      const placeholder = isRange ? "Select a range" : "Select a date";
 
       if (!interactive) {
         return div()
           .w_full()
           .px(8)
           .py(5)
-          .rounded(RADIUS.md)
+          .rounded(RADIUS.lg)
           .bg(canvasBg)
           .border_1()
           .border_color(hasError ? t.blocked : inputBorder)
           .text_size(COMPACT_TYPE.xs)
-          .text_color(current ? t.foreground : t.dim)
-          .child(current || (isRange ? "Select date range" : "Select a date"));
+          .text_color(displayText ? t.foreground : t.dim)
+          .child(displayText || placeholder);
       }
 
       const openKey = `dpopen:${formKey}:${fieldName}`;
       const viewKey = `dpview:${formKey}:${fieldName}`;
+      const focusDayKey = `dpfocus:${formKey}:${fieldName}`;
+      const subMenuKey = `dpsub:${formKey}:${fieldName}`; // null | "month" | "year"
       const isOpen = !disabled && Boolean(getUiState(openKey, false));
+      const openSubMenu = isOpen ? getUiState(subMenuKey, null) : null;
       const todayIso = formatIsoDate(0);
       const todayParsed = parseIsoDate(todayIso);
 
-      const parsedRange = isRange ? parseDateRange(current) : { from: parseIsoDate(current)?.iso ?? null, to: null };
+      const parsedRange = isRange
+        ? parseDateRange(current)
+        : { from: parseIsoDate(current)?.iso ?? null, to: null };
       const anchorDate = parseIsoDate(parsedRange.from) || todayParsed;
       const viewYM = getUiState(viewKey, { year: anchorDate.year, month: anchorDate.month });
       const viewYear = viewYM?.year ?? anchorDate.year;
       const viewMonth = viewYM?.month ?? anchorDate.month;
+      const focusIso = getUiState(focusDayKey, parsedRange.from || todayIso);
 
-      const stepMonth = (delta) => {
-        const d = new Date(viewYear, viewMonth - 1 + delta, 1);
-        setUiState(viewKey, { year: d.getFullYear(), month: d.getMonth() + 1 });
+      const selectDay = (iso) => {
+        if (!iso) return;
+        setUiState(focusDayKey, iso);
+        if (!isRange) {
+          setFormField(formKey, fieldName, iso);
+          clearFieldError(formKey, fieldName);
+          setUiState(openKey, false);
+          setUiState(subMenuKey, null);
+          return;
+        }
+        if (!parsedRange.from || (parsedRange.from && parsedRange.to)) {
+          setFormField(formKey, fieldName, iso);
+          clearFieldError(formKey, fieldName);
+        } else {
+          const [a, b] = iso < parsedRange.from ? [iso, parsedRange.from] : [parsedRange.from, iso];
+          setFormField(formKey, fieldName, `${a} to ${b}`);
+          clearFieldError(formKey, fieldName);
+        }
       };
 
-      const placeholder = isRange ? "Select date range" : "Select a date";
+      const moveFocusDay = (deltaDays) => {
+        const nextIso = addDaysIso(focusIso || todayIso, deltaDays);
+        const parsed = parseIsoDate(nextIso);
+        setUiState(focusDayKey, nextIso);
+        if (parsed && (parsed.year !== viewYear || parsed.month !== viewMonth)) {
+          setUiState(viewKey, { year: parsed.year, month: parsed.month });
+        }
+      };
+
       let trigger = BaseButton.new(`${keyId}-dp-trig`)
         .w_full()
+        .h(32)
         .min_w(0)
         .flex()
         .flex_row()
@@ -1927,30 +1976,26 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .justify_between()
         .gap(8)
         .px(11)
-        .py(7)
-        .rounded(RADIUS.md)
-        .bg(canvasBg)
+        .rounded(RADIUS.lg)
+        .bg(isOpen ? t.hover : canvasBg)
         .border_1()
         .border_color(hasError ? t.blocked : isOpen ? t.accent : inputBorder)
         .disabled(disabled)
         .child(
           div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(8)
             .min_w(0)
             .flex_1()
-            .child(div().text_size(TYPE.sm).text_color(t.muted).child("▦"))
-            .child(
-              div()
-                .text_size(TYPE.sm)
-                .text_color(current ? t.foreground : t.dim)
-                .truncate()
-                .child(current || placeholder)
-            )
+            .text_size(TYPE.sm)
+            .text_color(displayText ? t.foreground : t.dim)
+            .truncate()
+            .child(displayText || placeholder)
         )
-        .child(div().text_size(TYPE.xs).text_color(t.muted).child(isOpen ? "▴" : "▾"));
+        .child(
+          renderLucideIcon(isOpen ? "chevron-up" : "chevron-down", {
+            size: 16,
+            color: t.muted,
+          })
+        );
 
       if (disabled) {
         trigger = trigger.opacity(0.55).cursor_not_allowed();
@@ -1966,39 +2011,82 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           .focus((s) => s.border_color(hasError ? t.blocked : t.accent))
           .on_click(() => {
             if (suppressNextTriggerClick.delete(openKey)) return;
-            setUiState(openKey, !isOpen);
+            if (isOpen) {
+              setUiState(openKey, false);
+              setUiState(subMenuKey, null);
+              return;
+            }
+            setUiState(focusDayKey, parsedRange.from || todayIso);
+            setUiState(openKey, true);
           })
           .on_key_down((e, cx) => {
-            if (e.key === "escape" && isOpen) {
-              setUiState(openKey, false);
+            const k = e.key;
+            if (!isOpen) {
+              if (k === "down" || k === "enter" || k === "space") {
+                setUiState(focusDayKey, parsedRange.from || todayIso);
+                setUiState(openKey, true);
+                cx.stop_propagation();
+              }
+              return;
+            }
+            if (k === "escape") {
+              if (openSubMenu) setUiState(subMenuKey, null);
+              else setUiState(openKey, false);
+              cx.stop_propagation();
+            } else if (k === "left") {
+              moveFocusDay(-1);
+              cx.stop_propagation();
+            } else if (k === "right") {
+              moveFocusDay(1);
+              cx.stop_propagation();
+            } else if (k === "up") {
+              moveFocusDay(-7);
+              cx.stop_propagation();
+            } else if (k === "down") {
+              moveFocusDay(7);
+              cx.stop_propagation();
+            } else if (k === "enter" || k === "space") {
+              selectDay(focusIso);
               cx.stop_propagation();
             }
           });
       }
 
       const weeks = isOpen ? buildCalendarWeeks(viewYear, viewMonth) : [];
-      const selectDay = (iso) => {
-        if (!isRange) {
-          setFormField(formKey, fieldName, iso);
-          clearFieldError(formKey, fieldName);
-          setUiState(openKey, false);
-          return;
-        }
-        if (!parsedRange.from || (parsedRange.from && parsedRange.to)) {
-          setFormField(formKey, fieldName, iso);
-          clearFieldError(formKey, fieldName);
-        } else {
-          const [a, b] = iso < parsedRange.from ? [iso, parsedRange.from] : [parsedRange.from, iso];
-          setFormField(formKey, fieldName, `${a} to ${b}`);
-          clearFieldError(formKey, fieldName);
-          setUiState(openKey, false);
-        }
+      const yearOptions = [];
+      for (let y = viewYear - 12; y <= viewYear + 12; y++) yearOptions.push(y);
+
+      const headerDropdown = (kind, label, widthPx) => {
+        const subOpen = openSubMenu === kind;
+        return BaseButton.new(`${keyId}-dp-${kind}`)
+          .h(28)
+          .min_w(widthPx)
+          .px(8)
+          .rounded(RADIUS.md)
+          .bg(subOpen ? t.hover : canvasBg)
+          .border_1()
+          .border_color(subOpen ? t.accent : inputBorder)
+          .flex()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .gap(6)
+          .cursor_pointer()
+          .hover((s) => s.bg(t.hover).border_color(t.muted))
+          .on_click(() => setUiState(subMenuKey, subOpen ? null : kind))
+          .child(div().text_size(TYPE.sm).font_medium().text_color(t.foreground).child(label))
+          .child(
+            renderLucideIcon(subOpen ? "chevron-up" : "chevron-down", {
+              size: 13,
+              color: t.muted,
+            })
+          );
       };
 
       const calendarPopover = div()
-        .w(260)
-        .p(10)
-        .rounded(RADIUS.lg)
+        .w(268)
+        .p(14)
+        .rounded(14)
         .bg(popoverBg)
         .border_1()
         .border_color(t.border)
@@ -2007,7 +2095,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .flex_col()
         .gap(8)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_mouse_down_out(() => setUiState(openKey, false))
+        .on_mouse_down_out(() => {
+          setUiState(openKey, false);
+          setUiState(subMenuKey, null);
+        })
         .child(
           div()
             .w_full()
@@ -2015,165 +2106,186 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .flex_row()
             .items_center()
             .justify_between()
+            .gap(8)
+            .child(headerDropdown("month", MONTH_NAMES[viewMonth - 1], 132))
+            .child(headerDropdown("year", String(viewYear), 84))
+        )
+        .when(openSubMenu === "month", (el) =>
+          el.child(
+            div()
+              .w_full()
+              .h(180)
+              .overflow_y_scroll()
+              .flex()
+              .flex_col()
+              .py(4)
+              .rounded(RADIUS.md)
+              .bg(canvasBg)
+              .border_1()
+              .border_color(t.border)
+              .children(
+                MONTH_NAMES.map((mName, mi) => {
+                  const mNum = mi + 1;
+                  const activeM = mNum === viewMonth;
+                  return div()
+                    .id(`${keyId}-dp-m-${mi}`)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px(10)
+                    .py(5)
+                    .bg(activeM ? t.selected : canvasBg)
+                    .hover((s) => s.bg(t.hover))
+                    .text_size(TYPE.sm)
+                    .text_color(t.foreground)
+                    .cursor_pointer()
+                    .on_click(() => {
+                      setUiState(viewKey, { year: viewYear, month: mNum });
+                      setUiState(subMenuKey, null);
+                    })
+                    .child(mName)
+                    .when(activeM, (c) => c.child(renderLucideIcon("check", { size: 13, color: t.accent })));
+                })
+              )
+          )
+        )
+        .when(openSubMenu === "year", (el) =>
+          el.child(
+            div()
+              .w_full()
+              .h(180)
+              .overflow_y_scroll()
+              .flex()
+              .flex_col()
+              .py(4)
+              .rounded(RADIUS.md)
+              .bg(canvasBg)
+              .border_1()
+              .border_color(t.border)
+              .children(
+                yearOptions.map((y) => {
+                  const activeY = y === viewYear;
+                  return div()
+                    .id(`${keyId}-dp-y-${y}`)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px(10)
+                    .py(5)
+                    .bg(activeY ? t.selected : canvasBg)
+                    .hover((s) => s.bg(t.hover))
+                    .text_size(TYPE.sm)
+                    .text_color(t.foreground)
+                    .cursor_pointer()
+                    .on_click(() => {
+                      setUiState(viewKey, { year: y, month: viewMonth });
+                      setUiState(subMenuKey, null);
+                    })
+                    .child(String(y))
+                    .when(activeY, (c) => c.child(renderLucideIcon("check", { size: 13, color: t.accent })));
+                })
+              )
+          )
+        )
+        .when(!openSubMenu, (el) =>
+          el
             .child(
-              BaseButton.new(`${keyId}-dp-prev`)
-                .w(26)
-                .h(26)
-                .rounded(RADIUS.sm)
+              div()
+                .w_full()
                 .flex()
-                .items_center()
-                .justify_center()
-                .text_size(TYPE.sm)
-                .text_color(t.foreground)
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover))
-                .on_click(() => stepMonth(-1))
-                .child("‹")
+                .flex_row()
+                .children(
+                  WEEKDAYS.map((wd) =>
+                    div()
+                      .w(34)
+                      .h(24)
+                      .flex()
+                      .items_center()
+                      .justify_center()
+                      .text_size(TYPE.xs)
+                      .text_color(t.muted)
+                      .child(wd)
+                  )
+                )
             )
             .child(
               div()
-                .text_size(TYPE.sm)
-                .font_semibold()
-                .text_color(t.foreground)
-                .child(`${MONTH_NAMES[viewMonth - 1]} ${viewYear}`)
-            )
-            .child(
-              BaseButton.new(`${keyId}-dp-next`)
-                .w(26)
-                .h(26)
-                .rounded(RADIUS.sm)
+                .w_full()
                 .flex()
-                .items_center()
-                .justify_center()
-                .text_size(TYPE.sm)
-                .text_color(t.foreground)
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover))
-                .on_click(() => stepMonth(1))
-                .child("›")
-            )
-        )
-        .child(
-          div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .justify_between()
-            .children(
-              WEEKDAYS.map((wd) =>
-                div()
-                  .w(32)
-                  .h(22)
-                  .flex()
-                  .items_center()
-                  .justify_center()
-                  .text_size(TYPE.xs)
-                  .text_color(t.muted)
-                  .child(wd)
-              )
-            )
-        )
-        .child(
-          div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(2)
-            .children(
-              weeks.map((week, wi) =>
-                div()
-                  .w_full()
-                  .flex()
-                  .flex_row()
-                  .justify_between()
-                  .children(
-                    week.map((cell, di) => {
-                      const isToday = cell.iso === todayIso;
-                      const isStart = parsedRange.from === cell.iso;
-                      const isEnd = parsedRange.to === cell.iso;
-                      const isEndpoint = isStart || isEnd;
-                      const isInRange = Boolean(
-                        isRange &&
-                          parsedRange.from &&
-                          parsedRange.to &&
-                          cell.iso > parsedRange.from &&
-                          cell.iso < parsedRange.to
-                      );
+                .flex_col()
+                .gap(2)
+                .children(
+                  weeks.map((week, wi) =>
+                    div()
+                      .w_full()
+                      .flex()
+                      .flex_row()
+                      .children(
+                        week.map((cell, di) => {
+                          if (!cell.inMonth || !cell.iso) {
+                            return div().w(34).h(30);
+                          }
+                          const isToday = cell.iso === todayIso;
+                          const isStart = parsedRange.from === cell.iso;
+                          const isEnd = parsedRange.to === cell.iso;
+                          const isSingleEndpoint = isStart && (!parsedRange.to || parsedRange.from === parsedRange.to);
+                          const isEndpoint = isStart || isEnd;
+                          const isFocusedDay = cell.iso === focusIso;
+                          const isInRange = Boolean(
+                            isRange &&
+                              parsedRange.from &&
+                              parsedRange.to &&
+                              cell.iso > parsedRange.from &&
+                              cell.iso < parsedRange.to
+                          );
 
-                      return BaseButton.new(`${keyId}-dp-d-${wi}-${di}`)
-                        .w(32)
-                        .h(28)
-                        .rounded(RADIUS.sm)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(TYPE.xs)
-                        .when(isEndpoint, (el) =>
-                          el.bg(t.accent).text_color(t.accent_foreground).font_semibold()
-                        )
-                        .when(!isEndpoint && isInRange, (el) =>
-                          el.bg(t.accent + "22").text_color(t.foreground)
-                        )
-                        .when(!isEndpoint && !isInRange, (el) =>
-                          el.text_color(cell.inMonth ? t.foreground : t.dim)
-                        )
-                        .when(isToday && !isEndpoint, (el) =>
-                          el.border_1().border_color(t.accent)
-                        )
-                        .cursor_pointer()
-                        .hover((s) => (isEndpoint ? s.opacity(0.9) : s.bg(t.hover)))
-                        .on_click(() => selectDay(cell.iso))
-                        .child(String(cell.day));
-                    })
+                          let dayBtn = BaseButton.new(`${keyId}-dp-d-${wi}-${di}`)
+                            .w(34)
+                            .h(30)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(TYPE.xs)
+                            .cursor_pointer()
+                            .on_click(() => selectDay(cell.iso))
+                            .child(String(cell.day));
+
+                          if (isEndpoint) {
+                            dayBtn = dayBtn
+                              .bg(t.accent)
+                              .text_color(t.accent_foreground)
+                              .font_semibold()
+                              .hover((s) => s.opacity(0.9));
+                            if (isSingleEndpoint || !isRange) {
+                              dayBtn = dayBtn.rounded(RADIUS.md);
+                            } else if (isStart) {
+                              dayBtn = dayBtn.rounded_l(RADIUS.md);
+                            } else {
+                              dayBtn = dayBtn.rounded_r(RADIUS.md);
+                            }
+                          } else if (isInRange) {
+                            dayBtn = dayBtn
+                              .bg(t.accent + "26")
+                              .text_color(t.foreground)
+                              .hover((s) => s.bg(t.accent + "38"));
+                          } else {
+                            dayBtn = dayBtn
+                              .rounded(RADIUS.md)
+                              .when(isToday, (b) => b.bg(t.raised).font_semibold())
+                              .text_color(t.foreground)
+                              .hover((s) => s.bg(t.hover));
+                          }
+
+                          if (isFocusedDay && !isEndpoint) {
+                            dayBtn = dayBtn.border_1().border_color(t.accent);
+                          }
+                          return dayBtn;
+                        })
+                      )
                   )
-              )
-            )
-        )
-        .child(
-          div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .pt(4)
-            .border_t_1()
-            .border_color(t.border)
-            .child(
-              BaseButton.new(`${keyId}-dp-today`)
-                .px(8)
-                .py(3)
-                .rounded(RADIUS.sm)
-                .text_size(TYPE.xs)
-                .text_color(t.accent)
-                .cursor_pointer()
-                .hover((s) => s.bg(t.hover))
-                .on_click(() => {
-                  setUiState(viewKey, { year: todayParsed.year, month: todayParsed.month });
-                  if (!isRange) {
-                    setFormField(formKey, fieldName, todayIso);
-                    clearFieldError(formKey, fieldName);
-                    setUiState(openKey, false);
-                  }
-                })
-                .child("Today")
-            )
-            .when(Boolean(current), (el) =>
-              el.child(
-                BaseButton.new(`${keyId}-dp-clear`)
-                  .px(8)
-                  .py(3)
-                  .rounded(RADIUS.sm)
-                  .text_size(TYPE.xs)
-                  .text_color(t.muted)
-                  .cursor_pointer()
-                  .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                  .on_click(() => {
-                    setFormField(formKey, fieldName, "");
-                    setUiState(openKey, false);
-                  })
-                  .child("Clear")
-              )
+                )
             )
         );
 
