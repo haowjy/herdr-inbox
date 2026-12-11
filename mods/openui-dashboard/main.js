@@ -405,21 +405,28 @@ export default class OpenUIDashboard extends View {
   getViewDetailsState(pageId, ctrlKey, createNow = false) {
     if (!pageId || !ctrlKey || checking()) return null;
     const key = `details::${pageId}::${ctrlKey}`;
+    const labelOf = (page) =>
+      String(page?.staged.get(ctrlKey)?.label ?? "").split("\n")[0].trim();
+    const label = labelOf(coordinator.pages.get(pageId));
     const existing = this.textStates.get(key);
-    if (existing) return existing.state;
+    // TextareaState's placeholder is fixed at creation; recreate when the
+    // control's staged option changes so the placeholder matches the chip.
+    if (existing && existing.label === label) return existing.state;
     const create = () => {
-      if (!this.alive || this.textStates.has(key)) return;
+      if (!this.alive) return;
       const page = coordinator.pages.get(pageId);
-      const label = String(page?.staged.get(ctrlKey)?.label ?? "").split("\n")[0].trim();
+      const curLabel = labelOf(page);
+      const cur = this.textStates.get(key);
+      if (cur && cur.label === curLabel) return;
       const state = TextareaState.new({
-        placeholder: label ? `Details for “${label}”…` : "Details for this answer…",
+        placeholder: curLabel ? `Details for “${curLabel}”…` : "Details for this answer…",
         value: page?.details.get(ctrlKey) ?? "",
         rows: COMPOSER_ROWS.min,
       });
       state.set_auto_grow(COMPOSER_ROWS.min, COMPOSER_ROWS.max);
       state.set_soft_wrap(true);
       state.on("change", () => coordinator.setAnswerDetails(pageId, ctrlKey, state.value()));
-      this.textStates.set(key, { state, isDetails: true, pageId, ctrlKey });
+      this.textStates.set(key, { state, isDetails: true, pageId, ctrlKey, label: curLabel });
     };
     if (createNow) {
       create();
@@ -434,7 +441,7 @@ export default class OpenUIDashboard extends View {
         taskCx.notify();
       });
     }
-    return null;
+    return existing?.state ?? null;
   }
 
   async close() {
