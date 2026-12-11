@@ -147,6 +147,22 @@ function hexGradientFill(color, topHexAlpha = "8c", bottomHexAlpha = "08") {
   return Background.solid(color).opacity(0.28);
 }
 
+function hashString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+// Key UI state (hidden series, hover, legend expansion) by chart identity so
+// rewriting a page with a different chart at the same tree position starts fresh.
+function chartStateBaseKey(keyId, node, itemNames) {
+  const sig = `${node.typeName ?? ""}\x1f${node.statementId ?? ""}\x1f${itemNames.join("\x1f")}`;
+  return `${keyId}-${hashString(sig)}`;
+}
+
 function makeHoverSetter(hoverKey, idx, getUiState, setUiState) {
   return (hovered) => {
     if (hovered) {
@@ -590,8 +606,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
   switch (node.typeName) {
     case "SingleStackedBarChart": {
       const slices = normalizeSlices(p.labels, p.values);
-      const hiddenKey = `${keyId}-hidden`;
-      const hoverKey = `${keyId}-hover`;
+      const stateBase = chartStateBaseKey(keyId, node, slices.map((s) => s.label));
+      const hiddenKey = `${stateBase}-hidden`;
+      const hoverKey = `${stateBase}-hover`;
       const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
       const hoveredIdx = interactive ? Number(getUiState(hoverKey, -1)) : -1;
 
@@ -702,8 +719,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
       const slices = normalizeSlices(p.labels, p.values);
       const isDonut = p.variant === "donut";
       const isSemi = p.appearance === "semiCircular";
-      const hiddenKey = `${keyId}-hidden`;
-      const hoverKey = `${keyId}-hover`;
+      const stateBase = chartStateBaseKey(keyId, node, slices.map((s) => s.label));
+      const hiddenKey = `${stateBase}-hidden`;
+      const hoverKey = `${stateBase}-hover`;
       const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
       const hoveredIdx = interactive ? Number(getUiState(hoverKey, -1)) : -1;
 
@@ -847,8 +865,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
 
     case "RadialChart": {
       const slices = normalizeSlices(p.labels, p.values);
-      const hiddenKey = `${keyId}-hidden`;
-      const hoverKey = `${keyId}-hover`;
+      const stateBase = chartStateBaseKey(keyId, node, slices.map((s) => s.label));
+      const hiddenKey = `${stateBase}-hidden`;
+      const hoverKey = `${stateBase}-hover`;
       const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
       const hoveredIdx = interactive ? Number(getUiState(hoverKey, -1)) : -1;
 
@@ -955,8 +974,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
     case "BarChart": {
       const labels = Array.isArray(p.labels) ? p.labels : [];
       const seriesList = normalizeSeries(p.series, true);
-      const hiddenKey = `${keyId}-hidden`;
-      const hoverKey = `${keyId}-hover`;
+      const stateBase = chartStateBaseKey(keyId, node, seriesList.map((s) => s.category));
+      const hiddenKey = `${stateBase}-hidden`;
+      const hoverKey = `${stateBase}-hover`;
       const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
       const hoveredCol = interactive ? Number(getUiState(hoverKey, -1)) : -1;
 
@@ -1217,8 +1237,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
     case "HorizontalBarChart": {
       const labels = Array.isArray(p.labels) ? p.labels : [];
       const seriesList = normalizeSeries(p.series, false);
-      const hiddenKey = `${keyId}-hidden`;
-      const hoverKey = `${keyId}-hover`;
+      const stateBase = chartStateBaseKey(keyId, node, seriesList.map((s) => s.category));
+      const hiddenKey = `${stateBase}-hidden`;
+      const hoverKey = `${stateBase}-hover`;
       const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
       const hoveredRow = interactive ? Number(getUiState(hoverKey, -1)) : -1;
 
@@ -1492,8 +1513,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
       const variant = p.variant ?? "natural";
       const labels = Array.isArray(p.labels) ? p.labels : [];
       const seriesList = normalizeSeries(p.series, false);
-      const hiddenKey = `${keyId}-hidden`;
-      const hoverKey = `${keyId}-hover`;
+      const stateBase = chartStateBaseKey(keyId, node, seriesList.map((s) => s.category));
+      const hiddenKey = `${stateBase}-hidden`;
+      const hoverKey = `${stateBase}-hover`;
       const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
       const hoveredCol = interactive ? Number(getUiState(hoverKey, -1)) : -1;
 
@@ -1767,8 +1789,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
     case "RadarChart": {
       const labels = Array.isArray(p.labels) ? p.labels : [];
       const seriesList = normalizeSeries(p.series, true);
-      const hiddenKey = `${keyId}-hidden`;
-      const hoverKey = `${keyId}-hover`;
+      const stateBase = chartStateBaseKey(keyId, node, seriesList.map((s) => s.category));
+      const hiddenKey = `${stateBase}-hidden`;
+      const hoverKey = `${stateBase}-hover`;
       const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
       const hoveredAxis = interactive ? Number(getUiState(hoverKey, -1)) : -1;
 
@@ -1945,8 +1968,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         return { name: String(dp.name ?? "Series"), points: pts };
       });
 
-      const hiddenKey = `${keyId}-hidden`;
-      const hoverKey = `${keyId}-hover`;
+      const stateBase = chartStateBaseKey(keyId, node, datasets.map((ds) => ds.name));
+      const hiddenKey = `${stateBase}-hidden`;
+      const hoverKey = `${stateBase}-hover`;
       const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
       const hoveredKey = interactive ? String(getUiState(hoverKey, "")) : "";
 
