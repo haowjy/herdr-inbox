@@ -1045,6 +1045,9 @@ class DashboardCoordinator {
     }
     const composerNote = existingState?.composerNote ?? "";
     const composerResetSeq = existingState?.composerResetSeq ?? 0;
+    const composerTarget = staged.has(existingState?.composerTarget)
+      ? existingState.composerTarget
+      : null;
 
     const liveControls = analysis.controls.filter((c) => !sentMap.has(c.key));
     const isEnded = Boolean(meta.ended);
@@ -1083,6 +1086,7 @@ class DashboardCoordinator {
       formValues,
       composerNote,
       composerResetSeq,
+      composerTarget,
       uiState: existingState?.uiState ?? new Map(),
       changedStatements,
       liveControls,
@@ -1251,9 +1255,11 @@ class DashboardCoordinator {
       control,
       label,
       message,
+      details: prev?.details ?? "",
       buttonLabel: buttonLabel ?? prev?.buttonLabel ?? null,
       buttonMessage: buttonMessage ?? prev?.buttonMessage ?? null,
     });
+    if (!prev || buttonLabel !== undefined) this.setComposerTarget(pageId, formKey);
     page.lastSendError = null;
     this.notifyAll();
   }
@@ -1264,6 +1270,8 @@ class DashboardCoordinator {
     return formatAnswers([...page.staged.values()], page.composerNote, page.pageDir);
   }
 
+  // The composer edits the details of the staged answer named by
+  // composerTarget, or the general note when composerTarget is null.
   setComposerNote(pageId, text) {
     const page = this.pages.get(pageId);
     if (!page) return;
@@ -1271,10 +1279,33 @@ class DashboardCoordinator {
     this.notifyAll();
   }
 
+  setAnswerDetails(pageId, text) {
+    const item = this.targetAnswer(this.pages.get(pageId));
+    if (!item) return;
+    item.details = String(text ?? "");
+    this.notifyAll();
+  }
+
+  targetAnswer(page) {
+    return page?.composerTarget ? page.staged.get(page.composerTarget) ?? null : null;
+  }
+
+  // Bumping composerResetSeq makes each view reload its composer textareas.
+  setComposerTarget(pageId, controlKey) {
+    const page = this.pages.get(pageId);
+    if (!page) return;
+    const next = controlKey && page.staged.has(controlKey) ? controlKey : null;
+    if (next === page.composerTarget) return;
+    page.composerTarget = next;
+    page.composerResetSeq = (page.composerResetSeq ?? 0) + 1;
+    this.notifyAll();
+  }
+
   unstage(pageId, controlKey) {
     const page = this.pages.get(pageId);
     if (!page || !page.staged.has(controlKey)) return;
     page.staged.delete(controlKey);
+    if (page.composerTarget === controlKey) this.setComposerTarget(pageId, null);
     this.notifyAll();
   }
 
@@ -1283,6 +1314,7 @@ class DashboardCoordinator {
     if (!page) return;
     page.staged.clear();
     page.composerNote = "";
+    page.composerTarget = null;
     page.composerResetSeq = (page.composerResetSeq ?? 0) + 1;
     page.lastSendError = null;
     this.notifyAll();
@@ -1297,9 +1329,10 @@ class DashboardCoordinator {
 
     const existing = page.staged.get(controlKey);
     if (existing && existing.message === message) {
-      page.staged.delete(controlKey);
+      this.unstage(pageId, controlKey);
     } else {
-      page.staged.set(controlKey, { control, label, message });
+      page.staged.set(controlKey, { control, label, message, details: existing?.details ?? "" });
+      this.setComposerTarget(pageId, controlKey);
     }
     page.lastSendError = null;
     this.notifyAll();
@@ -1349,6 +1382,7 @@ class DashboardCoordinator {
       }
       const latest = this.pages.get(pageId) ?? cur;
       latest.composerNote = "";
+      latest.composerTarget = null;
       latest.composerResetSeq = (latest.composerResetSeq ?? 0) + 1;
       latest.lastSendError = appendErr;
     } finally {

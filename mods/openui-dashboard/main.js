@@ -38,6 +38,13 @@ function iconBtn(id, icon, tip, onClick, t, { iconSize = 14, color = t.muted, ho
     .child(modIcon(icon, iconSize, color));
 }
 
+// What a composer textarea of this kind shows for the page.
+function composerValue(page, kind) {
+  return kind === "details"
+    ? coordinator.targetAnswer(page)?.details ?? ""
+    : page.composerNote ?? "";
+}
+
 function noticeBanner(text, { bg, border, color }) {
   return div()
     .px(10)
@@ -182,7 +189,8 @@ export default class OpenUIDashboard extends View {
       this.selectInWindow(initialPage);
     }
     if (initialPage && !checking()) {
-      this.createComposerState(initialPage);
+      this.createComposerState(initialPage, "note");
+      this.createComposerState(initialPage, "details");
     }
 
     // Each view awaits coordinator changes on its own spawned taskCx so
@@ -199,7 +207,7 @@ export default class OpenUIDashboard extends View {
             if (p && (p.composerResetSeq ?? 0) !== entry.resetSeq) {
               entry.resetSeq = p.composerResetSeq ?? 0;
               try {
-                entry.state.set_value(p.composerNote ?? "");
+                entry.state.set_value(composerValue(p, entry.isComposer));
               } catch {
                 this.textStates.delete(key);
               }
@@ -222,31 +230,37 @@ export default class OpenUIDashboard extends View {
     }
   }
 
-  createComposerState(pageId) {
-    const key = `composer::${pageId}`;
+  // Two composer textareas per page, so each keeps its own placeholder:
+  // "details" edits the targeted staged answer, "note" the general note.
+  createComposerState(pageId, kind) {
+    const key = `composer-${kind}::${pageId}`;
     if (!pageId || this.textStates.has(key)) return;
     const page = coordinator.pages.get(pageId);
     const state = TextareaState.new({
-      placeholder: "Add context, follow-up questions, or a note for this agent…",
-      value: page?.composerNote ?? "",
+      placeholder:
+        kind === "details"
+          ? "Add details for this answer…"
+          : "Add context, follow-up questions, or a note for this agent…",
+      value: page ? composerValue(page, kind) : "",
       rows: 2,
     });
     state.set_auto_grow(2, 6);
     state.set_soft_wrap(true);
     state.on("change", () => {
-      coordinator.setComposerNote(pageId, state.value());
+      if (kind === "details") coordinator.setAnswerDetails(pageId, state.value());
+      else coordinator.setComposerNote(pageId, state.value());
     });
     this.textStates.set(key, {
       state,
-      isComposer: true,
+      isComposer: kind,
       pageId,
       resetSeq: page?.composerResetSeq ?? 0,
     });
   }
 
-  getViewComposerState(pageId) {
+  getViewComposerState(pageId, kind) {
     if (!pageId || checking()) return null;
-    const key = `composer::${pageId}`;
+    const key = `composer-${kind}::${pageId}`;
     const existing = this.textStates.get(key);
     if (existing) return existing.state;
     if (!this.pendingText.has(key) && this.cx) {
@@ -254,7 +268,7 @@ export default class OpenUIDashboard extends View {
       this.cx.spawn(async (taskCx) => {
         this.pendingText.delete(key);
         if (!this.alive) return;
-        this.createComposerState(pageId);
+        this.createComposerState(pageId, kind);
         taskCx.notify();
       });
     }
@@ -1249,8 +1263,12 @@ export default class OpenUIDashboard extends View {
             coordinator.setFormField(page.pageId, formKey, fieldName, value),
           onFormSubmit: (formKey, label, message) =>
             coordinator.stageForm(page.pageId, formKey, label, message),
-          onAction: (ctrlKey, label, message) =>
-            coordinator.handleControlAnswer(page.pageId, ctrlKey, label, message),
+          onAction: (ctrlKey, label, message) => {
+            coordinator.handleControlAnswer(page.pageId, ctrlKey, label, message);
+            if (page.composerTarget === ctrlKey) {
+              this.getViewComposerState(page.pageId, "details")?.focus();
+            }
+          },
         },
       })
     );
@@ -1282,13 +1300,34 @@ export default class OpenUIDashboard extends View {
       .pb(12)
       .bg(t.background);
 
-    // Attached strip for staged dashboard answers (progress + removable chips)
+    // Attached strip for staged answers. Each chip selects what the composer
+    // edits: that answer's details, or (last chip) the general note.
+    const target = page.composerTarget ?? null;
     if (stagedCount > 0) {
       const stagedEntries = [...page.staged.entries()];
       const progressText =
         totalQuestions > 0
           ? `${stagedCount} / ${totalQuestions} answered`
           : `${stagedCount} ${stagedCount === 1 ? "answer" : "answers"} staged`;
+      const chip = (id, selected, onSelect) =>
+        div()
+          .id(id)
+          .h(22)
+          .px(8)
+          .rounded(RADIUS.full)
+          .bg(selected ? t.accent + "26" : t.surface)
+          .border_1()
+          .border_color(selected ? t.accent : t.border)
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(5)
+          .text_size(TYPE.xs)
+          .text_color(selected ? t.accent : t.foreground)
+          .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
+          .cursor_pointer()
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click(onSelect);
 
       composerDock.child(
         div()
@@ -1324,32 +1363,43 @@ export default class OpenUIDashboard extends View {
               const rawChip = String(item.label || item.message || "").split("\n")[0];
               const chipLabel =
                 rawChip.length > 36 ? rawChip.slice(0, 33) + "…" : rawChip;
-              return div()
-                .id(`staged-chip-${page.pageId}-${idx}`)
-                .px(7)
-                .py(2)
-                .rounded(RADIUS.full)
-                .bg(t.surface)
-                .border_1()
-                .border_color(t.border)
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(5)
-                .text_size(TYPE.xs)
-                .text_color(t.foreground)
-                .hover((s) => s.bg(t.hover))
-                .cursor_pointer()
-                .tooltip("Click to unstage")
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click(() => {
-                  this.copiedAnswers = false;
-                  this.copiedAnswersSeq += 1;
-                  coordinator.unstage(page.pageId, ctrlKey);
-                })
+              const hasDetails = String(item.details ?? "").trim().length > 0;
+              const select = () => {
+                coordinator.setComposerTarget(page.pageId, ctrlKey);
+                this.getViewComposerState(page.pageId, "details")?.focus();
+              };
+              return chip(`staged-chip-${page.pageId}-${idx}`, target === ctrlKey, select)
                 .child(`${idx + 1}. ${chipLabel}`)
-                .child(div().text_color(t.dim).child("×"));
+                .when(hasDetails, (el) => el.child(modIcon("pencil", 11, t.dim)))
+                .child(
+                  div()
+                    .id(`staged-chip-x-${page.pageId}-${idx}`)
+                    .size(16)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(RADIUS.full)
+                    .text_color(t.dim)
+                    .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                    .tooltip("Remove answer")
+                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                    .on_click((_e, cx) => {
+                      cx.stop_propagation();
+                      this.copiedAnswers = false;
+                      this.copiedAnswersSeq += 1;
+                      coordinator.unstage(page.pageId, ctrlKey);
+                    })
+                    .child(modIcon("x", 11))
+                );
             })
+          )
+          .child(
+            chip(`staged-chip-note-${page.pageId}`, target === null, () => {
+              coordinator.setComposerTarget(page.pageId, null);
+              this.getViewComposerState(page.pageId, "note")?.focus();
+            })
+              .child("Note")
+              .when(noteText.length > 0, (el) => el.child(modIcon("pencil", 11, t.dim)))
           )
       );
     }
@@ -1375,7 +1425,29 @@ export default class OpenUIDashboard extends View {
       .border_color(t.border)
       .shadow_md();
 
-    const composerState = this.getViewComposerState(page.pageId);
+    if (stagedCount > 0) {
+      const targetItem = coordinator.targetAnswer(page);
+      const targetLabel = targetItem
+        ? String(targetItem.label || targetItem.message || "").split("\n")[0]
+        : "";
+      composerCard.child(
+        div()
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(6)
+          .min_w(0)
+          .text_size(TYPE.xs)
+          .text_color(t.muted)
+          .child(div().flex_none().child(targetItem ? "Details for" : "General note"))
+          .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(targetLabel))
+      );
+    }
+
+    const composerState = this.getViewComposerState(
+      page.pageId,
+      page.composerTarget ? "details" : "note"
+    );
     if (composerState) {
       composerCard.child(
         div()

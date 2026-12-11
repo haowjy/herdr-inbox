@@ -456,11 +456,16 @@ export function formatAnswers(items, note = "", pageDir = "") {
     : "[openui-dashboard]";
   const parts = [header];
   if (hasItems) {
-    const body =
-      items.length === 1
-        ? items[0].message
-        : items.map((it, idx) => `${idx + 1}. ${it.message}`).join("\n");
-    parts.push(body);
+    const numbered = items.length > 1;
+    const indent = numbered ? "   " : "";
+    for (const [idx, it] of items.entries()) {
+      parts.push(numbered ? `${idx + 1}. ${it.message}` : it.message);
+      const details = String(it.details ?? "").trim();
+      if (details) {
+        const lines = details.split("\n");
+        parts.push(`${indent}Details: ${lines[0]}`, ...lines.slice(1).map((l) => indent + l));
+      }
+    }
   }
   if (cleanNote) {
     if (hasItems) {
