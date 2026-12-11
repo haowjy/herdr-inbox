@@ -2144,6 +2144,8 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
 
       const makeNumericInput = (thumbIdx, val) => {
         const fname = sliderInputField(thumbIdx);
+        const minBound = isRange && thumbIdx === 1 ? vals[0] : min;
+        const maxBound = isRange && thumbIdx === 0 ? vals[1] : max;
         const st = getTextState?.(formKey, fname, {
           kind: "input",
           value: String(val),
@@ -2171,10 +2173,16 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           isFocused: () => Boolean(ctx.isTextFocused?.(formKey, fname)),
           focus: () => st.focus?.(),
         });
+        const isFocused = Boolean(ctx.isTextFocused?.(formKey, fname));
+        if (!isFocused && String(st.value() ?? "") !== String(val)) {
+          try {
+            st.set_value(String(val));
+          } catch {}
+        }
         const curText = String(st.value() ?? "").trim();
         const curNum = Number(curText);
-        const invalid = curText === "" || !Number.isFinite(curNum) || curNum < min || curNum > max;
-        const isFocused = Boolean(ctx.isTextFocused?.(formKey, fname));
+        const invalid =
+          curText === "" || !Number.isFinite(curNum) || curNum < minBound || curNum > maxBound;
         return div()
           .w(64)
           .h(26)
