@@ -86,7 +86,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
               .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
               .font_semibold()
               .text_color(accentColor)
-              .child(selectablePlain(`${keyId}-ctitle`, p.title, sel, accentColor))
+              .child(selectablePlain(`${keyId}-ctitle`, p.title, sel, accentColor, { bold: true }))
           )
         )
         .when(Boolean(p.description), (el) =>
@@ -456,7 +456,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
               .flex_col()
               .gap(2)
               .when(Boolean(active.alt), (b) =>
-                b.child(div().text_size(TYPE.sm).font_semibold().text_color(t.foreground).child(selectablePlain(`${keyId}-ig-alt`, active.alt, interactive)))
+                b.child(div().text_size(TYPE.sm).font_semibold().text_color(t.foreground).child(selectablePlain(`${keyId}-ig-alt`, active.alt, interactive, null, { bold: true })))
               )
               .when(Boolean(active.details), (b) =>
                 b.child(div().text_size(TYPE.xs).text_color(t.muted).child(selectablePlain(`${keyId}-ig-det`, active.details, interactive, t.muted)))
@@ -654,7 +654,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
             .border_b_1()
             .border_color(t.border)
             .child(div().flex_1().min_w(0).text_size(textSz).text_color(t.muted).child(selectablePlain(`${keyId}-ehl`, p.header.left ?? "", sel, t.muted)))
-            .child(div().flex_1().min_w(0).text_size(textSz).font_semibold().text_color(t.muted).text_right().child(selectablePlain(`${keyId}-ehr`, p.header.right ?? "", sel, t.muted)))
+            .child(div().flex_1().min_w(0).text_size(textSz).font_semibold().text_color(t.muted).text_right().child(selectablePlain(`${keyId}-ehr`, p.header.right ?? "", sel, t.muted, { bold: true })))
         );
       }
 
@@ -689,7 +689,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                   .font_semibold()
                   .text_color(t.foreground)
                   .text_right()
-                  .child(selectablePlain(`${keyId}-el-${idx}-r`, r?.right ?? "", sel))
+                  .child(selectablePlain(`${keyId}-el-${idx}-r`, r?.right ?? "", sel, null, { bold: true }))
               )
           );
         });
@@ -706,7 +706,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
             .gap(12)
             .py(padY)
             .child(div().flex_1().min_w(0).text_size(TYPE.sm).text_color(t.foreground).child(selectablePlain(`${keyId}-efl`, p.footer.left ?? "", sel)))
-            .child(div().flex_1().min_w(0).text_size(TYPE.lg).font_semibold().text_color(t.foreground).text_right().child(selectablePlain(`${keyId}-efr`, p.footer.right ?? "", sel)))
+            .child(div().flex_1().min_w(0).text_size(TYPE.lg).font_semibold().text_color(t.foreground).text_right().child(selectablePlain(`${keyId}-efr`, p.footer.right ?? "", sel, null, { bold: true })))
         );
       }
 

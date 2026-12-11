@@ -103,23 +103,25 @@ function escapeHtml(s) {
     .replace(/>/g, "&gt;");
 }
 
-export function selectableText(id, text, interactive, color = null) {
+export function selectableText(id, text, interactive, color = null, opts = null) {
   const str = String(text ?? "");
   if (!interactive || !str) return str;
   try {
     let el = TextView.markdown(id, str).selectable(true);
     if (color) el = el.text_color(color);
+    if (opts?.bold) el = el.font_semibold();
     return el;
   } catch {
     return str;
   }
 }
 
-export function selectablePlain(id, text, interactive, color = null) {
+export function selectablePlain(id, text, interactive, color = null, opts = null) {
   const str = String(text ?? "");
   if (!interactive || !str) return str;
   try {
-    let el = TextView.html(id, `<span>${escapeHtml(str)}</span>`).selectable(true);
+    const tag = opts?.bold ? "strong" : "span";
+    let el = TextView.html(id, `<${tag}>${escapeHtml(str)}</${tag}>`).selectable(true);
     if (color) el = el.text_color(color);
     // A text view sizes to its whole line; as a flex child it would never
     // shrink, so long text overran the next table column instead of wrapping.
