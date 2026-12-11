@@ -115,12 +115,13 @@ def decode_mp3_to_pcm(mp3_path: Path) -> bytes:
         "filesink",
         f"location={pcm_path}",
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode != 0:
-        raise RuntimeError(f"Failed to decode {mp3_path}: {res.stderr.strip()}")
-    data = pcm_path.read_bytes()
-    pcm_path.unlink(missing_ok=True)
-    return data
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"Failed to decode {mp3_path}: {res.stderr.strip()}")
+        return pcm_path.read_bytes()
+    finally:
+        pcm_path.unlink(missing_ok=True)
 
 
 def tts_cache_key(voice_id: str, model_id: str, text: str) -> str:
@@ -288,13 +289,18 @@ class InputClient:
             text=True,
             env=env,
         )
-        line = self.proc.stdout.readline()
-        if not line:
-            err = self.proc.stderr.read()
-            raise RuntimeError(f"input_helper failed to start: {err}")
-        resp = json.loads(line)
-        if not resp.get("ready"):
-            raise RuntimeError(f"input_helper unexpected handshake: {resp}")
+        try:
+            line = self.proc.stdout.readline()
+            if not line:
+                err = self.proc.stderr.read()
+                raise RuntimeError(f"input_helper failed to start: {err}")
+            resp = json.loads(line)
+            if not resp.get("ready"):
+                raise RuntimeError(f"input_helper unexpected handshake: {resp}")
+        except Exception:
+            self.proc.kill()
+            self.proc.wait(timeout=3)
+            raise
 
     def send(self, payload: dict) -> None:
         assert self.proc.stdin and self.proc.stdout
@@ -577,13 +583,20 @@ class ScreenRecorder:
     def start(self) -> float:
         self._running = True
         self._bus_thread.start()
-        if self.enc_pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
-            raise RuntimeError("Failed to start GStreamer encoder pipeline")
-        if self.src_pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
-            raise RuntimeError("Failed to start GStreamer capture pipeline")
-        state_ret, _, _ = self.src_pipe.get_state(5 * Gst.SECOND)
-        if state_ret == Gst.StateChangeReturn.FAILURE:
-            raise RuntimeError("GStreamer capture pipeline failed to enter PLAYING state")
+        try:
+            if self.enc_pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+                raise RuntimeError("Failed to start GStreamer encoder pipeline")
+            if self.src_pipe.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+                raise RuntimeError("Failed to start GStreamer capture pipeline")
+            state_ret, _, _ = self.src_pipe.get_state(5 * Gst.SECOND)
+            if state_ret == Gst.StateChangeReturn.FAILURE:
+                raise RuntimeError("GStreamer capture pipeline failed to enter PLAYING state")
+        except Exception:
+            self._running = False
+            self._bus_stop = True
+            self.src_pipe.set_state(Gst.State.NULL)
+            self.enc_pipe.set_state(Gst.State.NULL)
+            raise
         self._pump_thread.start()
         return time.monotonic()
 
@@ -602,7 +615,8 @@ class ScreenRecorder:
 
     def stop(self) -> None:
         self._running = False
-        self._pump_thread.join(timeout=5.0)
+        if self._pump_thread.is_alive():
+            self._pump_thread.join(timeout=5.0)
         self.src_pipe.set_state(Gst.State.NULL)
         self.appsrc.emit("end-of-stream")
         self._eos_event.wait(timeout=15.0)
@@ -856,46 +870,50 @@ def setup_sandbox(playbook: dict) -> tuple[Path, dict[str, str], InputClient]:
     w, h = int(video.get("width", 1600)), int(video.get("height", 900))
     pointer_file = root / "pointer.json"
     inp = InputClient(sb_display(root), pointer_file)
-    inp.send({"op": "resize", "width": w, "height": h})
-    # Welcome modal is centered (660x600); its close (×) button sits at (w/2 + 305, h/2 - 272)
-    inp.send({"op": "click", "x": int(w / 2 + 305), "y": int(h / 2 - 272), "duration": 0.1})
-    time.sleep(0.3)
-    # Park cursor near center-right before recording starts
-    inp.send({"op": "move", "x": int(w * 0.55), "y": int(h * 0.45), "duration": 0.1})
+    try:
+        inp.send({"op": "resize", "width": w, "height": h})
+        # Welcome modal is centered (660x600); its close (×) button sits at (w/2 + 305, h/2 - 272)
+        inp.send({"op": "click", "x": int(w / 2 + 305), "y": int(h / 2 - 272), "duration": 0.1})
+        time.sleep(0.3)
+        # Park cursor near center-right before recording starts
+        inp.send({"op": "move", "x": int(w * 0.55), "y": int(h * 0.45), "duration": 0.1})
 
-    # Apply initial patches and verify none are rejected
-    for sp in playbook["spaces"]:
-        for ag in sp["agents"]:
-            if ag.get("initial_patch"):
-                apply_and_verify_patch(
-                    root, tids[ag["role"]], REPO_ROOT / ag["initial_patch"], "init"
-                )
+        # Apply initial patches and verify none are rejected
+        for sp in playbook["spaces"]:
+            for ag in sp["agents"]:
+                if ag.get("initial_patch"):
+                    apply_and_verify_patch(
+                        root, tids[ag["role"]], REPO_ROOT / ag["initial_patch"], "init"
+                    )
 
-    # Pre-warm Mermaid render so the spinner is never in the take
-    prewarm_role = playbook.get("prewarm_agent")
-    if prewarm_role and prewarm_role in tids:
-        tid = tids[prewarm_role]
-        print(f"[setup] Pre-warming Mermaid diagram for {prewarm_role} ({tid})...")
-        run_sb(
-            playbook,
-            "do",
-            "tab.new",
-            json.dumps(
-                {
-                    "name": "prewarm",
-                    "mod": "openui-dashboard",
-                    "props": {"mode": "page", "page": tid},
-                }
-            ),
-            capture=True,
-        )
-        svgs = wait_for_mermaid_cache(root, min_count=1, timeout=15.0)
-        print(f"[setup] Mermaid cache warmed ({len(svgs)} SVG ready).")
-        run_sb(playbook, "do", "tab.close", "{}", capture=True)
-        time.sleep(0.5)
+        # Pre-warm Mermaid render so the spinner is never in the take
+        prewarm_role = playbook.get("prewarm_agent")
+        if prewarm_role and prewarm_role in tids:
+            tid = tids[prewarm_role]
+            print(f"[setup] Pre-warming Mermaid diagram for {prewarm_role} ({tid})...")
+            run_sb(
+                playbook,
+                "do",
+                "tab.new",
+                json.dumps(
+                    {
+                        "name": "prewarm",
+                        "mod": "openui-dashboard",
+                        "props": {"mode": "page", "page": tid},
+                    }
+                ),
+                capture=True,
+            )
+            svgs = wait_for_mermaid_cache(root, min_count=1, timeout=15.0)
+            print(f"[setup] Mermaid cache warmed ({len(svgs)} SVG ready).")
+            run_sb(playbook, "do", "tab.close", "{}", capture=True)
+            time.sleep(0.5)
 
-    # Closing the prewarm tab returns focus to the selected space's agent tab.
-    verify_no_page_errors(root, tids)
+        # Closing the prewarm tab returns focus to the selected space's agent tab.
+        verify_no_page_errors(root, tids)
+    except Exception:
+        inp.close()
+        raise
     print(f"[setup] Sandbox ready on {sb_display(root)} (root={root}, tids={tids})")
     return root, tids, inp
 
@@ -994,25 +1012,33 @@ def cmd_down(playbook: dict) -> None:
 def cmd_record(playbook: dict, keep: bool = False) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     frames_dir = OUT_DIR / "frames"
+    if frames_dir.exists():
+        shutil.rmtree(frames_dir)
     frames_dir.mkdir(parents=True, exist_ok=True)
 
     has_narration, audio_plan = prepare_audio(playbook)
-    root, tids, inp = setup_sandbox(playbook)
 
     video = playbook.get("video", {})
     width = int(video.get("width", 1600))
     height = int(video.get("height", 900))
     fps = int(video.get("fps", 30))
-    pointer_file = root / "pointer.json"
     raw_video = OUT_DIR / "raw-video.mp4"
     final_mp4 = OUT_DIR / "demo.mp4"
 
-    recorder = ScreenRecorder(sb_display(root), width, height, fps, pointer_file, raw_video)
+    inp: InputClient | None = None
+    recorder: ScreenRecorder | None = None
+    recorder_started = False
     timings: list[dict] = []
     audio_segments: list[tuple[float, bytes]] = []
+    recording_ok = False
 
     try:
+        root, tids, inp = setup_sandbox(playbook)
+        pointer_file = root / "pointer.json"
+        recorder = ScreenRecorder(sb_display(root), width, height, fps, pointer_file, raw_video)
+
         rec_t0 = recorder.start()
+        recorder_started = True
         print(f"[record] Recording started ({width}x{height}@{fps}fps)...")
 
         for seg in playbook["segments"]:
@@ -1052,10 +1078,20 @@ def cmd_record(playbook: dict, keep: bool = False) -> None:
         total_sec = time.monotonic() - rec_t0
         print(f"[record] Stopping recorder (total {total_sec:.2f}s)...")
         recorder.stop()
+        recorder_started = False
+        recording_ok = True
     finally:
-        inp.close()
+        if recorder is not None and recorder_started:
+            try:
+                recorder.stop()
+            except Exception:
+                pass
+        if inp is not None:
+            inp.close()
         if not keep:
             run_sb(playbook, "down", check=False)
+        if not recording_ok:
+            raw_video.unlink(missing_ok=True)
 
     print(f"[mux] Muxing video + {'narration' if has_narration else 'silent audio'} -> {final_mp4}")
     assemble_and_mux(raw_video, audio_segments, total_sec, final_mp4)
