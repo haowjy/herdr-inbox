@@ -116,6 +116,23 @@ function buildCalendarWeeks(year, month1) {
   return weeks;
 }
 
+function formatCompactNumber(num) {
+  if (num == null || !Number.isFinite(num)) return "";
+  if (Math.abs(num) >= 1000) {
+    try {
+      return new Intl.NumberFormat("en-US", {
+        notation: "compact",
+        compactDisplay: "short",
+      })
+        .format(num)
+        .toLowerCase();
+    } catch {
+      return `${Number((num / 1000).toFixed(1))}k`;
+    }
+  }
+  return String(num);
+}
+
 function clampStep(val, min, max, step) {
   const clamped = Math.min(max, Math.max(min, val));
   if (!step || step <= 0) return Number(clamped.toFixed(2));
@@ -1387,7 +1404,8 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const disabled = controlsDisabled || Boolean(p.disabled);
       const min = Number.isFinite(Number(p.min)) ? Number(p.min) : 0;
       const max = Number.isFinite(Number(p.max)) && Number(p.max) > min ? Number(p.max) : min + 100;
-      const step = Number(p.step) > 0 ? Number(p.step) : p.variant === "discrete" ? 1 : (max - min) / 100;
+      const isDiscrete = p.variant === "discrete";
+      const step = Number(p.step) > 0 ? Number(p.step) : isDiscrete ? 1 : (max - min) / 100;
       const rawInit = Array.isArray(p.value)
         ? p.value
         : Array.isArray(p.defaultValue)
@@ -1413,8 +1431,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
 
       const widthKey = `sliderw:${keyId}`;
       const dragKey = `sliderdrag:${keyId}`;
+      const hoverKey = `sliderhov:${keyId}`;
       const trackW = Math.max(80, Number(getUiState(widthKey, 280)) || 280);
       const dragThumbIdx = getUiState(dragKey, -1);
+      const hoverThumbIdx = getUiState(hoverKey, -1);
 
       const ratioOf = (v) => Math.min(1, Math.max(0, (v - min) / Math.max(1e-6, max - min)));
       const valFromX = (localX, w) => {
@@ -1423,15 +1443,31 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         return clampStep(min + r * (max - min), min, max, step);
       };
 
-      const updateThumb = (thumbIdx, nextVal) => {
+      const sliderInputField = (idx) => `__slider:${fieldName}:${idx}`;
+      const syncInputState = (idx, num) => {
+        if (!interactive || isDiscrete) return;
+        const fname = sliderInputField(idx);
+        if (ctx.isTextFocused?.(formKey, fname)) return;
+        const st = getTextState?.(formKey, fname, { kind: "input", value: String(num) });
+        if (st && st.value() !== String(num)) {
+          try {
+            st.set_value(String(num));
+          } catch {}
+        }
+      };
+
+      const updateThumb = (thumbIdx, nextVal, fromInput = false) => {
         if (isRange) {
           const next = [...vals];
           next[thumbIdx] = clampStep(nextVal, min, max, step);
           if (thumbIdx === 0 && next[0] > next[1]) next[0] = next[1];
           if (thumbIdx === 1 && next[1] < next[0]) next[1] = next[0];
           setFormField(formKey, fieldName, next);
+          if (!fromInput) syncInputState(thumbIdx, next[thumbIdx]);
         } else {
-          setFormField(formKey, fieldName, [clampStep(nextVal, min, max, step)]);
+          const clamped = clampStep(nextVal, min, max, step);
+          setFormField(formKey, fieldName, [clamped]);
+          if (!fromInput) syncInputState(0, clamped);
         }
         clearFieldError(formKey, fieldName);
       };
@@ -1443,7 +1479,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const fillWidth = Math.max(0, Math.round((endRatio - startRatio) * usableW) + (endRatio > startRatio ? 10 : 0));
 
       const dotNodes = [];
-      if (p.variant === "discrete") {
+      if (isDiscrete) {
         const totalSteps = Math.round((max - min) / Math.max(1e-6, step));
         if (totalSteps > 0 && totalSteps <= 20) {
           for (let i = 0; i <= totalSteps; i++) {
@@ -1465,6 +1501,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
 
       const makeThumb = (thumbIdx, val) => {
         const leftPx = Math.round(ratioOf(val) * usableW);
+        const showBadge = !disabled && (dragThumbIdx === thumbIdx || hoverThumbIdx === thumbIdx);
         let thumb = BaseButton.new(`${keyId}-sl-thumb-${thumbIdx}`)
           .absolute()
           .left(leftPx)
@@ -1476,22 +1513,32 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           .border_1()
           .border_color(dragThumbIdx === thumbIdx ? t.accent : t.border)
           .shadow_sm()
-          .flex()
-          .items_center()
-          .justify_center()
+          .overflow_hidden()
           .disabled(disabled)
-          .child(div().w(6).h(6).rounded(2).bg(t.accent));
+          .child(
+            div()
+              .size_full()
+              .bg(t.surface)
+              .when(!disabled, (el) => el.hover((s) => s.bg(t.raised)))
+              .flex()
+              .items_center()
+              .justify_center()
+              .child(div().w(6).h(6).rounded(2).bg(t.accent))
+          );
 
         if (disabled) {
           thumb = thumb.cursor_not_allowed();
         } else {
           thumb = thumb
             .map((el) => focusable(el, `${keyId}-sl-thumb-${thumbIdx}`, true))
-            .tooltip(String(val))
             .cursor_grab()
-            .hover((s) => s.bg(t.hover).border_color(t.accent))
+            .hover((s) => s.border_color(t.accent))
             .active((s) => s.cursor_grabbing().border_color(t.accent))
             .focus((s) => s.border_color(t.accent))
+            .on_hover((hovered) => {
+              if (hovered) setUiState(hoverKey, thumbIdx);
+              else if (hoverThumbIdx === thumbIdx) setUiState(hoverKey, -1);
+            })
             .on_key_down((e, cx) => {
               const k = e.key;
               if (k === "right" || k === "up") {
@@ -1515,8 +1562,33 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               }
             });
         }
-        return thumb;
+
+        const badge = showBadge
+          ? div()
+              .absolute()
+              .left(Math.max(0, Math.min(trackW - 44, leftPx - 12)))
+              .top(-28)
+              .min_w(44)
+              .px(6)
+              .py(2)
+              .rounded(RADIUS.sm)
+              .bg(popoverBg)
+              .border_1()
+              .border_color(t.border)
+              .shadow_sm()
+              .flex()
+              .items_center()
+              .justify_center()
+              .text_size(TYPE.xs)
+              .text_color(t.foreground)
+              .child(formatCompactNumber(val))
+          : null;
+
+        return { thumb, badge };
       };
+
+      const thumb0 = makeThumb(0, vals[0]);
+      const thumb1 = isRange ? makeThumb(1, vals[1]) : null;
 
       let trackArea = div()
         .id(`${keyId}-sl-track`)
@@ -1552,8 +1624,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             )
         )
         .children(dotNodes)
-        .child(makeThumb(0, vals[0]))
-        .when(isRange, (el) => el.child(makeThumb(1, vals[1])));
+        .child(thumb0.thumb)
+        .when(Boolean(thumb0.badge), (el) => el.child(thumb0.badge))
+        .when(Boolean(thumb1), (el) => el.child(thumb1.thumb))
+        .when(Boolean(thumb1?.badge), (el) => el.child(thumb1.badge));
 
       if (disabled) {
         trackArea = trackArea.opacity(0.5).cursor_not_allowed();
@@ -1586,7 +1660,180 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           );
       }
 
-      const valueLabel = isRange ? `${vals[0]} – ${vals[1]}` : String(vals[0]);
+      const discreteCount = isDiscrete ? Math.floor((max - min) / Math.max(1e-6, step)) + 1 : 0;
+      const useDiscreteSelect = isDiscrete && discreteCount > 0 && discreteCount <= 100;
+
+      const makeDiscreteSelect = (thumbIdx, val, options) => {
+        const openKey = `slsel:${keyId}:${thumbIdx}`;
+        const isOpen = interactive && !disabled && Boolean(getUiState(openKey, false));
+        let trig = BaseButton.new(`${keyId}-sl-sel-${thumbIdx}`)
+          .min_w(64)
+          .h(26)
+          .px(8)
+          .rounded(RADIUS.md)
+          .bg(isOpen ? t.hover : canvasBg)
+          .border_1()
+          .border_color(isOpen ? t.accent : inputBorder)
+          .flex()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .gap(6)
+          .disabled(disabled)
+          .child(div().text_size(TYPE.sm).text_color(disabled ? t.dim : t.foreground).child(String(val)))
+          .child(renderLucideIcon(isOpen ? "chevron-up" : "chevron-down", { size: 13, color: t.muted }));
+
+        if (disabled) {
+          trig = trig.opacity(0.6).cursor_not_allowed();
+        } else {
+          trig = trig
+            .map((el) =>
+              focusable(el, `${keyId}-sl-sel-${thumbIdx}`, {
+                onMouseDown: () => noteTriggerMouseDown(openKey, isOpen),
+              })
+            )
+            .cursor_pointer()
+            .hover((s) => s.bg(t.hover).border_color(t.muted))
+            .focus((s) => s.border_color(t.accent))
+            .on_click(() => {
+              if (suppressNextTriggerClick.delete(openKey)) return;
+              setUiState(openKey, !isOpen);
+            })
+            .on_key_down((e, cx) => {
+              if (e.key === "escape" && isOpen) {
+                setUiState(openKey, false);
+                cx.stop_propagation();
+              }
+            });
+        }
+
+        const menu = div()
+          .min_w(72)
+          .max_h(220)
+          .overflow_y_scroll()
+          .flex()
+          .flex_col()
+          .py(4)
+          .rounded(RADIUS.lg)
+          .bg(popoverBg)
+          .border_1()
+          .border_color(t.border)
+          .shadow_md()
+          .on_mouse_down_out(() => setUiState(openKey, false))
+          .children(
+            options.map((opt, oi) => {
+              const isSel = opt === val;
+              return div()
+                .id(`${keyId}-sl-opt-${thumbIdx}-${oi}`)
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(8)
+                .px(10)
+                .py(5)
+                .bg(isSel ? t.selected : popoverBg)
+                .hover((s) => s.bg(t.hover))
+                .text_size(TYPE.sm)
+                .text_color(t.foreground)
+                .cursor_pointer()
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click(() => {
+                  updateThumb(thumbIdx, opt);
+                  setUiState(openKey, false);
+                })
+                .child(String(opt))
+                .when(isSel, (el) => el.child(renderLucideIcon("check", { size: 13, color: t.accent })));
+            })
+          );
+
+        return Popup.new(`${keyId}-sl-pop-${thumbIdx}`, trig)
+          .anchor("top_right")
+          .when(isOpen, (el) => el.content(menu));
+      };
+
+      const makeNumericInput = (thumbIdx, val) => {
+        const fname = sliderInputField(thumbIdx);
+        const st = getTextState?.(formKey, fname, {
+          kind: "input",
+          value: String(val),
+          onChange: (raw) => {
+            const parsed = Number(String(raw).trim());
+            if (String(raw).trim() !== "" && Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+              updateThumb(thumbIdx, parsed, true);
+            }
+          },
+        });
+        if (!st) {
+          return div()
+            .px(8)
+            .py(2)
+            .rounded(RADIUS.md)
+            .bg(canvasBg)
+            .border_1()
+            .border_color(t.border)
+            .text_size(TYPE.sm)
+            .text_color(t.foreground)
+            .child(String(val));
+        }
+        const curText = String(st.value() ?? "").trim();
+        const curNum = Number(curText);
+        const invalid = curText === "" || !Number.isFinite(curNum) || curNum < min || curNum > max;
+        const isFocused = Boolean(ctx.isTextFocused?.(formKey, fname));
+        return div()
+          .w(64)
+          .h(26)
+          .px(6)
+          .rounded(RADIUS.md)
+          .bg(canvasBg)
+          .border_1()
+          .border_color(invalid ? t.blocked : isFocused ? t.foreground : inputBorder)
+          .flex()
+          .items_center()
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .child(Input.new(st).text_size(TYPE.sm).text_color(t.foreground));
+      };
+
+      let valueControl;
+      if (!interactive || compact || disabled) {
+        const valueLabel = isRange ? `${vals[0]} – ${vals[1]}` : String(vals[0]);
+        valueControl = div()
+          .px(8)
+          .py(2)
+          .rounded(RADIUS.md)
+          .bg(canvasBg)
+          .border_1()
+          .border_color(t.border)
+          .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
+          .font_medium()
+          .text_color(disabled ? t.dim : t.foreground)
+          .child(selectablePlain(`${keyId}-sl-val`, valueLabel, interactive && !compact));
+      } else if (useDiscreteSelect) {
+        const allOptions = Array.from({ length: discreteCount }, (_, i) =>
+          Number((min + i * step).toFixed(4))
+        );
+        valueControl = isRange
+          ? div()
+              .flex()
+              .flex_row()
+              .items_center()
+              .gap(6)
+              .child(makeDiscreteSelect(0, vals[0], allOptions.filter((o) => o <= vals[1])))
+              .child(div().text_size(TYPE.sm).text_color(t.muted).child("–"))
+              .child(makeDiscreteSelect(1, vals[1], allOptions.filter((o) => o >= vals[0])))
+          : makeDiscreteSelect(0, vals[0], allOptions);
+      } else {
+        valueControl = isRange
+          ? div()
+              .flex()
+              .flex_row()
+              .items_center()
+              .gap(6)
+              .child(makeNumericInput(0, vals[0]))
+              .child(div().text_size(TYPE.sm).text_color(t.muted).child("–"))
+              .child(makeNumericInput(1, vals[1]))
+          : makeNumericInput(0, vals[0]);
+      }
 
       return div()
         .w_full()
@@ -1607,19 +1854,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                 .text_color(disabled ? t.dim : t.foreground)
                 .child(p.label ? selectablePlain(`${keyId}-sl-lbl`, p.label, interactive && !compact) : "")
             )
-            .child(
-              div()
-                .px(8)
-                .py(2)
-                .rounded(RADIUS.md)
-                .bg(canvasBg)
-                .border_1()
-                .border_color(t.border)
-                .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
-                .font_medium()
-                .text_color(disabled ? t.dim : t.foreground)
-                .child(selectablePlain(`${keyId}-sl-val`, valueLabel, interactive && !compact))
-            )
+            .child(valueControl)
         )
         .child(trackArea)
         .when(!compact, (el) =>
@@ -1631,8 +1866,8 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               .justify_between()
               .text_size(TYPE.xs)
               .text_color(t.muted)
-              .child(String(min))
-              .child(String(max))
+              .child(formatCompactNumber(min))
+              .child(formatCompactNumber(max))
           )
         );
     }

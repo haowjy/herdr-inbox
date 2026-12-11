@@ -306,7 +306,10 @@ export default class OpenUIDashboard extends View {
     if (!pageId || checking()) return null;
     const key = `composer::${pageId}`;
     const existing = this.textStates.get(key);
-    if (existing) return existing.state;
+    if (existing) {
+      existing.onChange = spec?.onChange ?? null;
+      return existing.state;
+    }
     if (!this.pendingText.has(key) && this.cx) {
       this.pendingText.add(key);
       this.cx.spawn(async (taskCx) => {
@@ -324,7 +327,10 @@ export default class OpenUIDashboard extends View {
     if (!pageId || !formKey || !fieldName || checking()) return null;
     const key = `field::${pageId}::${formKey}::${fieldName}`;
     const existing = this.textStates.get(key);
-    if (existing) return existing.state;
+    if (existing) {
+      existing.onChange = spec?.onChange ?? null;
+      return existing.state;
+    }
     if (!this.pendingText.has(key) && this.cx) {
       this.pendingText.add(key);
       this.cx.spawn(async (taskCx) => {
@@ -349,8 +355,10 @@ export default class OpenUIDashboard extends View {
           if (spec?.type === "password") state.set_masked(true);
           if (spec?.type === "number") state.set_step(1);
         }
+        const entry = { state, isComposer: false, pageId, onChange: spec?.onChange ?? null };
         state.on("change", () => {
-          coordinator.setFormField(pageId, formKey, fieldName, state.value());
+          if (entry.onChange) entry.onChange(state.value());
+          else coordinator.setFormField(pageId, formKey, fieldName, state.value());
         });
         state.on("focus", (_e, evCx) => {
           this.focusedTextKeys.add(key);
@@ -360,7 +368,7 @@ export default class OpenUIDashboard extends View {
           this.focusedTextKeys.delete(key);
           evCx?.notify();
         });
-        this.textStates.set(key, { state, isComposer: false, pageId });
+        this.textStates.set(key, entry);
         taskCx.notify();
       });
     }
