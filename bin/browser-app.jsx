@@ -154,7 +154,10 @@ function indexControls(root, source) {
 }
 
 function identifyAction(action, key) {
-  if (!key || !Array.isArray(action?.steps)) return action;
+  if (!key) return action;
+  if (!Array.isArray(action.steps)) {
+    return { ...action, params: { ...action.params, context: key } };
+  }
   return {
     ...action,
     steps: action.steps.map((step) => step.type === ACTION_STEPS.ToAssistant
@@ -237,6 +240,24 @@ function buildDashboardLibrary() {
               <OrigButtons {...renderProps} />
             </DashboardButtonsContext.Provider>
           );
+        },
+      };
+    }
+
+    if (name === "DatePicker") {
+      const OrigDatePicker = comp.component;
+      return {
+        ...comp,
+        component: function DashboardDatePicker(renderProps) {
+          const { props } = renderProps;
+          // Lang pages use ISO day strings; React UI's calendar expects local Dates.
+          const date = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+            ? new Date(`${value}T00:00:00`)
+            : value;
+          const value = props.mode === "range" && props.value && typeof props.value === "object"
+            ? { from: date(props.value.from), to: date(props.value.to) }
+            : date(props.value);
+          return <OrigDatePicker {...renderProps} props={{ ...props, value }} />;
         },
       };
     }
@@ -384,7 +405,7 @@ function buildDashboardLibrary() {
       const OrigComp = comp.component;
       return {
         ...comp,
-        component: function DashboardImageWrapper(renderProps) {
+        component: function DashboardContent(renderProps) {
           const dash = useContext(DashboardPageContext);
           const key = useControlKey(renderProps.bindSource);
           let props = rewriteImageProps(name, renderProps.props, dash?.pageId);
@@ -476,7 +497,6 @@ function DashboardApp() {
   const [noteByPage, setNoteByPage] = useState(() => new Map()); // pageId -> string
   const [composerTargetByPage, setComposerTargetByPage] = useState(() => new Map()); // pageId -> ctrlKey | null
   const [dockOpenByPage, setDockOpenByPage] = useState(() => new Map()); // pageId -> boolean
-  const [resetSeqByPage, setResetSeqByPage] = useState(() => new Map()); // pageId -> number
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [copiedAnswers, setCopiedAnswers] = useState(false);
 
@@ -728,10 +748,10 @@ function DashboardApp() {
       if (event.type === "continue_conversation") {
         const msg = String(event.humanFriendlyMessage ?? "").trim();
         if (!msg) return;
-        if (event.formName && event.formState) {
-          const table = pageAnalysis?.nodesByControl.get(event.formName);
+        const table = pageAnalysis?.nodesByControl.get(event.formName);
+        if (table?.typeName === "EditableTable") {
           const rows = event.formState[event.formName]?.[event.formName]?.value;
-          if (table?.typeName !== "EditableTable" || !Array.isArray(rows)) return;
+          if (!Array.isArray(rows)) return;
           const name = table.props.name || "Table";
           const columns = table.props.columns ?? [];
           const lines = rows.map((row, i) => {
@@ -743,8 +763,13 @@ function DashboardApp() {
           onButtonToggle(event.formName, `Save ${name}`, [`Update ${name}`, ...lines].join("\n"));
           return;
         }
-        const key = event.params?.context;
-        if (pageAnalysis?.nodesByControl.has(key)) onButtonToggle(key, msg, msg);
+        // React card blocks append selected-item context after a newline.
+        const key = event.params?.context?.split?.("\n", 1)[0];
+        const node = pageAnalysis?.nodesByControl.get(key);
+        if (!node) return;
+        const label = node.typeName === "ListItem" ? node.props.actionLabel || node.props.title : msg;
+        const act = extractButtonAction({ props: { label, action: node.props.action } });
+        if (act.kind === "to_assistant") onButtonToggle(key, label, act.message);
       }
     },
     [page, pageAnalysis, onOpenUrl, onButtonToggle],
@@ -888,13 +913,6 @@ function DashboardApp() {
       next.delete(page.pageId);
       return next;
     });
-    prevFormSnapshotsRef.current.delete(page.pageId);
-    snapshotsRef.current.delete(page.pageId);
-    setResetSeqByPage((prev) => {
-      const next = new Map(prev);
-      next.set(page.pageId, (next.get(page.pageId) ?? 0) + 1);
-      return next;
-    });
   };
 
   const handleCopy = async () => {
@@ -942,9 +960,8 @@ function DashboardApp() {
 
   const parentId = page ? parentPageId(page.pageId) : null;
   const hasParentPage = Boolean(parentId && (data.pages || []).some((p) => p.pageId === parentId));
-  const resetSeq = page ? resetSeqByPage.get(page.pageId) ?? 0 : 0;
   // Hydrate only on mount; snapshots are updated by the renderer during edits.
-  const initialState = useMemo(() => snapshotsRef.current.get(selectedId), [selectedId, resetSeq]);
+  const initialState = useMemo(() => snapshotsRef.current.get(selectedId), [selectedId]);
 
   return (
     <ThemeProvider mode={systemMode}>
@@ -1034,7 +1051,7 @@ function DashboardApp() {
                   {page.source && (
                     <DashboardPageContext.Provider value={pageContextValue}>
                       <Renderer
-                        key={`${page.pageId}:${resetSeq}`}
+                        key={page.pageId}
                         response={page.source}
                         library={dashboardLibrary}
                         isStreaming={false}
