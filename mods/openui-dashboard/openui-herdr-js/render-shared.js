@@ -121,7 +121,9 @@ export function selectablePlain(id, text, interactive, color = null) {
   try {
     let el = TextView.html(id, `<span>${escapeHtml(str)}</span>`).selectable(true);
     if (color) el = el.text_color(color);
-    return el;
+    // A text view sizes to its whole line; as a flex child it would never
+    // shrink, so long text overran the next table column instead of wrapping.
+    return div().min_w(0).max_w_full().child(el);
   } catch {
     return str;
   }
