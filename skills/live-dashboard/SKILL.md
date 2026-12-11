@@ -13,12 +13,12 @@ If `HC_TERMINAL_ID` is set, you run inside Herdr: read `references/herdr.md`. Ot
 
 If you start, track or hand work to other agents that keep their own dashboards, also read `references/hub.md`: your page becomes their hub.
 
-- **Patch:** write each update as a new file `$PAGE_DIR/patches/<unix-ms>-<word>.oui`. It is deleted once applied.
+- **Patch:** write each update as a new file `$PAGE_DIR/patches/<unix-ms>-<word>.oui`. It is deleted once applied. `$PAGE_DIR/page.oui` holds the merged page; never write it.
+- **Reread `page.oui` before every patch** (once it exists): a patch replaces only the statements it names, so anything you leave out stays as it was. Rewrite every statement the new state changed (header subtitle, number cards, status callouts), not only the part you worked on, and drop answered decisions.
 - **Rejected:** if your patch is gone and `$PAGE_DIR/error.txt` exists, the patch was moved to `rejected/` and the page is unchanged. Fix it and send a new patch.
-- **Current page:** `$PAGE_DIR/page.oui` holds the merged page. Read it after a compaction or restart; never write it.
 - **Answers:** what the user picks or types on the dashboard reaches your terminal prefixed `[openui-dashboard: $PAGE_DIR]`.
 - **Ask once, on the page:** put open decisions on the dashboard instead of repeating them in chat; keep terminal replies to a short line naming what changed.
-- **Keep it about now:** a patch replaces only the statements it names, so anything you don't rewrite stays as it was. Before each patch, reread `page.oui` and update or drop every statement the new state changed (header, number cards, callouts), not only the part you worked on. Drop answered decisions. When invoked again mid-session (e.g. before compacting), refresh current state, prune resolved items, and clean up leftover temp or state files.
+- **Invoked again mid-session** (e.g. before compacting): refresh the whole page to the current state and prune resolved items.
 
 ## What makes a good dashboard
 
@@ -30,9 +30,9 @@ Lead with what needs the user's eyes or decision:
 
 Decide what goes where by the job the user comes to do, not by how long the page gets.
 - **The main page** answers "where do things stand, and what do you need from me": status, open decisions, what changed.
-- **A sub-dashboard** holds something the user visits for a different job: a full review they read through once, one page per PR or per step of a plan, a comparison they come back to while deciding. Write it as a sibling page in `$PAGE_DIR--<name>` (the same patch flow) and link it from the main page with `@OpenUrl("dashboard://<pageId>--<name>")`.
-- **Detail that serves the main page's job** but is needed only sometimes stays on the main page, behind `Tabs` or `Accordion`.
-- **Name what's behind the link:** a noun and a count ("Review: 14 findings", "Step 2 of 4: migrate sessions"), never "Details".
+- **A sub-dashboard** holds something the user visits for a different job: a plan and its diagram, an architecture or flow walkthrough, a full review they read through once, one page per PR or per step, a comparison they come back to while deciding. Write it as a sibling page in `$PAGE_DIR--<name>` (the same patch flow) and link it from the main page with `@OpenUrl("dashboard://<pageId>--<name>")`, where `<pageId>` is the last folder of `$PAGE_DIR`.
+- **Small optional detail** tied to one card on the main page (command output, extra context for a decision) stays there, behind `Tabs` or `Accordion`. A whole plan, diagram or review doesn't.
+- **Name what's behind the link:** a noun and a count ("Plan: 4 steps and a diagram", "Review: 14 findings"), never "Details".
 - **One step deep:** a sub-dashboard links back to the main page and doesn't split into sub-dashboards of its own.
 - **Decisions and changes stay on the main page,** even when their explanation lives on a sub-dashboard: the question sits where the user answers it.
 
@@ -49,7 +49,7 @@ Every claim the user might act on ("done", "fixed", "faster", "broken") shows wh
 When you explain how parts connect, what happens in what order, or what changes between two versions, draw it rather than describe it:
 - **A sequence or a plan:** `Steps`.
 - **Options compared on the same points:** a `Table`, or `CompositeCardBlock` cards.
-- **Boxes and arrows** (an architecture, a flow, a sequence of calls, a state machine, a data model): `MermaidDiagram(code, title?)` in the page. It takes flowchart, sequence, state, class and ER diagrams; put the type header on its own line and keep it under ~40 nodes. The user clicks it to enlarge. For a large map the user will explore, build an HTML page and link it (below).
+- **Boxes and arrows** (an architecture, a flow, a sequence of calls, a state machine, a data model): `MermaidDiagram(code, title?)`. A plan's or architecture's diagram goes on its sub-dashboard. It takes flowchart, sequence, state, class and ER diagrams; put the type header on its own line and keep it under ~40 nodes. The user clicks it to enlarge. For a large map the user will explore, build an HTML page and link it (below).
 
 ## Link everything you name
 
