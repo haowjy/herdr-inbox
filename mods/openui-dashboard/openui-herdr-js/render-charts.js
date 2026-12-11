@@ -572,13 +572,13 @@ function buildArcSectorPath(cx, cy, innerR, outerR, startAngle, endAngle, roundC
 
 // ── Main Chart Renderer ─────────────────────────────────────────────────────
 
-// Like Recharts' preserveStartEnd interval: past a dozen categories, show
-// every k-th x label plus the last, keeping each cell so columns stay aligned.
+// Like Recharts' preserveStartEnd interval: past a dozen categories, always show
+// the first and last x labels plus every k-th in between, dropping the last
+// regular tick when it would crowd the final label.
 function showXLabel(i, n, compact) {
+  if (i === n - 1) return true;
   const step = Math.ceil(n / (compact ? 8 : 12));
-  if (i % step === 0) return true;
-  // The last label, unless it would crowd the one just before it.
-  return i === n - 1 && i % step >= step / 2;
+  return i % step === 0 && n - 1 - i > step / 2;
 }
 
 export function renderChartNode(node, keyId, _activeFormKey, ctx) {
