@@ -1,13 +1,109 @@
-import { div } from "gpui-kit";
+import { Background, PathBuilder, div } from "gpui-kit";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
-import { chartPalette, renderChartLegend } from "./render-shared.js";
+import { chartPalette, selectablePlain } from "./render-shared.js";
+
+// ── Shared helpers ──────────────────────────────────────────────────────────
+
+// Immutable GPUI `Path` geometry cached per AST node so hover/tooltip
+// re-renders reuse built paths instead of rebuilding PathBuilders every frame.
+const chartPathCache = new WeakMap();
+
+function getCachedPaths(node, sig, buildFn) {
+  let bySig = chartPathCache.get(node);
+  if (bySig?.has(sig)) return bySig.get(sig);
+  const built = buildFn();
+  if (!bySig) {
+    bySig = new Map();
+    chartPathCache.set(node, bySig);
+  } else if (bySig.size >= 4) {
+    bySig.clear();
+  }
+  bySig.set(sig, built);
+  return built;
+}
+
+function hiddenSignature(hiddenSet) {
+  return hiddenSet.size === 0 ? "" : Array.from(hiddenSet).sort((a, b) => a - b).join(",");
+}
+
+function canPaintPath() {
+  return typeof window !== "undefined" && typeof window.paint_path === "function";
+}
+
+function paintPathEl(path, bg) {
+  return window.paint_path(path, bg).absolute().inset_0();
+}
+
+function pctStr(v) {
+  return `${v.toFixed(2)}%`;
+}
+
+function formatCompactNum(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "0";
+  const abs = Math.abs(n);
+  const sign = n < 0 ? "-" : "";
+  if (abs >= 1e12) return `${sign}${(abs / 1e12).toFixed(abs >= 1e13 ? 0 : 1)}T`;
+  if (abs >= 1e9) return `${sign}${(abs / 1e9).toFixed(abs >= 1e10 ? 0 : 1)}B`;
+  if (abs >= 1e6) return `${sign}${(abs / 1e6).toFixed(abs >= 1e7 ? 0 : 1)}M`;
+  if (abs >= 1e3) return `${sign}${(abs / 1e3).toFixed(abs >= 1e4 ? 0 : 1)}K`;
+  if (abs === 0) return "0";
+  if (Number.isInteger(n)) return String(n);
+  return String(Number(n.toFixed(abs < 1 ? 2 : 1)));
+}
+
+function addCommas(numStr) {
+  const parts = String(numStr).split(".");
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return parts.join(".");
+}
+
+function formatTooltipNum(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "0";
+  const abs = Math.abs(n);
+  if (abs >= 1e9) return formatCompactNum(n);
+  if (Number.isInteger(n)) return addCommas(String(n));
+  return addCommas(String(Number(n.toFixed(abs < 10 ? 2 : 1))));
+}
+
+function computeNiceTicks(rawMin, rawMax, targetCount = 4) {
+  let lo = Number.isFinite(rawMin) ? rawMin : 0;
+  let hi = Number.isFinite(rawMax) ? rawMax : 1;
+  if (lo === hi) {
+    if (lo === 0) hi = 1;
+    else if (lo > 0) lo = 0;
+    else hi = 0;
+  }
+  const range = hi - lo;
+  const roughStep = range / Math.max(1, targetCount - 1);
+  const mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
+  const norm = roughStep / mag;
+  let niceNorm = 10;
+  if (norm <= 1) niceNorm = 1;
+  else if (norm <= 2) niceNorm = 2;
+  else if (norm <= 2.5) niceNorm = 2.5;
+  else if (norm <= 5) niceNorm = 5;
+  const step = niceNorm * mag;
+
+  const niceMin = Math.floor(lo / step) * step;
+  const niceMax = Math.ceil(hi / step) * step;
+  const ticks = [];
+  const count = Math.min(12, Math.round((niceMax - niceMin) / step));
+  for (let i = 0; i <= count; i++) {
+    const val = niceMin + i * step;
+    ticks.push(Math.abs(val) < step * 1e-6 ? 0 : Number(val.toPrecision(10)));
+  }
+  return { min: ticks[0], max: ticks[ticks.length - 1], ticks };
+}
 
 function normalizeSeries(rawSeries, clampNonNegative = false) {
   return (Array.isArray(rawSeries) ? rawSeries : []).map((s) => {
     const rawVals = s?.props?.values ?? s?.values;
     const values = Array.isArray(rawVals)
       ? rawVals.map((v) => {
-          const n = Number(v) || 0;
+          const n = Number(v);
+          if (!Number.isFinite(n)) return 0;
           return clampNonNegative ? Math.max(0, n) : n;
         })
       : [];
@@ -18,546 +114,1820 @@ function normalizeSeries(rawSeries, clampNonNegative = false) {
   });
 }
 
-function renderAxisCaption(xLabel, yLabel, t, compact) {
-  if (compact || (!xLabel && !yLabel)) return null;
-  const parts = [];
-  if (yLabel) parts.push(`Y: ${yLabel}`);
-  if (xLabel) parts.push(`X: ${xLabel}`);
-  return div()
-    .flex()
-    .flex_row()
-    .justify_between()
-    .text_size(TYPE.xs)
-    .text_color(t.dim)
-    .child(parts.join("   "));
+function normalizeSlices(rawLabels, rawValues) {
+  const labels = Array.isArray(rawLabels) ? rawLabels : [];
+  const values = Array.isArray(rawValues) ? rawValues : [];
+  if (labels.length > 0 && values.length > 0) {
+    return labels.map((lbl, i) => ({
+      label: String(lbl ?? ""),
+      value: Math.max(0, Number(values[i]) || 0),
+    }));
+  }
+  // Legacy Slice[] fallback
+  return labels
+    .map((item) => {
+      const sp = item?.props ?? item;
+      if (!sp || typeof sp !== "object") return null;
+      return {
+        label: String(sp.category ?? sp.label ?? ""),
+        value: Math.max(0, Number(sp.value) || 0),
+      };
+    })
+    .filter(Boolean);
 }
 
-export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
-  const { t, canvasBg, compact } = ctx;
+function hexGradientFill(color, topHexAlpha = "8c", bottomHexAlpha = "08") {
+  if (typeof color === "string" && /^#[0-9a-fA-F]{6}$/.test(color)) {
+    return Background.linear_gradient(
+      180,
+      Background.stop(color + topHexAlpha, 0),
+      Background.stop(color + bottomHexAlpha, 1)
+    );
+  }
+  return Background.solid(color).opacity(0.28);
+}
+
+function makeHoverSetter(hoverKey, idx, getUiState, setUiState) {
+  return (hovered) => {
+    if (hovered) {
+      setUiState(hoverKey, idx);
+    } else if (getUiState(hoverKey, -1) === idx) {
+      setUiState(hoverKey, -1);
+    }
+  };
+}
+
+function getHiddenSet(hiddenKey, getUiState) {
+  const raw = getUiState(hiddenKey, null);
+  return new Set(Array.isArray(raw) ? raw : []);
+}
+
+function toggleHiddenIndex(hiddenKey, idx, totalCount, getUiState, setUiState) {
+  const hidden = getHiddenSet(hiddenKey, getUiState);
+  if (hidden.has(idx)) {
+    hidden.delete(idx);
+  } else if (hidden.size + 1 < totalCount) {
+    hidden.add(idx);
+  }
+  setUiState(hiddenKey, Array.from(hidden));
+}
+
+function renderAxisCaption(xLabel, yLabel, t, compact) {
+  if (compact || (!xLabel && !yLabel)) return null;
+  const row = div()
+    .w_full()
+    .flex()
+    .flex_row()
+    .justify_center()
+    .items_center()
+    .gap(14)
+    .text_size(TYPE.xs);
+  if (xLabel) {
+    row.child(
+      div()
+        .flex()
+        .flex_row()
+        .gap(4)
+        .child(div().text_color(t.dim).child("X-Axis:"))
+        .child(div().text_color(t.foreground).font_medium().child(String(xLabel)))
+    );
+  }
+  if (yLabel) {
+    row.child(
+      div()
+        .flex()
+        .flex_row()
+        .gap(4)
+        .child(div().text_color(t.dim).child("Y-Axis:"))
+        .child(div().text_color(t.foreground).font_medium().child(String(yLabel)))
+    );
+  }
+  return row;
+}
+
+function renderInlineLegend(items, opts) {
+  const { t, compact, interactive, keyId, hiddenSet, onToggle, onHover } = opts;
+  if (compact || items.length === 0) return null;
+  return div()
+    .w_full()
+    .flex()
+    .flex_row()
+    .flex_wrap()
+    .justify_center()
+    .items_center()
+    .gap(12)
+    .children(
+      items.map((it, idx) => {
+        const isHidden = hiddenSet?.has(idx) ?? false;
+        let row = div()
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(6)
+          .px(4)
+          .py(2)
+          .rounded(RADIUS.sm)
+          .when(isHidden, (el) => el.opacity(0.4))
+          .child(div().w(8).h(8).flex_none().rounded(2).bg(it.color))
+          .child(
+            div()
+              .text_size(TYPE.xs)
+              .text_color(isHidden ? t.dim : t.foreground)
+              .when(isHidden, (el) => el.line_through())
+              .child(selectablePlain(`${keyId}-il-${idx}`, it.label, interactive && !onToggle, isHidden ? t.dim : t.foreground))
+          );
+        if (it.meta != null) {
+          row = row.child(
+            div()
+              .text_size(TYPE.xs)
+              .text_color(t.muted)
+              .child(String(it.meta))
+          );
+        }
+        if (interactive && (onToggle || onHover)) {
+          row = row
+            .id(`${keyId}-ib-${idx}`)
+            .cursor_pointer()
+            .hover((s) => s.bg(t.raised));
+          if (onToggle) {
+            row = row
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .on_click((_e, cx) => {
+                cx?.stop_propagation?.();
+                onToggle(idx);
+              });
+          }
+          if (onHover) {
+            row = row.on_hover((hovered) => onHover(idx, hovered));
+          }
+        }
+        return row;
+      })
+    );
+}
+
+function renderStackedLegend(items, opts) {
+  const { t, compact, interactive, keyId, hiddenSet, hoveredIdx, onToggle, onHover } = opts;
+  if (compact || items.length === 0) return null;
+  return div()
+    .w_full()
+    .flex()
+    .flex_col()
+    .gap(2)
+    .children(
+      items.map((it, idx) => {
+        const isHidden = hiddenSet?.has(idx) ?? false;
+        const isHovered = hoveredIdx === idx;
+        let row = div()
+          .w_full()
+          .flex()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .gap(12)
+          .px(6)
+          .py(3)
+          .rounded(RADIUS.sm)
+          .when(isHovered, (el) => el.bg(t.raised))
+          .when(isHidden, (el) => el.opacity(0.4))
+          .child(
+            div()
+              .flex()
+              .flex_row()
+              .items_center()
+              .gap(8)
+              .min_w(0)
+              .child(div().w(8).h(8).flex_none().rounded(2).bg(it.color))
+              .child(
+                div()
+                  .text_size(TYPE.sm)
+                  .text_color(isHidden ? t.dim : t.foreground)
+                  .when(isHidden, (el) => el.line_through())
+                  .child(String(it.label))
+              )
+          )
+          .child(
+            div()
+              .flex_none()
+              .text_size(TYPE.xs)
+              .font_medium()
+              .text_color(t.muted)
+              .child(String(it.rightText ?? ""))
+          );
+        if (interactive) {
+          row = row
+            .id(`${keyId}-sl-${idx}`)
+            .cursor_pointer()
+            .hover((s) => s.bg(t.raised))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click((_e, cx) => {
+              cx?.stop_propagation?.();
+              onToggle?.(idx);
+            })
+            .on_hover((hovered) => onHover?.(idx, hovered));
+        }
+        return row;
+      })
+    );
+}
+
+function renderChartTooltip(title, rows, opts) {
+  // `x` (percent of the parent's width) puts the card beside the hovered
+  // column or point, on whichever side has room, like Recharts' cursor-following
+  // tooltip; without it the card sits in a top corner.
+  const { t, popoverBg, alignRight = false, x = null } = opts;
+  let card = div()
+    .absolute()
+    .top(6)
+    .map((el) =>
+      x == null
+        ? alignRight
+          ? el.right(8)
+          : el.left(8)
+        : x < 50
+        ? el.left(`${x}%`).ml(12)
+        : el.right(`${100 - x}%`).mr(12)
+    )
+    .min_w(132)
+    .max_w(240)
+    .px(10)
+    .py(7)
+    .rounded(RADIUS.md)
+    .bg(popoverBg)
+    .border_1()
+    .border_color(t.border)
+    .shadow_md()
+    .flex()
+    .flex_col()
+    .gap(4);
+
+  if (title) {
+    card = card.child(
+      div()
+        .text_size(TYPE.xs)
+        .font_semibold()
+        .text_color(t.foreground)
+        .child(String(title))
+    );
+  }
+  for (const r of rows) {
+    card = card.child(
+      div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(10)
+        .child(
+          div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(6)
+            .min_w(0)
+            .when(Boolean(r.color), (el) =>
+              el.child(div().w(7).h(7).flex_none().rounded(RADIUS.sm).bg(r.color))
+            )
+            .child(div().text_size(TYPE.xs).text_color(t.muted).child(String(r.label)))
+        )
+        .child(
+          div()
+            .flex_none()
+            .text_size(TYPE.xs)
+            .font_semibold()
+            .text_color(t.foreground)
+            .child(String(r.value))
+        )
+    );
+  }
+  return card;
+}
+
+// ── Vector path builders ────────────────────────────────────────────────────
+
+function buildDashedHGrid(yPcts, color) {
+  const b = PathBuilder.stroke(1).dash_array([3, 3]);
+  for (const yp of yPcts) {
+    b.move_to("0%", pctStr(yp)).line_to("100%", pctStr(yp));
+  }
+  return paintPathEl(b.build(), Background.solid(color).opacity(0.45));
+}
+
+function buildDashedVGrid(xPcts, color) {
+  const b = PathBuilder.stroke(1).dash_array([3, 3]);
+  for (const xp of xPcts) {
+    b.move_to(pctStr(xp), "0%").line_to(pctStr(xp), "100%");
+  }
+  return paintPathEl(b.build(), Background.solid(color).opacity(0.4));
+}
+
+/**
+ * Fritsch-Carlson monotone cubic tangents so `natural` curves are smooth
+ * and never overshoot data extrema.
+ */
+function computeMonotoneTangents(pts) {
+  const n = pts.length;
+  const m = new Array(n).fill(0);
+  if (n < 2) return m;
+  const dx = [];
+  const dy = [];
+  const slopes = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dxi = Math.max(1e-6, pts[i + 1].x - pts[i].x);
+    const dyi = pts[i + 1].y - pts[i].y;
+    dx.push(dxi);
+    dy.push(dyi);
+    slopes.push(dyi / dxi);
+  }
+  m[0] = slopes[0];
+  m[n - 1] = slopes[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (slopes[i - 1] * slopes[i] <= 0) {
+      m[i] = 0;
+    } else {
+      m[i] = (slopes[i - 1] + slopes[i]) / 2;
+    }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    if (Math.abs(slopes[i]) < 1e-9) {
+      m[i] = 0;
+      m[i + 1] = 0;
+    } else {
+      const a = m[i] / slopes[i];
+      const b = m[i + 1] / slopes[i];
+      const h = Math.hypot(a, b);
+      if (h > 3) {
+        const s = 3 / h;
+        m[i] = s * a * slopes[i];
+        m[i + 1] = s * b * slopes[i];
+      }
+    }
+  }
+  return m;
+}
+
+function appendSeriesCurve(builder, pts, variant, reverse = false) {
+  const list = reverse ? [...pts].reverse() : pts;
+  const n = list.length;
+  if (n === 0) return;
+  if (variant === "step") {
+    for (let i = 1; i < n; i++) {
+      const prev = list[i - 1];
+      const curr = list[i];
+      const midX = (prev.x + curr.x) / 2;
+      builder.line_to(pctStr(midX), pctStr(prev.y));
+      builder.line_to(pctStr(midX), pctStr(curr.y));
+      builder.line_to(pctStr(curr.x), pctStr(curr.y));
+    }
+    return;
+  }
+  if (variant === "linear" || n < 3) {
+    for (let i = 1; i < n; i++) {
+      builder.line_to(pctStr(list[i].x), pctStr(list[i].y));
+    }
+    return;
+  }
+  // Natural smooth monotone cubic bezier.
+  // GPUI PathBuilder.cubic_bezier_to takes (to_x, to_y, ctrl_a_x, ctrl_a_y, ctrl_b_x, ctrl_b_y).
+  const tangents = computeMonotoneTangents(pts);
+  for (let i = 1; i < n; i++) {
+    const p0 = list[i - 1];
+    const p1 = list[i];
+    const orig0 = reverse ? n - i : i - 1;
+    const orig1 = reverse ? n - 1 - i : i;
+    const dx = (p1.x - p0.x) / 3;
+    const c1x = p0.x + dx;
+    const c1y = Math.max(0, Math.min(100, p0.y + tangents[orig0] * dx));
+    const c2x = p1.x - dx;
+    const c2y = Math.max(0, Math.min(100, p1.y - tangents[orig1] * dx));
+    builder.cubic_bezier_to(
+      pctStr(p1.x),
+      pctStr(p1.y),
+      pctStr(c1x),
+      pctStr(c1y),
+      pctStr(c2x),
+      pctStr(c2y)
+    );
+  }
+}
+
+/**
+ * Builds a filled annular sector (or pie wedge when innerR === 0) in pixel space.
+ * Splits arcs >= 180 deg into two halves so GPUI's arc_to never degenerates.
+ */
+function buildArcSectorPath(cx, cy, innerR, outerR, startAngle, endAngle, roundCaps = false) {
+  const sweep = endAngle - startAngle;
+  if (sweep <= 1e-4) return null;
+  const clampedSweep = Math.min(sweep, Math.PI * 2 - 1e-4);
+  const a0 = startAngle;
+  const a1 = startAngle + clampedSweep;
+  const b = PathBuilder.fill();
+
+  const ox0 = cx + outerR * Math.cos(a0);
+  const oy0 = cy + outerR * Math.sin(a0);
+  const ox1 = cx + outerR * Math.cos(a1);
+  const oy1 = cy + outerR * Math.sin(a1);
+
+  b.move_to(ox0, oy0);
+  if (clampedSweep > Math.PI * 0.98) {
+    const aMid = a0 + clampedSweep / 2;
+    b.arc_to(outerR, outerR, 0, false, true, cx + outerR * Math.cos(aMid), cy + outerR * Math.sin(aMid));
+    b.arc_to(outerR, outerR, 0, false, true, ox1, oy1);
+  } else {
+    b.arc_to(outerR, outerR, 0, clampedSweep > Math.PI, true, ox1, oy1);
+  }
+
+  if (innerR > 0.5) {
+    const ix1 = cx + innerR * Math.cos(a1);
+    const iy1 = cy + innerR * Math.sin(a1);
+    const ix0 = cx + innerR * Math.cos(a0);
+    const iy0 = cy + innerR * Math.sin(a0);
+    const capR = (outerR - innerR) / 2;
+
+    if (roundCaps && capR > 0.5 && clampedSweep < Math.PI * 1.98) {
+      b.arc_to(capR, capR, 0, false, true, ix1, iy1);
+    } else {
+      b.line_to(ix1, iy1);
+    }
+
+    if (clampedSweep > Math.PI * 0.98) {
+      const aMid = a0 + clampedSweep / 2;
+      b.arc_to(innerR, innerR, 0, false, false, cx + innerR * Math.cos(aMid), cy + innerR * Math.sin(aMid));
+      b.arc_to(innerR, innerR, 0, false, false, ix0, iy0);
+    } else {
+      b.arc_to(innerR, innerR, 0, clampedSweep > Math.PI, false, ix0, iy0);
+    }
+
+    if (roundCaps && capR > 0.5 && clampedSweep < Math.PI * 1.98) {
+      b.arc_to(capR, capR, 0, false, true, ox0, oy0);
+    }
+  } else if (clampedSweep < Math.PI * 1.98) {
+    b.line_to(cx, cy);
+  }
+
+  b.close();
+  return b.build();
+}
+
+// ── Main Chart Renderer ─────────────────────────────────────────────────────
+
+// Like Recharts' preserveStartEnd interval: past a dozen categories, always show
+// the first and last x labels plus every k-th in between, dropping the last
+// regular tick when it would crowd the final label.
+function showXLabel(i, n, compact) {
+  if (i === n - 1) return true;
+  const step = Math.ceil(n / (compact ? 8 : 12));
+  return i % step === 0 && n - 1 - i > step / 2;
+}
+
+export function renderChartNode(node, keyId, _activeFormKey, ctx) {
+  const { t, canvasBg, popoverBg, interactive, compact, getUiState, setUiState } = ctx;
+  const sel = interactive && !compact;
   const p = node.props ?? {};
   const palette = chartPalette(t);
 
   switch (node.typeName) {
     case "SingleStackedBarChart": {
-      const labels = Array.isArray(p.labels) ? p.labels : [];
-      const values = Array.isArray(p.values)
-        ? p.values.map((v) => Math.max(0, Number(v) || 0))
-        : [];
-      const total = values.reduce((a, b) => a + b, 0);
+      const slices = normalizeSlices(p.labels, p.values);
+      const hiddenKey = `${keyId}-hidden`;
+      const hoverKey = `${keyId}-hover`;
+      const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
+      const hoveredIdx = interactive ? Number(getUiState(hoverKey, -1)) : -1;
 
-      const bar = div()
+      const visibleEntries = slices
+        .map((s, i) => ({ ...s, origIdx: i, color: palette[i % palette.length] }))
+        .filter((s) => !hiddenSet.has(s.origIdx) && s.value > 0);
+      const total = visibleEntries.reduce((acc, s) => acc + s.value, 0);
+
+      const barTrack = div()
         .w_full()
-        .h(compact ? 8 : 12)
-        .rounded(RADIUS.full)
-        .bg(t.raised)
-        .overflow_hidden()
+        .h(compact ? 10 : 20)
+        .rounded(RADIUS.md)
+        .bg(canvasBg)
+        .border_1()
+        .border_color(t.border)
+        .p(compact ? 1 : 2)
         .flex()
-        .flex_row();
+        .flex_row()
+        .gap(2);
 
       if (total > 0) {
-        for (let i = 0; i < values.length; i++) {
-          const v = values[i];
-          if (v <= 0) continue;
-          const pct = Math.max(1, (v / total) * 100);
-          bar.child(div().h_full().bg(palette[i % palette.length]).w(`${pct.toFixed(2)}%`));
-        }
+        visibleEntries.forEach((entry, vi) => {
+          const pct = Math.max(1.5, (entry.value / total) * 100);
+          const isFirst = vi === 0;
+          const isLast = vi === visibleEntries.length - 1;
+          const isDimmed = hoveredIdx >= 0 && hoveredIdx !== entry.origIdx;
+          let seg = div()
+            .relative()
+            .h_full()
+            .w(`${pct.toFixed(2)}%`)
+            .bg(entry.color)
+            .when(isFirst, (el) => el.rounded_l(RADIUS.sm))
+            .when(isLast, (el) => el.rounded_r(RADIUS.sm))
+            .when(isDimmed, (el) => el.opacity(0.4))
+            .child(
+              div()
+                .absolute()
+                .left(4)
+                .right(4)
+                .top("50%")
+                .h(1)
+                .bg("#ffffff")
+                .opacity(0.28)
+            );
+          if (interactive && !compact) {
+            seg = seg
+              .id(`${keyId}-ssb-${entry.origIdx}`)
+              .cursor_pointer()
+              .on_hover(makeHoverSetter(hoverKey, entry.origIdx, getUiState, setUiState));
+          }
+          barTrack.child(seg);
+        });
+      } else {
+        barTrack.child(div().w_full().h_full().rounded(RADIUS.sm).bg(t.raised));
       }
 
-      const legendItems = labels.map((lbl, i) => ({
-        label: String(lbl),
-        value: values[i] ?? 0,
-        color: palette[i % palette.length],
-      }));
+      const legendItems = slices.map((s, i) => {
+        const pct = total > 0 && !hiddenSet.has(i) ? `${((s.value / total) * 100).toFixed(1)}%` : "0%";
+        return {
+          label: s.label,
+          meta: pct,
+          color: palette[i % palette.length],
+        };
+      });
+
+      const hoveredSlice = hoveredIdx >= 0 && hoveredIdx < slices.length ? slices[hoveredIdx] : null;
+      const hoveredPct = hoveredSlice && total > 0 ? ((hoveredSlice.value / total) * 100).toFixed(1) : "0.0";
 
       return div()
+        .relative()
         .w_full()
         .min_w(0)
         .flex()
         .flex_col()
-        .gap(6)
-        .child(bar)
+        .gap(compact ? 4 : 10)
+        .child(barTrack)
         .when(!compact && legendItems.length > 0, (el) =>
-          el.child(renderChartLegend(legendItems, t, compact, "circle"))
+          el.child(
+            renderInlineLegend(legendItems, {
+              t,
+              compact,
+              interactive,
+              keyId,
+              hiddenSet,
+              onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, slices.length, getUiState, setUiState),
+              onHover: (idx, hovered) => makeHoverSetter(hoverKey, idx, getUiState, setUiState)(hovered),
+            })
+          )
+        )
+        .when(Boolean(hoveredSlice) && !compact, (el) =>
+          el.child(
+            renderChartTooltip(
+              hoveredSlice.label,
+              [
+                {
+                  color: palette[hoveredIdx % palette.length],
+                  label: "Value",
+                  value: `${formatTooltipNum(hoveredSlice.value)} (${hoveredPct}%)`,
+                },
+              ],
+              { t, popoverBg, alignRight: hoveredIdx > slices.length / 2 }
+            )
+          )
         );
     }
 
     case "PieChart": {
-      const labels = Array.isArray(p.labels) ? p.labels : [];
-      const values = Array.isArray(p.values)
-        ? p.values.map((v) => Math.max(0, Number(v) || 0))
-        : [];
-      const total = values.reduce((a, b) => a + b, 0);
+      const slices = normalizeSlices(p.labels, p.values);
+      const isDonut = p.variant === "donut";
+      const isSemi = p.appearance === "semiCircular";
+      const hiddenKey = `${keyId}-hidden`;
+      const hoverKey = `${keyId}-hover`;
+      const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
+      const hoveredIdx = interactive ? Number(getUiState(hoverKey, -1)) : -1;
 
-      const bar = div()
-        .w_full()
-        .h(compact ? 8 : 12)
-        .rounded(RADIUS.full)
-        .bg(t.raised)
-        .overflow_hidden()
-        .flex()
-        .flex_row();
+      const visibleEntries = slices
+        .map((s, i) => ({ ...s, origIdx: i, color: palette[i % palette.length] }))
+        .filter((s) => !hiddenSet.has(s.origIdx) && s.value > 0);
+      const total = visibleEntries.reduce((acc, s) => acc + s.value, 0);
 
-      if (total > 0) {
-        for (let i = 0; i < values.length; i++) {
-          const v = values[i];
-          if (v <= 0) continue;
-          const pct = Math.max(1, (v / total) * 100);
-          bar.child(div().h_full().bg(palette[i % palette.length]).w(`${pct.toFixed(2)}%`));
+      const svgW = compact ? (isSemi ? 132 : 96) : isSemi ? 248 : 204;
+      const svgH = compact ? (isSemi ? 72 : 96) : isSemi ? 132 : 204;
+      const cx = svgW / 2;
+      const cy = isSemi ? svgH - 8 : svgH / 2;
+      const outerR = isSemi ? Math.min(svgW * 0.45, svgH - 14) : svgW * 0.45;
+      const bandInnerR = isDonut ? outerR * 0.88 : 0;
+      const holeR = isDonut ? bandInnerR * 0.28 : 0;
+
+      const startAngleBase = isSemi ? -Math.PI : -Math.PI / 2;
+      const totalSweep = isSemi ? Math.PI : Math.PI * 2;
+      const padAngle = visibleEntries.length > 1 ? (isDonut ? 0.016 : 0.008) : 0;
+
+      const graphic = div().relative().w(svgW).h(svgH).flex_none();
+
+      if (canPaintPath() && total > 0) {
+        const pieSig = `pie:${compact ? 1 : 0}:${isDonut ? 1 : 0}:${isSemi ? 1 : 0}:${hiddenSignature(hiddenSet)}`;
+        const sectors = getCachedPaths(node, pieSig, () => {
+          const out = [];
+          let curAngle = startAngleBase;
+          for (const entry of visibleEntries) {
+            const share = entry.value / total;
+            const rawSweep = share * totalSweep;
+            const a0 = curAngle + padAngle / 2;
+            const a1 = curAngle + Math.max(0.01, rawSweep - padAngle / 2);
+            curAngle += rawSweep;
+            out.push({
+              origIdx: entry.origIdx,
+              a0,
+              a1,
+              trackPath: isDonut ? buildArcSectorPath(cx, cy, holeR, bandInnerR - 1, a0, a1, false) : null,
+              bandPath: isDonut ? buildArcSectorPath(cx, cy, bandInnerR, outerR, a0, a1, false) : null,
+              wedgePath: !isDonut ? buildArcSectorPath(cx, cy, 0, outerR, a0, a1, false) : null,
+            });
+          }
+          return out;
+        });
+
+        for (const sec of sectors) {
+          const color = palette[sec.origIdx % palette.length];
+          const isDimmed = hoveredIdx >= 0 && hoveredIdx !== sec.origIdx;
+          if (isDonut) {
+            if (sec.trackPath) {
+              graphic.child(
+                paintPathEl(sec.trackPath, Background.solid(t.raised).opacity(isDimmed ? 0.35 : 0.92))
+              );
+            }
+            if (sec.bandPath) {
+              graphic.child(
+                paintPathEl(sec.bandPath, Background.solid(color).opacity(isDimmed ? 0.3 : 1))
+              );
+            }
+          } else if (sec.wedgePath) {
+            graphic.child(
+              paintPathEl(sec.wedgePath, Background.solid(color).opacity(isDimmed ? 0.3 : 1))
+            );
+          }
+
+          if (interactive && !compact) {
+            const midA = (sec.a0 + sec.a1) / 2;
+            const hitR = isDonut ? (holeR + outerR) / 2 : outerR * 0.62;
+            const hitSize = Math.max(18, Math.min(34, Math.round(outerR * Math.sin(Math.min(Math.PI / 2, (sec.a1 - sec.a0) / 2)))));
+            const hx = Math.round(cx + hitR * Math.cos(midA) - hitSize / 2);
+            const hy = Math.round(cy + hitR * Math.sin(midA) - hitSize / 2);
+            graphic.child(
+              div()
+                .id(`${keyId}-phit-${sec.origIdx}`)
+                .absolute()
+                .left(hx)
+                .top(hy)
+                .w(hitSize)
+                .h(hitSize)
+                .rounded(RADIUS.full)
+                .cursor_pointer()
+                .on_hover(makeHoverSetter(hoverKey, sec.origIdx, getUiState, setUiState))
+            );
+          }
         }
+      } else {
+        graphic.child(div().w_full().h_full().rounded(RADIUS.full).bg(t.raised));
       }
 
-      const rows = labels.map((lbl, i) => {
-        const v = values[i] ?? 0;
-        const pct = total > 0 ? ((v / total) * 100).toFixed(1) : "0.0";
-        return div()
-          .flex()
-          .flex_row()
-          .items_center()
-          .justify_between()
-          .gap(8)
-          .child(
-            div()
-              .flex()
-              .flex_row()
-              .items_center()
-              .gap(6)
-              .child(div().w(8).h(8).rounded(RADIUS.full).bg(palette[i % palette.length]))
-              .child(
-                div()
-                  .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
-                  .text_color(t.foreground)
-                  .child(String(lbl))
-              )
-          )
-          .child(
-            div()
-              .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-              .text_color(t.muted)
-              .child(`${v} (${pct}%)`)
-          );
+      const legendItems = slices.map((s, i) => {
+        const pct = total > 0 && !hiddenSet.has(i) ? `${((s.value / total) * 100).toFixed(1)}%` : "0.0%";
+        return {
+          label: s.label,
+          rightText: `${formatCompactNum(s.value)} (${pct})`,
+          color: palette[i % palette.length],
+        };
       });
 
+      const hoveredSlice = hoveredIdx >= 0 && hoveredIdx < slices.length ? slices[hoveredIdx] : null;
+      const hoveredPct = hoveredSlice && total > 0 ? ((hoveredSlice.value / total) * 100).toFixed(1) : "0.0";
+
       return div()
+        .relative()
+        .w_full()
+        .min_w(0)
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(compact ? 6 : 12)
+        .child(graphic)
+        .when(!compact && legendItems.length > 0, (el) =>
+          el.child(
+            renderStackedLegend(legendItems, {
+              t,
+              compact,
+              interactive,
+              keyId,
+              hiddenSet,
+              hoveredIdx,
+              onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, slices.length, getUiState, setUiState),
+              onHover: (idx, hovered) => makeHoverSetter(hoverKey, idx, getUiState, setUiState)(hovered),
+            })
+          )
+        )
+        .when(Boolean(hoveredSlice) && !compact, (el) =>
+          el.child(
+            renderChartTooltip(
+              hoveredSlice.label,
+              [
+                {
+                  color: palette[hoveredIdx % palette.length],
+                  label: "Share",
+                  value: `${formatTooltipNum(hoveredSlice.value)} (${hoveredPct}%)`,
+                },
+              ],
+              { t, popoverBg, alignRight: true }
+            )
+          )
+        );
+    }
+
+    case "RadialChart": {
+      const slices = normalizeSlices(p.labels, p.values);
+      const hiddenKey = `${keyId}-hidden`;
+      const hoverKey = `${keyId}-hover`;
+      const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
+      const hoveredIdx = interactive ? Number(getUiState(hoverKey, -1)) : -1;
+
+      const visibleEntries = slices
+        .map((s, i) => ({ ...s, origIdx: i, color: palette[i % palette.length] }))
+        .filter((s) => !hiddenSet.has(s.origIdx));
+      const maxVal = Math.max(...visibleEntries.map((s) => s.value), 1);
+      const total = visibleEntries.reduce((acc, s) => acc + s.value, 0);
+
+      const size = compact ? 96 : 204;
+      const cx = size / 2;
+      const cy = size / 2;
+      const maxR = size * 0.45;
+      const minR = maxR * 0.26;
+      const n = Math.max(1, visibleEntries.length);
+      const bandStep = (maxR - minR) / n;
+      const barGap = Math.min(2.5, bandStep * 0.22);
+
+      const graphic = div().relative().w(size).h(size).flex_none();
+
+      if (canPaintPath() && visibleEntries.length > 0) {
+        const radSig = `rad:${compact ? 1 : 0}:${hiddenSignature(hiddenSet)}`;
+        const rings = getCachedPaths(node, radSig, () =>
+          visibleEntries.map((entry, idx) => {
+            const ringIdx = n - 1 - idx;
+            const innerR = minR + ringIdx * bandStep + barGap / 2;
+            const outerR = minR + (ringIdx + 1) * bandStep - barGap / 2;
+            const bgRing = buildArcSectorPath(cx, cy, innerR, outerR, -Math.PI / 2, Math.PI * 1.5 - 0.001, false);
+            const maxSweep = n > 1 ? Math.PI * 2 * 0.88 : Math.PI * 2;
+            const sweep = (entry.value / maxVal) * maxSweep;
+            const arcPath =
+              sweep > 0.01
+                ? buildArcSectorPath(cx, cy, innerR, outerR, -Math.PI / 2, -Math.PI / 2 + sweep, true)
+                : null;
+            return { origIdx: entry.origIdx, bgRing, arcPath };
+          })
+        );
+        for (const ring of rings) {
+          const color = palette[ring.origIdx % palette.length];
+          const isDimmed = hoveredIdx >= 0 && hoveredIdx !== ring.origIdx;
+          if (ring.bgRing) {
+            graphic.child(paintPathEl(ring.bgRing, Background.solid(t.raised).opacity(0.4)));
+          }
+          if (ring.arcPath) {
+            graphic.child(paintPathEl(ring.arcPath, Background.solid(color).opacity(isDimmed ? 0.3 : 1)));
+          }
+        }
+      } else {
+        graphic.child(div().w_full().h_full().rounded(RADIUS.full).bg(t.raised));
+      }
+
+      const legendItems = slices.map((s, i) => {
+        const pct = total > 0 && !hiddenSet.has(i) ? `${((s.value / total) * 100).toFixed(1)}%` : "0.0%";
+        return {
+          label: s.label,
+          rightText: `${formatCompactNum(s.value)} (${pct})`,
+          color: palette[i % palette.length],
+        };
+      });
+
+      const hoveredSlice = hoveredIdx >= 0 && hoveredIdx < slices.length ? slices[hoveredIdx] : null;
+      const hoveredPct = hoveredSlice && total > 0 ? ((hoveredSlice.value / total) * 100).toFixed(1) : "0.0";
+
+      return div()
+        .relative()
+        .w_full()
+        .min_w(0)
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(compact ? 6 : 12)
+        .child(graphic)
+        .when(!compact && legendItems.length > 0, (el) =>
+          el.child(
+            renderStackedLegend(legendItems, {
+              t,
+              compact,
+              interactive,
+              keyId,
+              hiddenSet,
+              hoveredIdx,
+              onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, slices.length, getUiState, setUiState),
+              onHover: (idx, hovered) => makeHoverSetter(hoverKey, idx, getUiState, setUiState)(hovered),
+            })
+          )
+        )
+        .when(Boolean(hoveredSlice) && !compact, (el) =>
+          el.child(
+            renderChartTooltip(
+              hoveredSlice.label,
+              [
+                {
+                  color: palette[hoveredIdx % palette.length],
+                  label: "Value",
+                  value: `${formatTooltipNum(hoveredSlice.value)} (${hoveredPct}%)`,
+                },
+              ],
+              { t, popoverBg, alignRight: true }
+            )
+          )
+        );
+    }
+
+    case "BarChart": {
+      const labels = Array.isArray(p.labels) ? p.labels : [];
+      const seriesList = normalizeSeries(p.series, true);
+      const hiddenKey = `${keyId}-hidden`;
+      const hoverKey = `${keyId}-hover`;
+      const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
+      const hoveredCol = interactive ? Number(getUiState(hoverKey, -1)) : -1;
+
+      const visibleSeries = seriesList
+        .map((s, si) => ({ ...s, origIdx: si, color: palette[si % palette.length] }))
+        .filter((s) => !hiddenSet.has(s.origIdx));
+      const isStacked = p.variant === "stacked" && visibleSeries.length > 1;
+
+      let rawMax = 0;
+      if (isStacked) {
+        for (let li = 0; li < labels.length; li++) {
+          const sum = visibleSeries.reduce((acc, s) => acc + (s.values[li] ?? 0), 0);
+          if (sum > rawMax) rawMax = sum;
+        }
+      } else {
+        for (const s of visibleSeries) {
+          for (const v of s.values) if (v > rawMax) rawMax = v;
+        }
+      }
+      const { max: yMax, ticks } = computeNiceTicks(0, rawMax <= 0 ? 1 : rawMax, 4);
+      const chartH = compact ? 64 : Math.min(260, Math.max(130, Number(p.height) || 180));
+
+      const gridYPcts = ticks.map((tk) => ((yMax - tk) / Math.max(1e-6, yMax)) * 100);
+      const denseCols = labels.length > 7;
+      const barW = isStacked
+        ? compact
+          ? 14
+          : denseCols
+          ? 18
+          : 26
+        : visibleSeries.length > 2
+        ? denseCols
+          ? 8
+          : 12
+        : visibleSeries.length > 1
+        ? denseCols
+          ? 11
+          : 16
+        : compact
+        ? 12
+        : 24;
+
+      const cols = labels.map((lbl, li) => {
+        const isColHovered = hoveredCol === li;
+        const isDimmed = hoveredCol >= 0 && !isColHovered;
+        let barGroup;
+        if (isStacked) {
+          const segs = [];
+          for (let i = visibleSeries.length - 1; i >= 0; i--) {
+            const s = visibleSeries[i];
+            const v = s.values[li] ?? 0;
+            if (v <= 0) continue;
+            const hPx = Math.max(3, Math.round((v / yMax) * (chartH - 6)));
+            segs.push(
+              div()
+                .relative()
+                .w(barW)
+                .h(hPx)
+                .when(segs.length === 0, (el) => el.rounded_t(RADIUS.sm))
+                .bg(s.color)
+                .child(
+                  div()
+                    .absolute()
+                    .top(4)
+                    .bottom(4)
+                    .left("50%")
+                    .w(1)
+                    .bg("#ffffff")
+                    .opacity(0.22)
+                )
+            );
+          }
+          barGroup = div().flex().flex_col().items_center().justify_end().children(segs);
+        } else {
+          barGroup = div()
+            .flex()
+            .flex_row()
+            .items_end()
+            .justify_center()
+            .gap(denseCols ? 2 : 3)
+            .children(
+              visibleSeries.map((s) => {
+                const v = s.values[li] ?? 0;
+                const hPx = v > 0 ? Math.max(3, Math.round((v / yMax) * (chartH - 6))) : 0;
+                return div()
+                  .relative()
+                  .w(compact ? 9 : barW)
+                  .h(hPx)
+                  .rounded_t(RADIUS.sm)
+                  .bg(s.color)
+                  .when(hPx >= 12, (el) =>
+                    el.child(
+                      div()
+                        .absolute()
+                        .top(4)
+                        .bottom(4)
+                        .left("50%")
+                        .w(1)
+                        .bg("#ffffff")
+                        .opacity(0.22)
+                    )
+                  );
+              })
+            );
+        }
+
+        let col = div()
+          .flex_1()
+          .min_w(0)
+          .h(chartH)
+          .flex()
+          .items_end()
+          .justify_center()
+          .rounded_t(RADIUS.sm)
+          .when(isColHovered, (el) => el.bg(t.raised).opacity(0.95))
+          .when(isDimmed, (el) => el.opacity(0.55))
+          .child(barGroup);
+
+        if (interactive && !compact) {
+          col = col
+            .id(`${keyId}-bcol-${li}`)
+            .cursor_pointer()
+            .on_hover(makeHoverSetter(hoverKey, li, getUiState, setUiState));
+        }
+        return col;
+      });
+
+      const yAxis = compact
+        ? null
+        : div()
+            .h(chartH)
+            .pr(8)
+            .flex()
+            .flex_col()
+            .justify_between()
+            .items_end()
+            .flex_none()
+            .children(
+              [...ticks].reverse().map((tk) =>
+                div()
+                  .text_size(COMPACT_TYPE.xs)
+                  .text_color(t.dim)
+                  .child(formatCompactNum(tk))
+              )
+            );
+
+      const plotArea = div()
+        .relative()
+        .w_full()
+        .min_w(0)
+        .h(chartH)
+        .flex_none()
+        .flex()
+        .flex_row()
+        .items_end()
+        .gap(denseCols ? 3 : 6)
+        .px(4)
+        .border_b_1()
+        .border_color(t.border);
+
+      if (canPaintPath()) {
+        plotArea.child(buildDashedHGrid(gridYPcts.slice(1), t.border));
+      }
+      plotArea.children(cols);
+
+      const thinX = labels.length > (compact ? 8 : 12);
+      const xLabelsRow = div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .gap(denseCols ? 3 : 6)
+        .px(4)
+        .pt(5)
+        .children(
+          labels.map((lbl, i) => {
+            const text = div().text_size(compact ? COMPACT_TYPE.xs : TYPE.xs).text_color(t.muted);
+            const cell = div().flex_1().min_w(0).flex().justify_center();
+            if (!thinX) return cell.overflow_hidden().child(text.truncate().child(String(lbl)));
+            if (!showXLabel(i, labels.length, compact)) return cell;
+            // Thinned: the cell is a sliver, so the label spills over its
+            // neighbours, centred on the cell's start (a few px off at this density).
+            return cell.relative().h(14).child(
+              div()
+                .absolute()
+                .top_0()
+                .left(-36)
+                .w(72)
+                .flex()
+                .justify_center()
+                .child(text.whitespace_nowrap().child(String(lbl)))
+            );
+          })
+        );
+
+      const chartWithX = div()
+        .relative()
+        .flex_1()
+        .min_w(0)
+        .flex()
+        .flex_col()
+        .child(plotArea)
+        .child(xLabelsRow);
+
+      if (hoveredCol >= 0 && hoveredCol < labels.length && !compact) {
+        chartWithX.child(
+          renderChartTooltip(
+            labels[hoveredCol],
+            visibleSeries.map((s) => ({
+              color: s.color,
+              label: s.category,
+              value: formatTooltipNum(s.values[hoveredCol] ?? 0),
+            })),
+            { t, popoverBg, x: ((hoveredCol + 0.5) / labels.length) * 100 }
+          )
+        );
+      }
+
+      const box = div()
+        .relative()
         .w_full()
         .min_w(0)
         .flex()
         .flex_col()
         .gap(8)
-        .child(bar)
-        .when(!compact, (el) => el.child(div().flex().flex_col().gap(4).children(rows)));
+        .child(
+          div()
+            .w_full()
+            .min_w(0)
+            .flex()
+            .flex_row()
+            .items_start()
+            .when(Boolean(yAxis), (el) => el.child(yAxis))
+            .child(chartWithX)
+        );
+
+      const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
+      if (axisCap) box.child(axisCap);
+
+      if (seriesList.length > 0 && !compact) {
+        box.child(
+          renderInlineLegend(
+            seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
+            {
+              t,
+              compact,
+              interactive,
+              keyId,
+              hiddenSet,
+              onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, seriesList.length, getUiState, setUiState),
+            }
+          )
+        );
+      }
+
+      return box;
     }
 
-    case "RadialChart": {
+    case "HorizontalBarChart": {
       const labels = Array.isArray(p.labels) ? p.labels : [];
-      const values = Array.isArray(p.values)
-        ? p.values.map((v) => Math.max(0, Number(v) || 0))
-        : [];
-      const maxVal = Math.max(100, ...values, 1);
+      const seriesList = normalizeSeries(p.series, false);
+      const hiddenKey = `${keyId}-hidden`;
+      const hoverKey = `${keyId}-hover`;
+      const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
+      const hoveredRow = interactive ? Number(getUiState(hoverKey, -1)) : -1;
 
-      const rows = labels.map((lbl, i) => {
-        const v = values[i] ?? 0;
-        const pct = Math.min(100, Math.max(0, (v / maxVal) * 100));
-        const color = palette[i % palette.length];
-        return div()
-          .w_full()
-          .min_w(0)
-          .flex()
-          .flex_col()
-          .gap(3)
-          .child(
-            div()
-              .flex()
-              .flex_row()
-              .items_center()
-              .justify_between()
-              .gap(8)
-              .child(
-                div()
-                  .flex()
-                  .flex_row()
-                  .items_center()
-                  .gap(6)
-                  .child(div().w(8).h(8).rounded(RADIUS.full).bg(color))
-                  .child(
-                    div()
-                      .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
-                      .font_medium()
-                      .text_color(t.foreground)
-                      .child(String(lbl))
-                  )
-              )
-              .child(
-                div()
-                  .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                  .text_color(t.muted)
-                  .child(`${v} (${pct.toFixed(0)}%)`)
-              )
-          )
-          .child(
-            div()
-              .w_full()
-              .h(compact ? 6 : 9)
-              .rounded(RADIUS.full)
-              .bg(t.raised)
-              .overflow_hidden()
-              .when(pct > 0, (el) =>
-                el.child(
-                  div()
-                    .h_full()
-                    .w(`${Math.max(2, pct).toFixed(1)}%`)
-                    .rounded(RADIUS.full)
-                    .bg(color)
-                )
-              )
-          );
-      });
+      const visibleSeries = seriesList
+        .map((s, si) => ({ ...s, origIdx: si, color: palette[si % palette.length] }))
+        .filter((s) => !hiddenSet.has(s.origIdx));
+      const isStacked = p.variant === "stacked" && visibleSeries.length > 1;
 
-      return div()
+      let rawMin = 0;
+      let rawMax = 0;
+      if (isStacked) {
+        for (let li = 0; li < labels.length; li++) {
+          let posSum = 0;
+          let negSum = 0;
+          for (const s of visibleSeries) {
+            const v = s.values[li] ?? 0;
+            if (v >= 0) posSum += v;
+            else negSum += v;
+          }
+          if (posSum > rawMax) rawMax = posSum;
+          if (negSum < rawMin) rawMin = negSum;
+        }
+      } else {
+        for (const s of visibleSeries) {
+          for (const v of s.values) {
+            if (v > rawMax) rawMax = v;
+            if (v < rawMin) rawMin = v;
+          }
+        }
+      }
+      const { min: xMin, max: xMax, ticks } = computeNiceTicks(rawMin, rawMax === rawMin ? 1 : rawMax, 5);
+      const xSpan = Math.max(1e-6, xMax - xMin);
+      const zeroPct = ((0 - xMin) / xSpan) * 100;
+      const gridXPcts = ticks.map((tk) => ((tk - xMin) / xSpan) * 100);
+      const hasNeg = xMin < 0;
+
+      const barH = compact ? 7 : isStacked ? 14 : visibleSeries.length > 2 ? 10 : 12;
+
+      const rowsEl = div()
+        .relative()
         .w_full()
         .min_w(0)
         .flex()
         .flex_col()
-        .gap(compact ? 4 : 8)
-        .p(compact ? 6 : 10)
-        .rounded(RADIUS.md)
-        .bg(canvasBg)
-        .border_1()
-        .border_color(t.border)
-        .children(rows);
-    }
+        .gap(compact ? 6 : 10)
+        .pb(6)
+        .border_b_1()
+        .border_color(t.border);
 
-    case "BarChart":
-    case "HorizontalBarChart": {
-      const labels = Array.isArray(p.labels) ? p.labels : [];
-      const seriesList = normalizeSeries(p.series, true);
-      const isStacked = p.variant === "stacked" && seriesList.length > 1;
-      let maxVal = 0;
-      if (isStacked) {
-        for (let li = 0; li < labels.length; li++) {
-          const sum = seriesList.reduce((acc, s) => acc + (s.values[li] ?? 0), 0);
-          if (sum > maxVal) maxVal = sum;
-        }
-      } else {
-        for (const s of seriesList) {
-          for (const v of s.values) if (v > maxVal) maxVal = v;
-        }
+      if (canPaintPath()) {
+        rowsEl.child(buildDashedVGrid(gridXPcts, t.border));
       }
-      if (maxVal <= 0) maxVal = 1;
-
-      const box = div().w_full().min_w(0).flex().flex_col().gap(compact ? 4 : 8);
-      if (seriesList.length > 1 && !compact) {
-        box.child(
-          renderChartLegend(
-            seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
-            t,
-            compact,
-            "square"
-          )
+      if (hasNeg) {
+        rowsEl.child(
+          div()
+            .absolute()
+            .top(0)
+            .bottom(0)
+            .left(pctStr(zeroPct))
+            .w(1)
+            .bg(t.border)
         );
       }
 
       for (let li = 0; li < labels.length; li++) {
-        const row = div().w_full().min_w(0).flex().flex_col().gap(3);
-        row.child(
-          div()
-            .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
-            .font_medium()
-            .text_color(t.foreground)
-            .child(String(labels[li]))
-        );
+        const isRowHovered = hoveredRow === li;
+        const isDimmed = hoveredRow >= 0 && !isRowHovered;
+        let row = div()
+          .w_full()
+          .min_w(0)
+          .flex()
+          .flex_col()
+          .gap(4)
+          .py(2)
+          .rounded(RADIUS.sm)
+          .when(isRowHovered, (el) => el.bg(t.raised).opacity(0.95))
+          .when(isDimmed, (el) => el.opacity(0.55))
+          .child(
+            div()
+              .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
+              .text_color(t.muted)
+              .child(selectablePlain(`${keyId}-hbl-${li}`, labels[li], sel, t.muted))
+          );
 
         if (isStacked) {
-          const rowSum = seriesList.reduce((acc, s) => acc + (s.values[li] ?? 0), 0);
-          const track = div()
-            .flex_1()
-            .min_w(0)
-            .h(compact ? 7 : 10)
-            .rounded(RADIUS.full)
-            .bg(t.raised)
-            .overflow_hidden()
-            .flex()
-            .flex_row();
-          for (let si = 0; si < seriesList.length; si++) {
-            const val = seriesList[si].values[li] ?? 0;
-            if (val <= 0) continue;
-            const pct = Math.max(1, (val / maxVal) * 100);
-            track.child(div().h_full().w(`${pct.toFixed(1)}%`).bg(palette[si % palette.length]));
-          }
-          row.child(
-            div()
-              .flex()
-              .flex_row()
-              .items_center()
-              .gap(8)
-              .w_full()
-              .min_w(0)
-              .child(track)
-              .child(div().flex_none().text_size(TYPE.xs).text_color(t.muted).child(String(rowSum)))
-          );
-        } else {
-          for (let si = 0; si < seriesList.length; si++) {
-            const val = seriesList[si].values[li] ?? 0;
-            const pct = val > 0 ? Math.max(2, (val / maxVal) * 100) : 0;
-            row.child(
+          const lane = div().relative().w_full().h(barH);
+          let posCursor = zeroPct;
+          let negCursor = zeroPct;
+          const posSegs = visibleSeries.filter((s) => (s.values[li] ?? 0) > 0);
+          const negSegs = visibleSeries.filter((s) => (s.values[li] ?? 0) < 0);
+
+          posSegs.forEach((s, idx) => {
+            const v = s.values[li] ?? 0;
+            const wPct = (v / xSpan) * 100;
+            lane.child(
               div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(8)
-                .w_full()
-                .min_w(0)
+                .absolute()
+                .top(0)
+                .bottom(0)
+                .left(pctStr(posCursor))
+                .w(pctStr(Math.max(0.8, wPct)))
+                .bg(s.color)
+                .when(idx === posSegs.length - 1, (el) => el.rounded_r(RADIUS.sm))
                 .child(
                   div()
-                    .flex_1()
-                    .min_w(0)
-                    .h(compact ? 7 : 10)
-                    .rounded(RADIUS.full)
-                    .bg(t.raised)
-                    .overflow_hidden()
-                    .when(pct > 0, (el) =>
-                      el.child(
-                        div()
-                          .h_full()
-                          .w(`${pct.toFixed(1)}%`)
-                          .rounded(RADIUS.full)
-                          .bg(palette[si % palette.length])
-                      )
-                    )
-                )
-                .child(
-                  div()
-                    .flex_none()
-                    .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                    .text_color(t.muted)
-                    .child(
-                      seriesList.length > 1
-                        ? `${val} (${seriesList[si].category})`
-                        : String(val)
-                    )
+                    .absolute()
+                    .left(3)
+                    .right(3)
+                    .top("50%")
+                    .h(1)
+                    .bg("#ffffff")
+                    .opacity(0.24)
                 )
             );
+            posCursor += wPct;
+          });
+
+          negSegs.forEach((s, idx) => {
+            const v = Math.abs(s.values[li] ?? 0);
+            const wPct = (v / xSpan) * 100;
+            negCursor -= wPct;
+            lane.child(
+              div()
+                .absolute()
+                .top(0)
+                .bottom(0)
+                .left(pctStr(negCursor))
+                .w(pctStr(Math.max(0.8, wPct)))
+                .bg(s.color)
+                .when(idx === negSegs.length - 1, (el) => el.rounded_l(RADIUS.sm))
+                .child(
+                  div()
+                    .absolute()
+                    .left(3)
+                    .right(3)
+                    .top("50%")
+                    .h(1)
+                    .bg("#ffffff")
+                    .opacity(0.24)
+                )
+            );
+          });
+          row = row.child(lane);
+        } else {
+          for (const s of visibleSeries) {
+            const val = s.values[li] ?? 0;
+            const lane = div().relative().w_full().h(barH);
+            if (val > 0) {
+              const wPct = Math.max(0.8, (val / xSpan) * 100);
+              lane.child(
+                div()
+                  .absolute()
+                  .top(0)
+                  .bottom(0)
+                  .left(pctStr(zeroPct))
+                  .w(pctStr(wPct))
+                  .rounded_r(RADIUS.sm)
+                  .bg(s.color)
+                  .child(
+                    div()
+                      .absolute()
+                      .left(4)
+                      .right(4)
+                      .top("50%")
+                      .h(1)
+                      .bg("#ffffff")
+                      .opacity(0.24)
+                  )
+              );
+            } else if (val < 0) {
+              const wPct = Math.max(0.8, (Math.abs(val) / xSpan) * 100);
+              lane.child(
+                div()
+                  .absolute()
+                  .top(0)
+                  .bottom(0)
+                  .left(pctStr(zeroPct - wPct))
+                  .w(pctStr(wPct))
+                  .rounded_l(RADIUS.sm)
+                  .bg(s.color)
+                  .child(
+                    div()
+                      .absolute()
+                      .left(4)
+                      .right(4)
+                      .top("50%")
+                      .h(1)
+                      .bg("#ffffff")
+                      .opacity(0.24)
+                  )
+              );
+            }
+            row = row.child(lane);
           }
         }
-        box.child(row);
+
+        if (interactive && !compact) {
+          row = row
+            .id(`${keyId}-hrow-${li}`)
+            .cursor_pointer()
+            .on_hover(makeHoverSetter(hoverKey, li, getUiState, setUiState));
+        }
+        rowsEl.child(row);
       }
+
+      const xAxisRow = compact
+        ? null
+        : div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .justify_between()
+            .pt(4)
+            .children(
+              ticks.map((tk) =>
+                div()
+                  .text_size(COMPACT_TYPE.xs)
+                  .text_color(t.dim)
+                  .child(formatCompactNum(tk))
+              )
+            );
+
+      const box = div()
+        .relative()
+        .w_full()
+        .min_w(0)
+        .flex()
+        .flex_col()
+        .gap(6)
+        .child(rowsEl)
+        .when(Boolean(xAxisRow), (el) => el.child(xAxisRow));
 
       const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
       if (axisCap) box.child(axisCap);
+
+      if (seriesList.length > 0 && !compact) {
+        box.child(
+          renderInlineLegend(
+            seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
+            {
+              t,
+              compact,
+              interactive,
+              keyId,
+              hiddenSet,
+              onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, seriesList.length, getUiState, setUiState),
+            }
+          )
+        );
+      }
+
+      if (hoveredRow >= 0 && hoveredRow < labels.length && !compact) {
+        box.child(
+          renderChartTooltip(
+            labels[hoveredRow],
+            visibleSeries.map((s) => ({
+              color: s.color,
+              label: s.category,
+              value: formatTooltipNum(s.values[hoveredRow] ?? 0),
+            })),
+            { t, popoverBg, alignRight: true }
+          )
+        );
+      }
       return box;
     }
 
     case "LineChart":
     case "AreaChart": {
       const isArea = node.typeName === "AreaChart";
+      const variant = p.variant ?? "natural";
       const labels = Array.isArray(p.labels) ? p.labels : [];
       const seriesList = normalizeSeries(p.series, false);
-      let minVal = Infinity;
-      let maxVal = -Infinity;
-      for (const s of seriesList) {
-        for (const v of s.values) {
-          if (v < minVal) minVal = v;
-          if (v > maxVal) maxVal = v;
+      const hiddenKey = `${keyId}-hidden`;
+      const hoverKey = `${keyId}-hover`;
+      const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
+      const hoveredCol = interactive ? Number(getUiState(hoverKey, -1)) : -1;
+
+      const visibleSeries = seriesList
+        .map((s, si) => ({ ...s, origIdx: si, color: palette[si % palette.length] }))
+        .filter((s) => !hiddenSet.has(s.origIdx));
+
+      // AreaChart stacks series cumulatively, matching React's AreaChart.
+      const nPts = labels.length;
+      const stackedUpper = [];
+      const stackedLower = [];
+      let rawMin = 0;
+      let rawMax = 0;
+
+      if (isArea && visibleSeries.length > 0) {
+        const running = new Array(nPts).fill(0);
+        for (const s of visibleSeries) {
+          const lo = [...running];
+          const hi = running.map((base, i) => base + (s.values[i] ?? 0));
+          stackedLower.push(lo);
+          stackedUpper.push(hi);
+          for (let i = 0; i < nPts; i++) {
+            running[i] = hi[i];
+            if (hi[i] > rawMax) rawMax = hi[i];
+            if (hi[i] < rawMin) rawMin = hi[i];
+          }
+        }
+      } else {
+        for (const s of visibleSeries) {
+          for (const v of s.values) {
+            if (v > rawMax) rawMax = v;
+            if (v < rawMin) rawMin = v;
+          }
         }
       }
-      if (!isFinite(minVal)) {
-        minVal = 0;
-        maxVal = 1;
-      }
-      const baseline = Math.min(0, minVal);
-      const span = Math.max(1e-6, maxVal - baseline);
-      const chartH = compact ? 52 : Math.min(180, Math.max(90, Number(p.height) || 120));
 
-      const cols = labels.map((lbl, li) => {
-        const bars = seriesList.map((s, si) => {
-          const v = s.values[li] ?? 0;
-          const hPx = Math.max(6, Math.round(((v - baseline) / span) * (chartH - 22)));
-          const color = palette[si % palette.length];
-          const barEl = isArea
-            ? div()
-                .w(seriesList.length > 1 ? 10 : 18)
-                .h(hPx)
-                .rounded(RADIUS.sm)
-                .bg(color + "33")
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(div().w_full().h(3).bg(color))
-            : div()
-                .w(seriesList.length > 1 ? 8 : 12)
-                .h(hPx)
-                .rounded(RADIUS.sm)
-                .bg(color);
+      const { min: yMin, max: yMax, ticks } = computeNiceTicks(rawMin, rawMax === rawMin ? 1 : rawMax, 4);
+      const ySpan = Math.max(1e-6, yMax - yMin);
+      const chartH = compact ? 64 : Math.min(260, Math.max(130, Number(p.height) || 180));
 
-          return div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_end()
-            .gap(2)
-            .child(
-              div()
-                .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                .text_color(t.muted)
-                .child(String(v))
-            )
-            .child(barEl);
-        });
-        return div()
-          .flex_1()
-          .min_w(0)
-          .flex()
-          .flex_col()
-          .items_center()
-          .justify_end()
-          .gap(4)
-          .child(
-            div()
-              .h(chartH)
-              .flex()
-              .flex_row()
-              .items_end()
-              .justify_center()
-              .gap(3)
-              .children(bars)
-          )
-          .child(
-            div()
-              .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-              .text_color(t.dim)
-              .child(String(lbl))
-          );
-      });
+      const padTop = 5;
+      const padBot = 3;
+      const usableY = 100 - padTop - padBot;
+      const toYPct = (v) => padTop + ((yMax - v) / ySpan) * usableY;
+      const toXPct = (i) => (nPts <= 1 ? 50 : ((i + 0.5) / nPts) * 100);
 
-      const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
-      return div()
+      const gridYPcts = ticks.map((tk) => toYPct(tk));
+
+      const plotArea = div()
+        .relative()
         .w_full()
         .min_w(0)
-        .flex()
-        .flex_col()
-        .gap(8)
-        .when(seriesList.length > 1 && !compact, (el) =>
-          el.child(
-            renderChartLegend(
-              seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
-              t,
-              compact,
-              "circle"
-            )
-          )
-        )
-        .child(
+        .h(chartH)
+        .flex_none()
+        .border_b_1()
+        .border_color(t.border);
+
+      if (canPaintPath()) {
+        const lineSig = `la:${isArea ? 1 : 0}:${compact ? 1 : 0}:${variant}:${hiddenSignature(hiddenSet)}`;
+        const cached = getCachedPaths(node, lineSig, () => {
+          const gridBuilder = PathBuilder.stroke(1).dash_array([3, 3]);
+          for (const yp of gridYPcts) {
+            gridBuilder.move_to("0%", pctStr(yp)).line_to("100%", pctStr(yp));
+          }
+          const seriesPaths = [];
+          if (nPts >= 2) {
+            visibleSeries.forEach((s, si) => {
+              const topVals = isArea ? stackedUpper[si] : s.values;
+              const botVals = isArea ? stackedLower[si] : null;
+              const topPts = [];
+              const botPts = [];
+              for (let i = 0; i < nPts; i++) {
+                const x = toXPct(i);
+                topPts.push({ x, y: toYPct(topVals[i] ?? 0) });
+                if (botVals) botPts.push({ x, y: toYPct(botVals[i] ?? 0) });
+              }
+              let fillPath = null;
+              if (isArea) {
+                const fillBuilder = PathBuilder.fill();
+                fillBuilder.move_to(pctStr(topPts[0].x), pctStr(topPts[0].y));
+                appendSeriesCurve(fillBuilder, topPts, variant, false);
+                fillBuilder.line_to(pctStr(botPts[botPts.length - 1].x), pctStr(botPts[botPts.length - 1].y));
+                appendSeriesCurve(fillBuilder, botPts, variant, true);
+                fillBuilder.close();
+                fillPath = fillBuilder.build();
+              }
+              const strokeBuilder = PathBuilder.stroke(2);
+              strokeBuilder.move_to(pctStr(topPts[0].x), pctStr(topPts[0].y));
+              appendSeriesCurve(strokeBuilder, topPts, variant, false);
+              seriesPaths.push({ origIdx: s.origIdx, fillPath, strokePath: strokeBuilder.build() });
+            });
+          }
+          return { gridPath: gridBuilder.build(), seriesPaths };
+        });
+
+        plotArea.child(paintPathEl(cached.gridPath, Background.solid(t.border).opacity(0.45)));
+        for (const sp of cached.seriesPaths) {
+          const color = palette[sp.origIdx % palette.length];
+          if (sp.fillPath) {
+            plotArea.child(paintPathEl(sp.fillPath, hexGradientFill(color, "88", "08")));
+          }
+          plotArea.child(paintPathEl(sp.strokePath, color));
+        }
+
+        // Hover crosshair vertical dashed line
+        if (hoveredCol >= 0 && hoveredCol < nPts && !compact) {
+          const cxPct = toXPct(hoveredCol);
+          const chPath = PathBuilder.stroke(1)
+            .dash_array([3, 3])
+            .move_to(pctStr(cxPct), "0%")
+            .line_to(pctStr(cxPct), "100%")
+            .build();
+          plotArea.child(paintPathEl(chPath, Background.solid(t.muted).opacity(0.65)));
+        }
+      }
+
+      // Active dots on hover (or when single point)
+      if ((hoveredCol >= 0 && hoveredCol < nPts && !compact) || nPts === 1) {
+        const dotIdx = nPts === 1 ? 0 : hoveredCol;
+        const xPct = toXPct(dotIdx);
+        visibleSeries.forEach((s, si) => {
+          const v = isArea ? stackedUpper[si][dotIdx] : (s.values[dotIdx] ?? 0);
+          const yPct = toYPct(v);
+          plotArea.child(
+            div()
+              .absolute()
+              .left(pctStr(xPct))
+              .top(pctStr(yPct))
+              .ml(-4)
+              .mt(-4)
+              .w(8)
+              .h(8)
+              .rounded(RADIUS.full)
+              .bg(s.color)
+              .border_2()
+              .border_color(canvasBg)
+          );
+        });
+      }
+
+      // Invisible interactive hover strips per category column
+      if (interactive && !compact && nPts > 0) {
+        plotArea.child(
           div()
-            .w_full()
+            .absolute()
+            .inset_0()
             .flex()
             .flex_row()
-            .items_end()
-            .gap(6)
-            .px(8)
-            .py(6)
-            .rounded(RADIUS.md)
-            .bg(canvasBg)
-            .border_1()
-            .border_color(t.border)
-            .children(cols)
-        )
-        .when(Boolean(axisCap), (el) => el.child(axisCap));
-    }
-
-    case "RadarChart": {
-      const labels = Array.isArray(p.labels) ? p.labels : [];
-      const seriesList = normalizeSeries(p.series, true);
-      let maxVal = 0;
-      for (const s of seriesList) {
-        for (const v of s.values) if (v > maxVal) maxVal = v;
+            .children(
+              labels.map((_lbl, li) =>
+                div()
+                  .id(`${keyId}-lcol-${li}`)
+                  .flex_1()
+                  .h_full()
+                  .cursor_pointer()
+                  .on_hover(makeHoverSetter(hoverKey, li, getUiState, setUiState))
+              )
+            )
+        );
       }
-      if (maxVal <= 0) maxVal = 1;
 
-      const axisRows = labels.map((axis, ai) =>
-        div()
-          .w_full()
-          .min_w(0)
-          .flex()
-          .flex_col()
-          .gap(3)
-          .child(
-            div()
-              .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
-              .font_medium()
-              .text_color(t.foreground)
-              .child(String(axis))
-          )
-          .children(
-            seriesList.map((s, si) => {
-              const v = s.values[ai] ?? 0;
-              const pct = v > 0 ? Math.max(2, (v / maxVal) * 100) : 0;
-              const color = palette[si % palette.length];
-              return div()
+      const yAxis = compact
+        ? null
+        : div()
+            .h(chartH)
+            .pr(8)
+            .flex()
+            .flex_col()
+            .justify_between()
+            .items_end()
+            .flex_none()
+            .children(
+              [...ticks].reverse().map((tk) =>
+                div()
+                  .text_size(COMPACT_TYPE.xs)
+                  .text_color(t.dim)
+                  .child(formatCompactNum(tk))
+              )
+            );
+
+      const thinX = labels.length > (compact ? 8 : 12);
+      const xLabelsRow = div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .pt(5)
+        .children(
+          labels.map((lbl, i) => {
+            const text = div().text_size(compact ? COMPACT_TYPE.xs : TYPE.xs).text_color(t.muted);
+            const cell = div().flex_1().min_w(0).flex().justify_center();
+            if (!thinX) return cell.overflow_hidden().child(text.truncate().child(String(lbl)));
+            if (!showXLabel(i, labels.length, compact)) return cell;
+            // Thinned: the cell is a sliver, so the label spills over its
+            // neighbours, centred on the cell's start (a few px off at this density).
+            return cell.relative().h(14).child(
+              div()
+                .absolute()
+                .top_0()
+                .left(-36)
+                .w(72)
                 .flex()
-                .flex_row()
-                .items_center()
-                .gap(8)
-                .w_full()
-                .min_w(0)
-                .child(
-                  div()
-                    .flex_1()
-                    .min_w(0)
-                    .h(compact ? 6 : 8)
-                    .rounded(RADIUS.full)
-                    .bg(t.raised)
-                    .overflow_hidden()
-                    .when(pct > 0, (el) =>
-                      el.child(
-                        div()
-                          .h_full()
-                          .w(`${pct.toFixed(1)}%`)
-                          .rounded(RADIUS.full)
-                          .bg(color)
-                      )
-                    )
-                )
-                .child(
-                  div()
-                    .w(44)
-                    .flex_none()
-                    .text_right()
-                    .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                    .text_color(t.muted)
-                    .child(String(v))
-                );
-            })
-          )
-      );
+                .justify_center()
+                .child(text.whitespace_nowrap().child(String(lbl)))
+            );
+          })
+        );
 
-      return div()
+      const plotCol = div()
+        .relative()
+        .flex_1()
+        .min_w(0)
+        .flex()
+        .flex_col()
+        .child(plotArea)
+        .child(xLabelsRow);
+
+      if (hoveredCol >= 0 && hoveredCol < nPts && !compact) {
+        plotCol.child(
+          renderChartTooltip(
+            labels[hoveredCol],
+            visibleSeries.map((s) => ({
+              color: s.color,
+              label: s.category,
+              value: formatTooltipNum(s.values[hoveredCol] ?? 0),
+            })),
+            { t, popoverBg, x: toXPct(hoveredCol) }
+          )
+        );
+      }
+
+      const box = div()
+        .relative()
         .w_full()
         .min_w(0)
         .flex()
         .flex_col()
         .gap(8)
-        .when(seriesList.length > 0 && !compact, (el) =>
-          el.child(
-            renderChartLegend(
-              seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
-              t,
-              compact,
-              "circle"
-            )
-          )
-        )
         .child(
           div()
             .w_full()
             .min_w(0)
             .flex()
-            .flex_col()
-            .gap(compact ? 4 : 8)
-            .p(compact ? 6 : 10)
-            .rounded(RADIUS.md)
-            .bg(canvasBg)
-            .border_1()
-            .border_color(t.border)
-            .children(axisRows)
+            .flex_row()
+            .items_start()
+            .when(Boolean(yAxis), (el) => el.child(yAxis))
+            .child(plotCol)
+        );
+
+      const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
+      if (axisCap) box.child(axisCap);
+
+      if (seriesList.length > 0 && !compact) {
+        box.child(
+          renderInlineLegend(
+            seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
+            {
+              t,
+              compact,
+              interactive,
+              keyId,
+              hiddenSet,
+              onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, seriesList.length, getUiState, setUiState),
+            }
+          )
+        );
+      }
+
+      return box;
+    }
+
+    case "RadarChart": {
+      const labels = Array.isArray(p.labels) ? p.labels : [];
+      const seriesList = normalizeSeries(p.series, true);
+      const hiddenKey = `${keyId}-hidden`;
+      const hoverKey = `${keyId}-hover`;
+      const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
+      const hoveredAxis = interactive ? Number(getUiState(hoverKey, -1)) : -1;
+
+      const visibleSeries = seriesList
+        .map((s, si) => ({ ...s, origIdx: si, color: palette[si % palette.length] }))
+        .filter((s) => !hiddenSet.has(s.origIdx));
+
+      let maxVal = 0;
+      for (const s of visibleSeries) {
+        for (const v of s.values) if (v > maxVal) maxVal = v;
+      }
+      if (maxVal <= 0) maxVal = 1;
+
+      const nAxes = labels.length;
+      const size = compact ? 148 : 260;
+      const cx = size / 2;
+      const cy = size / 2;
+      const maxR = compact ? size * 0.34 : size * 0.34;
+      const axisAngle = (i) => -Math.PI / 2 + (i * Math.PI * 2) / Math.max(1, nAxes);
+
+      const graphic = div().relative().w(size).h(size).flex_none();
+
+      if (canPaintPath() && nAxes >= 3) {
+        const radarSig = `radar:${compact ? 1 : 0}:${hiddenSignature(hiddenSet)}`;
+        const cached = getCachedPaths(node, radarSig, () => {
+          const gridRings = [];
+          const gridLevels = 5;
+          for (let lv = 1; lv <= gridLevels; lv++) {
+            const r = (lv / gridLevels) * maxR;
+            const pts = [];
+            for (let i = 0; i < nAxes; i++) {
+              const a = axisAngle(i);
+              pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+            }
+            gridRings.push(PathBuilder.stroke(1).add_polygon(pts, true).build());
+          }
+          const spokes = PathBuilder.stroke(1);
+          for (let i = 0; i < nAxes; i++) {
+            const a = axisAngle(i);
+            spokes.move_to(cx, cy).line_to(cx + maxR * Math.cos(a), cy + maxR * Math.sin(a));
+          }
+          const seriesPolys = visibleSeries.map((s) => {
+            const pts = [];
+            for (let i = 0; i < nAxes; i++) {
+              const v = s.values[i] ?? 0;
+              const r = (v / maxVal) * maxR;
+              const a = axisAngle(i);
+              pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+            }
+            return {
+              origIdx: s.origIdx,
+              fillPath: PathBuilder.fill().add_polygon(pts, true).build(),
+              strokePath: PathBuilder.stroke(2).add_polygon(pts, true).build(),
+            };
+          });
+          return { gridRings, spokesPath: spokes.build(), seriesPolys };
+        });
+
+        for (const ringPath of cached.gridRings) {
+          graphic.child(paintPathEl(ringPath, Background.solid(t.border).opacity(0.45)));
+        }
+        graphic.child(paintPathEl(cached.spokesPath, Background.solid(t.border).opacity(0.4)));
+        for (const poly of cached.seriesPolys) {
+          const color = palette[poly.origIdx % palette.length];
+          graphic.child(paintPathEl(poly.fillPath, Background.solid(color).opacity(0.07)));
+          graphic.child(paintPathEl(poly.strokePath, color));
+        }
+      }
+
+      // Active dots along hovered axis
+      if (hoveredAxis >= 0 && hoveredAxis < nAxes && !compact) {
+        const a = axisAngle(hoveredAxis);
+        for (const s of visibleSeries) {
+          const r = ((s.values[hoveredAxis] ?? 0) / maxVal) * maxR;
+          const dx = Math.round(cx + r * Math.cos(a) - 4);
+          const dy = Math.round(cy + r * Math.sin(a) - 4);
+          graphic.child(
+            div()
+              .absolute()
+              .left(dx)
+              .top(dy)
+              .w(8)
+              .h(8)
+              .rounded(RADIUS.full)
+              .bg(s.color)
+              .border_2()
+              .border_color(canvasBg)
+          );
+        }
+      }
+
+      // Axis labels positioned radially outside each vertex
+      const labelW = compact ? 52 : 76;
+      const labelR = maxR + (compact ? 14 : 22);
+      for (let i = 0; i < nAxes; i++) {
+        const a = axisAngle(i);
+        const lx = Math.round(cx + labelR * Math.cos(a) - labelW / 2);
+        const ly = Math.round(cy + labelR * Math.sin(a) - 8);
+        const isAxHovered = hoveredAxis === i;
+        let lblEl = div()
+          .absolute()
+          .left(lx)
+          .top(ly)
+          .w(labelW)
+          .flex()
+          .justify_center()
+          .child(
+            div()
+              .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
+              .text_color(isAxHovered ? t.foreground : t.muted)
+              .when(isAxHovered, (el) => el.font_semibold())
+              .truncate()
+              .child(String(labels[i]))
+          );
+        if (interactive && !compact) {
+          lblEl = lblEl
+            .id(`${keyId}-rax-${i}`)
+            .cursor_pointer()
+            .on_hover(makeHoverSetter(hoverKey, i, getUiState, setUiState));
+        }
+        graphic.child(lblEl);
+      }
+
+      return div()
+        .relative()
+        .w_full()
+        .min_w(0)
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(8)
+        .child(graphic)
+        .when(seriesList.length > 0 && !compact, (el) =>
+          el.child(
+            renderInlineLegend(
+              seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
+              {
+                t,
+                compact,
+                interactive,
+                keyId,
+                hiddenSet,
+                onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, seriesList.length, getUiState, setUiState),
+              }
+            )
+          )
+        )
+        .when(hoveredAxis >= 0 && hoveredAxis < nAxes && !compact, (el) =>
+          el.child(
+            renderChartTooltip(
+              labels[hoveredAxis],
+              visibleSeries.map((s) => ({
+                color: s.color,
+                label: s.category,
+                value: formatTooltipNum(s.values[hoveredAxis] ?? 0),
+              })),
+              { t, popoverBg, alignRight: true }
+            )
+          )
         );
     }
 
@@ -569,98 +1939,203 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
           return {
             x: Number(pp.x) || 0,
             y: Number(pp.y) || 0,
-            z: pp.z != null ? Number(pp.z) : null,
+            z: pp.z != null && Number.isFinite(Number(pp.z)) ? Number(pp.z) : null,
           };
         });
         return { name: String(dp.name ?? "Series"), points: pts };
       });
 
+      const hiddenKey = `${keyId}-hidden`;
+      const hoverKey = `${keyId}-hover`;
+      const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
+      const hoveredKey = interactive ? String(getUiState(hoverKey, "")) : "";
+
+      const visibleDatasets = datasets
+        .map((ds, di) => ({ ...ds, origIdx: di, color: palette[di % palette.length] }))
+        .filter((ds) => !hiddenSet.has(ds.origIdx));
+
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       let minZ = Infinity, maxZ = -Infinity;
-      for (const ds of datasets) {
+      for (const ds of visibleDatasets) {
         for (const pt of ds.points) {
           if (pt.x < minX) minX = pt.x;
           if (pt.x > maxX) maxX = pt.x;
           if (pt.y < minY) minY = pt.y;
           if (pt.y > maxY) maxY = pt.y;
-          if (pt.z != null && Number.isFinite(pt.z)) {
+          if (pt.z != null) {
             if (pt.z < minZ) minZ = pt.z;
             if (pt.z > maxZ) maxZ = pt.z;
           }
         }
       }
       if (!isFinite(minX)) { minX = 0; maxX = 1; minY = 0; maxY = 1; }
-      const spanX = Math.max(1e-6, maxX - minX);
-      const spanY = Math.max(1e-6, maxY - minY);
-      const hasZ = isFinite(minZ) && isFinite(maxZ);
-      const spanZ = hasZ ? Math.max(1e-6, maxZ - minZ) : 1;
-      const plotH = compact ? 80 : 150;
+      const xScale = computeNiceTicks(minX, maxX, 5);
+      const yScale = computeNiceTicks(minY, maxY, 5);
+      const spanX = Math.max(1e-6, xScale.max - xScale.min);
+      const spanY = Math.max(1e-6, yScale.max - yScale.min);
+      const hasZ = isFinite(minZ) && isFinite(maxZ) && maxZ > minZ;
+      const spanZ = hasZ ? maxZ - minZ : 1;
+
+      const plotH = compact ? 84 : 185;
+      const pad = 4;
+      const toXPct = (x) => pad + ((x - xScale.min) / spanX) * (100 - pad * 2);
+      const toYPct = (y) => pad + ((yScale.max - y) / spanY) * (100 - pad * 2);
 
       const plot = div()
         .relative()
         .w_full()
+        .min_w(0)
         .h(plotH)
-        .rounded(RADIUS.md)
-        .bg(canvasBg)
-        .border_1()
-        .border_color(t.border)
-        .overflow_hidden()
-        // Subtle midline crosshairs
-        .child(div().absolute().left(0).right(0).top("50%").h(1).bg(t.border).opacity(0.4))
-        .child(div().absolute().top(0).bottom(0).left("50%").w(1).bg(t.border).opacity(0.4));
+        .flex_none()
+        .border_b_1()
+        .border_color(t.border);
 
-      datasets.forEach((ds, di) => {
-        const color = palette[di % palette.length];
-        for (const pt of ds.points) {
-          const xPct = 6 + ((pt.x - minX) / spanX) * 88;
-          const yPct = 92 - ((pt.y - minY) / spanY) * 84;
-          const dotSize =
+      if (canPaintPath()) {
+        plot.child(buildDashedHGrid(yScale.ticks.map((tk) => toYPct(tk)), t.border));
+        plot.child(buildDashedVGrid(xScale.ticks.map((tk) => toXPct(tk)), t.border));
+      }
+
+      let hoveredInfo = null;
+      for (const ds of visibleDatasets) {
+        ds.points.forEach((pt, pi) => {
+          const ptId = `${ds.origIdx}:${pi}`;
+          const isHov = hoveredKey === ptId;
+          const isDim = hoveredKey !== "" && !isHov;
+          const xPct = toXPct(pt.x);
+          const yPct = toYPct(pt.y);
+          const baseSize =
             pt.z != null && hasZ
-              ? Math.round(6 + ((pt.z - minZ) / spanZ) * 8)
+              ? Math.round(7 + ((pt.z - minZ) / spanZ) * 7)
               : compact
               ? 6
               : 8;
-          plot.child(
-            div()
-              .absolute()
-              .left(`${xPct.toFixed(1)}%`)
-              .top(`${yPct.toFixed(1)}%`)
-              .w(dotSize)
-              .h(dotSize)
-              .rounded(RADIUS.full)
-              .bg(color)
-          );
-        }
-      });
+          const dotSize = isHov ? baseSize + 3 : baseSize;
 
-      const rangeRow = div()
-        .w_full()
+          if (isHov) {
+            hoveredInfo = { ds, pt, xPct };
+          }
+
+          let dot = div()
+            .absolute()
+            .left(pctStr(xPct))
+            .top(pctStr(yPct))
+            .ml(-Math.round(dotSize / 2))
+            .mt(-Math.round(dotSize / 2))
+            .w(dotSize)
+            .h(dotSize)
+            .rounded(RADIUS.full)
+            .bg(ds.color)
+            .border_1()
+            .border_color(canvasBg)
+            .when(isDim, (el) => el.opacity(0.35));
+
+          if (interactive && !compact) {
+            dot = dot
+              .id(`${keyId}-spt-${ds.origIdx}-${pi}`)
+              .cursor_pointer()
+              .on_hover((hovered) => {
+                if (hovered) setUiState(hoverKey, ptId);
+                else if (getUiState(hoverKey, "") === ptId) setUiState(hoverKey, "");
+              });
+          }
+          plot.child(dot);
+        });
+      }
+
+      const yAxis = compact
+        ? null
+        : div()
+            .h(plotH)
+            .pr(8)
+            .flex()
+            .flex_col()
+            .justify_between()
+            .items_end()
+            .flex_none()
+            .children(
+              [...yScale.ticks].reverse().map((tk) =>
+                div()
+                  .text_size(COMPACT_TYPE.xs)
+                  .text_color(t.dim)
+                  .child(formatCompactNum(tk))
+              )
+            );
+
+      const xAxisRow = compact
+        ? null
+        : div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .justify_between()
+            .pt(5)
+            .children(
+              xScale.ticks.map((tk) =>
+                div()
+                  .text_size(COMPACT_TYPE.xs)
+                  .text_color(t.dim)
+                  .child(formatCompactNum(tk))
+              )
+            );
+
+      const plotCol = div()
+        .relative()
+        .flex_1()
+        .min_w(0)
         .flex()
-        .flex_row()
-        .justify_between()
-        .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-        .text_color(t.dim)
-        .child(`${p.xLabel ? `${p.xLabel}: ` : "X: "}${minX} – ${maxX}`)
-        .child(`${p.yLabel ? `${p.yLabel}: ` : "Y: "}${minY} – ${maxY}`);
+        .flex_col()
+        .child(plot)
+        .when(Boolean(xAxisRow), (el) => el.child(xAxisRow));
 
-      return div()
+      if (hoveredInfo && !compact) {
+        const rows = [
+          { color: hoveredInfo.ds.color, label: p.xLabel || "X", value: formatTooltipNum(hoveredInfo.pt.x) },
+          { color: hoveredInfo.ds.color, label: p.yLabel || "Y", value: formatTooltipNum(hoveredInfo.pt.y) },
+        ];
+        if (hoveredInfo.pt.z != null) {
+          rows.push({ color: hoveredInfo.ds.color, label: "Size", value: formatTooltipNum(hoveredInfo.pt.z) });
+        }
+        plotCol.child(renderChartTooltip(hoveredInfo.ds.name, rows, { t, popoverBg, x: hoveredInfo.xPct }));
+      }
+
+      const box = div()
+        .relative()
         .w_full()
         .min_w(0)
         .flex()
         .flex_col()
-        .gap(6)
-        .when(datasets.length > 0 && !compact, (el) =>
-          el.child(
-            renderChartLegend(
-              datasets.map((ds, di) => ({ label: ds.name, color: palette[di % palette.length] })),
+        .gap(8)
+        .child(
+          div()
+            .w_full()
+            .min_w(0)
+            .flex()
+            .flex_row()
+            .items_start()
+            .when(Boolean(yAxis), (el) => el.child(yAxis))
+            .child(plotCol)
+        );
+
+      const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
+      if (axisCap) box.child(axisCap);
+
+      if (datasets.length > 0 && !compact) {
+        box.child(
+          renderInlineLegend(
+            datasets.map((ds, di) => ({ label: ds.name, color: palette[di % palette.length] })),
+            {
               t,
               compact,
-              "circle"
-            )
+              interactive,
+              keyId,
+              hiddenSet,
+              onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, datasets.length, getUiState, setUiState),
+            }
           )
-        )
-        .child(plot)
-        .child(rangeRow);
+        );
+      }
+
+      return box;
     }
 
     case "Series":

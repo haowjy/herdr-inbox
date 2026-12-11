@@ -1,8 +1,9 @@
 import { View, div, image, svg } from "gpui-kit";
-import { InputState, TextView, Textarea, TextareaState } from "gpui-base";
+import { InputState, ScrollHandle, TextView, Textarea, TextareaState } from "gpui-base";
 import { appHome, checking, closeOverlay, focused, layout, openOverlay, props, run, spaces, theme } from "herdr";
 import { coordinator } from "./coordinator.js";
 import { formatDuration, parentPageId, parseDashboardLink } from "./core.js";
+import { windowFrame, windowSize } from "./window-frame.js";
 import { RADIUS, TYPE, renderOpenUI } from "./openui-herdr-js/index.js";
 
 function appIcon(program, size, t) {
@@ -140,17 +141,32 @@ function toggleSidebarCollapse() {
   }
 }
 
-// A rendered image's click: pop it out to fit, zoom and pan (render's "image" mode).
+// A rendered image's click: pop it out in a floating window to fit, zoom and pan
+// (render's "image" mode). One window: opening another image replaces it in place.
+const IMAGE_WINDOW = "openui-dashboard-image";
 function openImageLightbox(src, alt) {
   openOverlay({
     mod: "openui-dashboard",
-    kind: "dialog",
-    width: 0.88,
-    height: 0.88,
-    key: "openui-dashboard-image-lightbox",
+    kind: "window",
+    key: IMAGE_WINDOW,
     props: { mode: "image", src, alt },
   });
 }
+
+// The note box and each answer's details box swap in the same composer slot,
+// so they share a size: switching between them must not move the composer.
+const COMPOSER_ROWS = { min: 2, max: 6 };
+// The open answers dock shows six rows, then scrolls. Its list gets an exact
+// height: overflow_y_scrollbar wraps the list, so a max_h never limits the
+// part that scrolls.
+const DOCK_ROWS = 6;
+const DOCK_ROW_H = 29; // 28 px row + 1 px gap
+
+// Floating windows this mod opens, by render mode: their window key and sizes.
+const WINDOWS = {
+  window: { key: "openui-dashboard", size: { w: 940, h: 640 }, min: { w: 540, h: 360 } },
+  image: { key: IMAGE_WINDOW, size: { w: 1100, h: 760 }, min: { w: 360, h: 260 } },
+};
 
 export default class OpenUIDashboard extends View {
   init(_props, cx) {
@@ -163,13 +179,35 @@ export default class OpenUIDashboard extends View {
     this.selectedPageId = null;
     this.scope = "this"; // "this" | "all" in floating window
     this.expandedEarlier = new Set();
-    this.popoutW = 940;
-    this.popoutH = 640;
-    this.resizeDrag = null;
+    // A floating window's frame (see window-frame.js); null for panes and the sidebar.
+    const p = props() ?? {};
+    const win = WINDOWS[p.mode ?? (p.page ? "page" : "window")];
+    if (win && p.overlay) {
+      this.key = win.key;
+      this.frameMin = win.min;
+      this.frame = windowSize(win.key, win.size, win.min);
+      this.resize = null;
+    }
+    if (p.mode === "image") {
+      // A window overlay doesn't take the keyboard on open; focus it so Esc closes it.
+      this.lbFocus = cx.focus_handle();
+      cx.spawn(async (taskCx) => {
+        await taskCx.sleep(0);
+        this.lbFocus.focus();
+      });
+    }
     // View-owned GPUI text editors (both composer and Form inputs) so closing
     // another view never releases an entity this view still renders.
     this.textStates = new Map(); // key -> { state, resetSeq? }
     this.pendingText = new Set();
+    this.focusHandles = new Map(); // control id -> FocusHandle
+    // What the composer writes to, per page: a staged answer's key, or absent for the general note.
+    this.composerTarget = new Map();
+    this.dockOpen = new Map(); // pageId -> whether the answers dock is open
+    this.dockScroll = ScrollHandle.new(); // the open dock's list, to reveal the selected row
+    this.pendingFocus = new Set();
+    this.focusFlushScheduled = false;
+    this.seenFocusIds = null;
     coordinator.subscribe(cx);
 
     const initialProps = props() ?? {};
@@ -193,10 +231,29 @@ export default class OpenUIDashboard extends View {
         while (this.alive) {
           ver = await coordinator.waitForChange(ver);
           if (!this.alive) break;
-          for (const [key, entry] of this.textStates) {
-            if (!entry.isComposer) continue;
+          for (const [key, entry] of [...this.textStates.entries()]) {
             const p = coordinator.pages.get(entry.pageId);
-            if (p && (p.composerResetSeq ?? 0) !== entry.resetSeq) {
+            if (!p) {
+              this.textStates.delete(key);
+              continue;
+            }
+            if (entry.isDetails) {
+              // Evict once unstaged and cleared (e.g. after Send, Clear, or control removal).
+              if (!p.staged.has(entry.ctrlKey) && !p.details.has(entry.ctrlKey)) {
+                this.textStates.delete(key);
+                continue;
+              }
+              // Send, Clear, or another view changed details; mirror that.
+              const want = p.details.get(entry.ctrlKey) ?? "";
+              try {
+                if (entry.state.value() !== want) entry.state.set_value(want);
+              } catch {
+                this.textStates.delete(key);
+              }
+              continue;
+            }
+            if (!entry.isComposer) continue;
+            if ((p.composerResetSeq ?? 0) !== entry.resetSeq) {
               entry.resetSeq = p.composerResetSeq ?? 0;
               try {
                 entry.state.set_value(p.composerNote ?? "");
@@ -229,9 +286,9 @@ export default class OpenUIDashboard extends View {
     const state = TextareaState.new({
       placeholder: "Add context, follow-up questions, or a note for this agent…",
       value: page?.composerNote ?? "",
-      rows: 2,
+      rows: COMPOSER_ROWS.min,
     });
-    state.set_auto_grow(2, 6);
+    state.set_auto_grow(COMPOSER_ROWS.min, COMPOSER_ROWS.max);
     state.set_soft_wrap(true);
     state.on("change", () => {
       coordinator.setComposerNote(pageId, state.value());
@@ -252,6 +309,7 @@ export default class OpenUIDashboard extends View {
     if (!this.pendingText.has(key) && this.cx) {
       this.pendingText.add(key);
       this.cx.spawn(async (taskCx) => {
+        await taskCx.sleep(0);
         this.pendingText.delete(key);
         if (!this.alive) return;
         this.createComposerState(pageId);
@@ -269,6 +327,7 @@ export default class OpenUIDashboard extends View {
     if (!this.pendingText.has(key) && this.cx) {
       this.pendingText.add(key);
       this.cx.spawn(async (taskCx) => {
+        await taskCx.sleep(0);
         this.pendingText.delete(key);
         if (!this.alive || this.textStates.has(key)) return;
         const page = coordinator.pages.get(pageId);
@@ -295,9 +354,126 @@ export default class OpenUIDashboard extends View {
     return null;
   }
 
+  // Keyboard focus for an OpenUI control. Keys only reach an element that
+  // tracks a FocusHandle, and cx.focus_handle() throws inside render(), so
+  // missing handles are batched and created once after render finishes.
+  getViewFocusHandle(id) {
+    if (!id || checking()) return null;
+    this.seenFocusIds?.add(id);
+    const existing = this.focusHandles.get(id);
+    if (existing) return existing;
+    if (this.cx && !this.pendingFocus.has(id)) {
+      this.pendingFocus.add(id);
+      if (!this.focusFlushScheduled) {
+        this.focusFlushScheduled = true;
+        this.cx.spawn(async (taskCx) => {
+          await taskCx.sleep(0);
+          this.focusFlushScheduled = false;
+          if (!this.alive) return;
+          if (this.pendingFocus.size === 0) return;
+          for (const pendingId of this.pendingFocus) {
+            if (!this.focusHandles.has(pendingId)) {
+              this.focusHandles.set(pendingId, taskCx.focus_handle());
+            }
+          }
+          this.pendingFocus.clear();
+          taskCx.notify();
+        });
+      }
+    }
+    return null;
+  }
+
+  pruneFocusHandles(seenIds) {
+    for (const id of [...this.focusHandles.keys()]) {
+      if (!seenIds.has(id)) this.focusHandles.delete(id);
+    }
+    for (const id of [...this.pendingFocus]) {
+      if (!seenIds.has(id)) this.pendingFocus.delete(id);
+    }
+  }
+
+  // Points the composer at a staged answer's details (or the general note when
+  // ctrlKey is null) and, unless `focus` is false, gives it the keyboard. Called from clicks, so the
+  // details box can be created on the spot.
+  targetComposer(pageId, ctrlKey, { focus = true } = {}) {
+    if (ctrlKey) this.composerTarget.set(pageId, ctrlKey);
+    else this.composerTarget.delete(pageId);
+    this.revealDockRow(pageId);
+    if (!focus) {
+      this.getViewDetailsState(pageId, ctrlKey, true);
+      this.cx?.notify();
+      return;
+    }
+    const state = ctrlKey
+      ? this.getViewDetailsState(pageId, ctrlKey, true)
+      : this.textStates.get(`composer::${pageId}`)?.state;
+    state?.focus();
+    this.cx?.notify();
+  }
+
+  // Scrolls the open answers dock to the row the composer writes to (the
+  // Note row is last). The request runs after the next layout.
+  revealDockRow(pageId) {
+    const page = coordinator.pages.get(pageId);
+    if (!page || !this.dockOpen.get(pageId)) return;
+    const keys = coordinator.stagedInPageOrder(page).map(([k]) => k);
+    const target = this.composerTarget.get(pageId);
+    const idx = target ? keys.indexOf(target) : keys.length;
+    this.dockScroll.scroll_to_item(idx < 0 ? keys.length : idx);
+  }
+
+  // One details box per staged answer; the composer shows the selected one. Created
+  // now when called from a click (so focus lands on the first pick), else after
+  // render finishes so TextareaState.new never runs inside render().
+  getViewDetailsState(pageId, ctrlKey, createNow = false) {
+    if (!pageId || !ctrlKey || checking()) return null;
+    const key = `details::${pageId}::${ctrlKey}`;
+    const labelOf = (page) =>
+      String(page?.staged.get(ctrlKey)?.label ?? "").split("\n")[0].trim();
+    const label = labelOf(coordinator.pages.get(pageId));
+    const existing = this.textStates.get(key);
+    // TextareaState's placeholder is fixed at creation; recreate when the
+    // control's staged option changes so the placeholder matches the pick.
+    if (existing && existing.label === label) return existing.state;
+    const create = () => {
+      if (!this.alive) return;
+      const page = coordinator.pages.get(pageId);
+      const curLabel = labelOf(page);
+      const cur = this.textStates.get(key);
+      if (cur && cur.label === curLabel) return;
+      const state = TextareaState.new({
+        placeholder: curLabel ? `Details for “${curLabel}”…` : "Details for this answer…",
+        value: page?.details.get(ctrlKey) ?? "",
+        rows: COMPOSER_ROWS.min,
+      });
+      state.set_auto_grow(COMPOSER_ROWS.min, COMPOSER_ROWS.max);
+      state.set_soft_wrap(true);
+      state.on("change", () => coordinator.setAnswerDetails(pageId, ctrlKey, state.value()));
+      this.textStates.set(key, { state, isDetails: true, pageId, ctrlKey, label: curLabel });
+    };
+    if (createNow) {
+      create();
+      return this.textStates.get(key)?.state ?? null;
+    }
+    if (!this.pendingText.has(key) && this.cx) {
+      this.pendingText.add(key);
+      this.cx.spawn(async (taskCx) => {
+        await taskCx.sleep(0);
+        this.pendingText.delete(key);
+        create();
+        taskCx.notify();
+      });
+    }
+    return existing?.state ?? null;
+  }
+
   async close() {
     this.alive = false;
     this.textStates.clear();
+    this.focusHandles.clear();
+    this.pendingFocus.clear();
+    this.dockScroll.release();
     coordinator.unsubscribe(this.cx);
   }
 
@@ -364,8 +540,17 @@ export default class OpenUIDashboard extends View {
         .on_click(onClick)
         .child(label);
 
-    return div()
-      .size_full()
+    const close = () => {
+      if (overlayId) closeOverlay(overlayId);
+    };
+    const view = div()
+      .id("lightbox")
+      .track_focus(this.lbFocus)
+      .on_key_down((e, cx) => {
+        if (e.key !== "escape") return;
+        cx.stop_propagation();
+        close();
+      })
       .bg(t.surface)
       .border_1()
       .border_color(t.border)
@@ -374,6 +559,8 @@ export default class OpenUIDashboard extends View {
       .flex()
       .flex_col()
       .child(
+        // The title bar is where the window drags from: nothing on it but its
+        // buttons stops the press.
         div()
           .h(38)
           .px(12)
@@ -424,9 +611,9 @@ export default class OpenUIDashboard extends View {
               .text_color(t.muted)
               .hover((s) => s.bg(t.hover).text_color(t.foreground))
               .cursor_pointer()
-              .on_click(() => {
-                if (overlayId) closeOverlay(overlayId);
-              })
+              .tooltip("Close (Esc)")
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .on_click(close)
               .child("✕")
           )
       )
@@ -467,7 +654,7 @@ export default class OpenUIDashboard extends View {
           .on_scroll_wheel((e, cx) => {
             if (!dims) return;
             if (e.modifiers.platform || e.modifiers.control) {
-              zoomBy(Math.exp(-e.delta.y / 300), e.local_position, cx);
+              zoomBy(Math.exp(e.delta.y / 300), e.local_position, cx); // wheel up zooms in
               return;
             }
             if (this.lbScale == null) this.lbScale = scale;
@@ -489,6 +676,7 @@ export default class OpenUIDashboard extends View {
                 : div().size_full().p(16).flex().items_center().justify_center().child(image(src).size_full())
           )
       );
+    return this.frame ? windowFrame(view, this, this.frameMin) : view;
   }
 
   renderContextMenu(pageId, overlayId) {
@@ -1214,8 +1402,11 @@ export default class OpenUIDashboard extends View {
     }
 
     // Rendered OpenUI page via decoupled openui-herdr-js
-    content.child(
-      renderOpenUI(page, {
+    const seenFocusIds = new Set();
+    this.seenFocusIds = seenFocusIds;
+    let renderedPage;
+    try {
+      renderedPage = renderOpenUI(page, {
         interactive: true,
         compact: false,
         idPrefix: `full-${page.pageId}`,
@@ -1240,20 +1431,41 @@ export default class OpenUIDashboard extends View {
         },
         getTextState: (formKey, fieldName, spec) =>
           this.getViewFieldState(page.pageId, formKey, fieldName, spec),
+        getFocusHandle: (id) => this.getViewFocusHandle(id),
         callbacks: {
           getUiState: (key, fallback) => coordinator.getUiState(page, key, fallback),
           setUiState: (key, value) => coordinator.setUiState(page.pageId, key, value),
           getFormField: (formKey, fieldName, fallback) =>
             coordinator.getFormField(page, formKey, fieldName, fallback),
-          setFormField: (formKey, fieldName, value) =>
-            coordinator.setFormField(page.pageId, formKey, fieldName, value),
-          onFormSubmit: (formKey, label, message) =>
-            coordinator.stageForm(page.pageId, formKey, label, message),
-          onAction: (ctrlKey, label, message) =>
-            coordinator.handleControlAnswer(page.pageId, ctrlKey, label, message),
+          setFormField: (formKey, fieldName, value) => {
+            coordinator.setFormField(page.pageId, formKey, fieldName, value);
+            // An edit stages its question or form: show its details in the
+            // composer. A question's pick also gives the details box the
+            // keyboard (arrow keys hand focus back to the next radio); a form
+            // field keeps it, since the person is still typing there.
+            const cur = coordinator.pages.get(page.pageId);
+            if (cur?.staged.has(formKey)) {
+              const question = Boolean(cur.analysis.choiceMeta?.has(formKey));
+              this.targetComposer(page.pageId, formKey, { focus: question });
+            }
+          },
+          onFormSubmit: (formKey, label, message) => {
+            coordinator.stageForm(page.pageId, formKey, label, message);
+            this.targetComposer(page.pageId, formKey);
+          },
+          onAction: (ctrlKey, label, message) => {
+            coordinator.handleControlAnswer(page.pageId, ctrlKey, label, message);
+            if (coordinator.pages.get(page.pageId)?.staged.has(ctrlKey)) {
+              this.targetComposer(page.pageId, ctrlKey);
+            }
+          },
         },
-      })
-    );
+      });
+    } finally {
+      this.seenFocusIds = null;
+      this.pruneFocusHandles(seenFocusIds);
+    }
+    content.child(renderedPage);
 
     const root = div()
       .relative()
@@ -1265,10 +1477,9 @@ export default class OpenUIDashboard extends View {
       .child(header)
       .child(content);
 
-    // Floating bottom composer (meridian-flow inspired): no hard full-width
-    // divider bar — floats cleanly with margin + shadow, attached X / Y answered
-    // chips strip on top, auto-growing Textarea (Enter inserts newline, never
-    // auto-sends), and Clear / Copy / Send.
+    // Floating bottom composer (meridian-flow inspired): floats with margin +
+    // shadow, the answers dock tucked on top, an auto-growing Textarea (Enter
+    // inserts a newline, never sends), and Clear / Copy / Send.
     const noteText = String(page.composerNote ?? "").trim();
     const hasContent = stagedCount > 0 || noteText.length > 0;
     const canSend = !page.ended && page.isLiveAgent && page.status !== "blocked";
@@ -1282,78 +1493,96 @@ export default class OpenUIDashboard extends View {
       .pb(12)
       .bg(t.background);
 
-    // Attached strip for staged dashboard answers (progress + removable chips)
-    if (stagedCount > 0) {
-      const stagedEntries = [...page.staged.entries()];
-      const progressText =
-        totalQuestions > 0
-          ? `${stagedCount} / ${totalQuestions} answered`
-          : `${stagedCount} ${stagedCount === 1 ? "answer" : "answers"} staged`;
+    // The composer writes to one thing at a time: the selected answer's
+    // details, or the general note. The answers dock picks which; the page itself stays
+    // what the agent wrote.
+    const stagedEntries = stagedCount > 0 ? coordinator.stagedInPageOrder(page) : [];
+    let target = this.composerTarget.get(page.pageId) ?? null;
+    if (target && !page.staged.has(target)) {
+      this.composerTarget.delete(page.pageId);
+      target = null;
+    }
 
-      composerDock.child(
-        div()
-          .mx(8)
-          .px(10)
-          .py(6)
-          .rounded_t(RADIUS.lg)
-          .bg(t.raised)
-          .border_t_1()
-          .border_l_1()
-          .border_r_1()
-          .border_color(t.border)
-          .flex()
-          .flex_row()
-          .flex_wrap()
-          .items_center()
-          .gap(5)
-          .child(
-            div()
-              .h(16)
-              .px(5)
-              .rounded(RADIUS.sm)
-              .bg(t.accent + "26")
-              .flex()
-              .items_center()
-              .text_size(TYPE.xs)
-              .font_semibold()
-              .text_color(t.accent)
-              .child(progressText)
+    // Answers dock: a strip tucked on top of the composer (after meridian-flow's
+    // DraftDock) naming what the box writes to; it opens into one row per
+    // answer plus the note, and picking a row points the box at it.
+    const dockOpen = this.dockOpen.get(page.pageId) ?? false;
+    const targetEntry = target ? stagedEntries.find(([k]) => k === target) : null;
+    const targetName = targetEntry ? String(targetEntry[1].label || "").split("\n")[0] : "Note";
+    const dockRow = (id, title, value, active, hasText, onSelect, onRemove) =>
+      div()
+        .id(id)
+        .h(28)
+        .flex_none()
+        .px(10)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(8)
+        .rounded(RADIUS.md)
+        .bg(active ? t.accent + "1f" : "#00000000")
+        .cursor_pointer()
+        .hover((st) => (active ? st : st.bg(t.hover)))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click(onSelect)
+        .child(div().flex_1().min_w(0).truncate().text_size(TYPE.xs).text_color(active ? t.foreground : t.muted).child(title))
+        .child(div().flex_1().min_w(0).truncate().text_size(TYPE.xs).text_color(t.dim).child(value))
+        .when(hasText, (el) => el.child(div().size(5).flex_none().rounded_full().bg(t.accent)))
+        .when(Boolean(onRemove), (el) =>
+          el.child(
+            div().id(`${id}-x`).size(18).flex_none().flex().items_center().justify_center().rounded_full()
+              .text_color(t.dim).hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("Remove answer")
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .on_click((_e, cx) => { cx.stop_propagation(); onRemove(); })
+              .child(modIcon("x", 10))
           )
-          .children(
-            stagedEntries.map(([ctrlKey, item], idx) => {
-              const rawChip = String(item.label || item.message || "").split("\n")[0];
-              const chipLabel =
-                rawChip.length > 36 ? rawChip.slice(0, 33) + "…" : rawChip;
-              return div()
-                .id(`staged-chip-${page.pageId}-${idx}`)
-                .px(7)
-                .py(2)
-                .rounded(RADIUS.full)
-                .bg(t.surface)
-                .border_1()
-                .border_color(t.border)
+        );
+    const draftDock =
+      stagedCount > 0
+        ? div()
+            .mb(-12)
+            .pb(12)
+            .rounded_t(12)
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.border)
+            .flex()
+            .flex_col()
+            .child(
+              div()
+                .id(`dock-head-${page.pageId}`)
+                .h(30)
+                .px(10)
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(5)
-                .text_size(TYPE.xs)
-                .text_color(t.foreground)
-                .hover((s) => s.bg(t.hover))
+                .gap(8)
                 .cursor_pointer()
-                .tooltip("Click to unstage")
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click(() => {
-                  this.copiedAnswers = false;
-                  this.copiedAnswersSeq += 1;
-                  coordinator.unstage(page.pageId, ctrlKey);
+                  this.dockOpen.set(page.pageId, !dockOpen);
+                  this.revealDockRow(page.pageId);
+                  this.cx?.notify();
                 })
-                .child(`${idx + 1}. ${chipLabel}`)
-                .child(div().text_color(t.dim).child("×"));
-            })
-          )
-      );
-    }
-
+                .child(modIcon(dockOpen ? "chevron-down" : "chevron-right", 12, t.muted))
+                .child(div().size(6).flex_none().rounded_full().bg(t.accent))
+                .child(div().text_size(TYPE.xs).text_color(t.foreground).child(totalQuestions > 0 ? `${stagedCount} of ${totalQuestions} answered` : `${stagedCount} answered`))
+                .child(div().ml_auto().min_w(0).truncate().text_size(TYPE.xs).text_color(t.dim).child(target ? `Details for ${targetName}` : "Writing a note"))
+            )
+            .when(dockOpen, (el) =>
+              el.child(
+                div().id(`dock-list-${page.pageId}`).track_scroll(this.dockScroll).px(4).h(Math.min(stagedEntries.length + 1, DOCK_ROWS) * DOCK_ROW_H).overflow_y_scrollbar().flex().flex_col().gap(1)
+                  .children(stagedEntries.map(([ctrlKey, item], idx) => {
+                    return dockRow(`dock-row-${page.pageId}-${idx}`, String(item.label || "").split("\n")[0], item.pick ?? "", target === ctrlKey,
+                      Boolean(String(page.details.get(ctrlKey) ?? "").trim()),
+                      () => this.targetComposer(page.pageId, ctrlKey),
+                      () => { if (target === ctrlKey) this.composerTarget.delete(page.pageId); coordinator.unstage(page.pageId, ctrlKey); });
+                  }))
+                  .child(dockRow(`dock-note-${page.pageId}`, "Note", "General context or follow-up questions", target == null, noteText.length > 0, () => this.targetComposer(page.pageId, null), null))
+              )
+            )
+        : null;
+    if (draftDock) composerDock.child(draftDock);
     if (longIdle && !page.ended && page.status !== "blocked") {
       composerDock.child(
         noticeBanner(
@@ -1375,7 +1604,9 @@ export default class OpenUIDashboard extends View {
       .border_color(t.border)
       .shadow_md();
 
-    const composerState = this.getViewComposerState(page.pageId);
+    const composerState = target
+      ? this.getViewDetailsState(page.pageId, target)
+      : this.getViewComposerState(page.pageId);
     if (composerState) {
       composerCard.child(
         div()
@@ -1579,31 +1810,11 @@ export default class OpenUIDashboard extends View {
       }
     }
 
-    const isFloating = Boolean(p.overlay);
-    return div()
+    const view = div()
       .relative()
       .flex()
       .flex_col()
-      .when(isFloating, (el) =>
-        el
-          .w(this.popoutW)
-          .h(this.popoutH)
-          .on_window_mouse_move((e, cx) => {
-            if (!this.resizeDrag) return;
-            if (e.pressed_button !== "left") {
-              this.resizeDrag = null;
-              return;
-            }
-            const { startX, startY, startW, startH } = this.resizeDrag;
-            this.popoutW = Math.max(540, Math.min(1440, Math.round(startW + (e.position.x - startX))));
-            this.popoutH = Math.max(360, Math.min(1000, Math.round(startH + (e.position.y - startY))));
-            cx.notify();
-          })
-          .on_window_mouse_up("left", () => {
-            this.resizeDrag = null;
-          })
-      )
-      .when(!isFloating, (el) => el.size_full())
+      .size_full()
       .bg(t.background)
       .text_color(t.foreground)
       .child(
@@ -1692,37 +1903,7 @@ export default class OpenUIDashboard extends View {
               .h_full()
               .child(this.renderPageView(this.selectedPageId, { inWindow: true, overlay: p.overlay ?? null }))
           )
-      )
-      .when(isFloating, (el) =>
-        el.child(
-          div()
-            .id("win-resize-grip")
-            .absolute()
-            .right(0)
-            .bottom(0)
-            .w(16)
-            .h(16)
-            .flex()
-            .items_end()
-            .justify_end()
-            .pr(3)
-            .pb(2)
-            .cursor_nwse_resize()
-            .text_size(10)
-            .text_color(t.dim)
-            .hover((s) => s.text_color(t.foreground))
-            .tooltip("Drag to resize")
-            .on_mouse_down("left", (e, cx) => {
-              cx.stop_propagation();
-              this.resizeDrag = {
-                startX: e.position.x,
-                startY: e.position.y,
-                startW: this.popoutW,
-                startH: this.popoutH,
-              };
-            })
-            .child("◢")
-        )
       );
+    return this.frame ? windowFrame(view, this, this.frameMin) : view;
   }
 }

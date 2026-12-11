@@ -1,19 +1,119 @@
 import { div } from "gpui-kit";
-import { Input, Textarea } from "gpui-base";
+import {
+  Button as BaseButton,
+  Checkbox as BaseCheckbox,
+  Input,
+  Popup,
+  Radio as BaseRadio,
+  Textarea,
+} from "gpui-base";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 import {
   extractButtonAction,
   extractIconSpec,
   iconGlyph,
+  isSafeHttpUrl,
+  selectablePlain,
   urlOpener,
 } from "./render-shared.js";
 
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+// When a popup trigger is clicked while its popup is open, the popup's
+// on_mouse_down_out closes it on mouse-down before the trigger's on_click
+// fires on mouse-up. Tracking openKey across that single press prevents
+// on_click from immediately re-opening the popup.
+const suppressNextTriggerClick = new Set();
+
+function noteTriggerMouseDown(openKey, isOpen) {
+  if (isOpen) suppressNextTriggerClick.add(openKey);
+  else suppressNextTriggerClick.delete(openKey);
+}
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
 function formatIsoDate(offsetDays = 0) {
   const d = new Date(Date.now() + offsetDays * 86400000);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function parseIsoDate(str) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str ?? "").trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return { year: y, month: mo, day: d, iso: `${m[1]}-${m[2]}-${m[3]}` };
+}
+
+function parseDateRange(str) {
+  const s = String(str ?? "").trim();
+  if (!s) return { from: null, to: null };
+  const parts = s.split(/\s+to\s+/i);
+  const from = parseIsoDate(parts[0])?.iso ?? null;
+  const to = parts.length > 1 ? parseIsoDate(parts[1])?.iso ?? null : null;
+  return { from, to };
+}
+
+function buildCalendarWeeks(year, month1) {
+  const firstDow = new Date(year, month1 - 1, 1).getDay();
+  const daysInMonth = new Date(year, month1, 0).getDate();
+  const prevMonthDate = new Date(year, month1 - 1, 0);
+  const prevYear = prevMonthDate.getFullYear();
+  const prevMonth1 = prevMonthDate.getMonth() + 1;
+  const daysInPrev = prevMonthDate.getDate();
+
+  const nextMonthDate = new Date(year, month1, 1);
+  const nextYear = nextMonthDate.getFullYear();
+  const nextMonth1 = nextMonthDate.getMonth() + 1;
+
+  const cells = [];
+  for (let i = firstDow - 1; i >= 0; i--) {
+    const day = daysInPrev - i;
+    cells.push({
+      day,
+      inMonth: false,
+      iso: `${prevYear}-${pad2(prevMonth1)}-${pad2(day)}`,
+    });
+  }
+  for (let day = 1; day <= daysInMonth; day++) {
+    cells.push({
+      day,
+      inMonth: true,
+      iso: `${year}-${pad2(month1)}-${pad2(day)}`,
+    });
+  }
+  let nextDay = 1;
+  while (cells.length % 7 !== 0 || cells.length < 42) {
+    cells.push({
+      day: nextDay,
+      inMonth: false,
+      iso: `${nextYear}-${pad2(nextMonth1)}-${pad2(nextDay)}`,
+    });
+    nextDay++;
+  }
+  const weeks = [];
+  for (let i = 0; i < cells.length; i += 7) {
+    weeks.push(cells.slice(i, i + 7));
+  }
+  return weeks;
 }
 
 function clampStep(val, min, max, step) {
@@ -34,15 +134,114 @@ function defaultCheckedMap(items) {
   return defaults;
 }
 
+function validateFieldValue(value, rules) {
+  if (!rules || typeof rules !== "object") return null;
+
+  const isEmpty =
+    value == null ||
+    value === "" ||
+    (Array.isArray(value) && value.length === 0) ||
+    (typeof value === "object" && !Array.isArray(value) && !Object.values(value).some(Boolean));
+
+  if (rules.required && isEmpty) {
+    return typeof rules.required === "string" ? rules.required : "This field is required";
+  }
+  if (isEmpty) return null;
+
+  const str = Array.isArray(value) ? value.join(", ") : String(value).trim();
+
+  if (typeof rules.minLength === "number" && str.length < rules.minLength) {
+    return `Must be at least ${rules.minLength} characters`;
+  }
+  if (typeof rules.maxLength === "number" && str.length > rules.maxLength) {
+    return `Must be at most ${rules.maxLength} characters`;
+  }
+  if (rules.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str)) {
+    return "Please enter a valid email address";
+  }
+  if (rules.url && !isSafeHttpUrl(str)) {
+    return "Please enter a valid URL";
+  }
+  if (rules.numeric && !/^-?\d+(\.\d+)?$/.test(str)) {
+    return "Must be a valid number";
+  }
+  if (typeof rules.min === "number") {
+    const num = Array.isArray(value) ? Number(value[0]) : Number(str);
+    if (Number.isFinite(num) && num < rules.min) {
+      return `Must be at least ${rules.min}`;
+    }
+  }
+  if (typeof rules.max === "number") {
+    const num = Array.isArray(value) ? Number(value[0]) : Number(str);
+    if (Number.isFinite(num) && num > rules.max) {
+      return `Must be at most ${rules.max}`;
+    }
+  }
+  if (typeof rules.pattern === "string" && rules.pattern) {
+    try {
+      if (!new RegExp(rules.pattern).test(str)) {
+        return "Invalid format";
+      }
+    } catch {
+      // Ignore malformed regex from model output
+    }
+  }
+  return null;
+}
+
+function readControlFieldValue(inputNode, formKey, ctx) {
+  const ip = inputNode?.props ?? {};
+  const fieldName = ip.name ? String(ip.name) : null;
+  if (!fieldName) return { fieldName: null, value: undefined };
+
+  if (inputNode.typeName === "Input" || inputNode.typeName === "TextArea") {
+    const st = ctx.getTextState?.(formKey, fieldName, {
+      kind: inputNode.typeName === "TextArea" ? "textarea" : "input",
+      placeholder: ip.placeholder ?? "",
+      value: ip.value ?? "",
+      rows: ip.rows ?? 3,
+    });
+    const textVal = st?.value?.() ?? ctx.getFormField(formKey, fieldName, ip.value ?? "");
+    return { fieldName, value: textVal };
+  }
+
+  let fallback = ip.value ?? ip.defaultValue ?? null;
+  if (inputNode.typeName === "CheckBoxGroup" || inputNode.typeName === "SwitchGroup") {
+    fallback = ip.value ?? defaultCheckedMap(Array.isArray(ip.items) ? ip.items : []);
+  }
+  return { fieldName, value: ctx.getFormField(formKey, fieldName, fallback) };
+}
+
+function applyGroupVariant(el, variant, t, canvasBg, compact) {
+  if (variant === "card") {
+    return el
+      .p(compact ? 6 : 12)
+      .rounded(RADIUS.lg)
+      .border_1()
+      .border_color(t.border);
+  }
+  if (variant === "sunk") {
+    return el
+      .p(compact ? 6 : 12)
+      .rounded(RADIUS.lg)
+      .bg(canvasBg)
+      .border_1()
+      .border_color(t.border);
+  }
+  return el;
+}
+
 function renderChoiceRows(items, opts) {
   const {
+    focusable,
+    getFocusHandle,
     keyPrefix,
+    kind,
+    variant,
     t,
     canvasBg,
     disabled,
-    align = "start",
-    trailingIndicator = false,
-    accentRow = true,
+    compact,
     descSize = TYPE.sm,
     getItemKey,
     isSelected,
@@ -50,58 +249,112 @@ function renderChoiceRows(items, opts) {
     onSelect,
   } = opts;
 
-  const list = div().w_full().min_w(0).flex().flex_col().gap(6);
+  let list = div().w_full().min_w(0).flex().flex_col().gap(compact ? 6 : 8);
+  list = applyGroupVariant(list, variant, t, canvasBg, compact);
+
+  const enabledKeys = items
+    .map((it, idx) => ({
+      idx,
+      key: getItemKey(it?.props ?? {}, idx),
+      disabled: disabled || Boolean(it?.props?.disabled),
+    }))
+    .filter((entry) => !entry.disabled);
+
+  const checkedIdx = items.findIndex((it, i) =>
+    isSelected(getItemKey(it?.props ?? {}, i), it?.props ?? {}, i)
+  );
+  const radioTabIdx = checkedIdx >= 0 ? checkedIdx : enabledKeys[0]?.idx ?? -1;
   for (let i = 0; i < items.length; i++) {
     const item = items[i]?.props ?? {};
     const itemKey = getItemKey(item, i);
     const active = isSelected(itemKey, item, i);
-    const indicator = renderIndicator(active);
+    const itemDisabled = disabled || Boolean(item.disabled);
+    const indicator = renderIndicator(active, itemDisabled);
     const body = div()
       .flex()
       .flex_col()
-      .gap(1)
+      .gap(2)
       .flex_1()
       .min_w(0)
       .child(
         div()
-          .text_size(TYPE.md)
-          .font_medium()
-          .text_color(t.foreground)
+          .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
+          .text_color(itemDisabled ? t.dim : t.foreground)
           .child(String(item.label ?? itemKey))
       )
       .when(Boolean(item.description), (el) =>
         el.child(
           div()
-            .text_size(descSize)
-            .text_color(t.muted)
+            .text_size(compact ? COMPACT_TYPE.xs : descSize)
+            .text_color(itemDisabled ? t.dim : t.muted)
             .child(String(item.description))
         )
       );
 
-    let row = div()
-      .id(`${keyPrefix}-${i}`)
+    let row;
+    if (kind === "radio") {
+      row = BaseRadio.new(`${keyPrefix}-${i}`)
+        .checked(active)
+        .disabled(itemDisabled);
+    } else if (kind === "checkbox") {
+      row = BaseCheckbox.new(`${keyPrefix}-${i}`)
+        .checked(active)
+        .disabled(itemDisabled);
+    } else {
+      row = BaseButton.new(`${keyPrefix}-${i}`).disabled(itemDisabled);
+    }
+
+    row = row
+      .w_full()
       .flex()
       .flex_row()
-      [align === "center" ? "items_center" : "items_start"]()
-      .when(trailingIndicator, (el) => el.justify_between())
-      .gap(trailingIndicator ? 10 : 8)
-      .px(10)
-      .py(7)
-      .rounded(RADIUS.md)
-      .bg(accentRow && active ? t.accent + "18" : canvasBg)
+      .items_start()
+      .gap(8)
+      .py(2)
+      .px(2)
+      .rounded(RADIUS.sm)
       .border_1()
-      .border_color(accentRow && active ? t.accent : t.border);
+      .border_color("#00000000")
+      .child(indicator)
+      .child(body);
 
-    row = trailingIndicator ? row.child(body).child(indicator) : row.child(indicator).child(body);
-
-    if (disabled) {
-      row = row.opacity(0.6);
+    if (itemDisabled) {
+      row = row.opacity(0.55).cursor_not_allowed();
     } else {
       row = row
+        .map((el) => focusable(el, `${keyPrefix}-${i}`))
+        // A radio group is one Tab stop, as in React: the checked radio (or the
+        // first enabled one when none is) takes it, and arrows move within.
+        .when(kind === "radio" && i !== radioTabIdx, (el) => el.tab_stop(false))
         .cursor_pointer()
-        .when(!(accentRow && active), (el) => el.hover((s) => s.bg(t.hover)))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click(() => onSelect(itemKey, active));
+        .hover((s) => s.bg(t.hover))
+        .active((s) => s.bg(t.selected))
+        .focus((s) => s.border_color(t.accent));
+
+      if (kind === "radio" || kind === "checkbox") {
+        row = row.on_change(() => onSelect(itemKey, active));
+        // A checked Radio reports no change when clicked again, so clicking a
+        // preselected (recommended) option would do nothing. Treat that click
+        // as choosing it, so it stages like any other pick.
+        if (kind === "radio" && active) row = row.on_mouse_up("left", () => onSelect(itemKey, active));
+      } else {
+        row = row.on_click(() => onSelect(itemKey, active));
+      }
+
+      if (kind === "radio" && enabledKeys.length > 1) {
+        row = row.on_key_down((e, cx) => {
+          const k = e.key;
+          if (k === "down" || k === "right" || k === "up" || k === "left") {
+            const curPos = enabledKeys.findIndex((entry) => entry.key === itemKey);
+            if (curPos < 0) return;
+            const delta = k === "down" || k === "right" ? 1 : -1;
+            const next = enabledKeys[(curPos + delta + enabledKeys.length) % enabledKeys.length];
+            onSelect(next.key, false);
+            getFocusHandle(`${keyPrefix}-${next.idx}`)?.focus();
+            cx.stop_propagation();
+          }
+        });
+      }
     }
     list.child(row);
   }
@@ -126,8 +379,25 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
     onFormSubmit,
     onAction,
     getTextState,
+    focusable,
   } = ctx;
   const p = node.props ?? {};
+
+  const getFieldError = (formKey, fieldName) => {
+    if (!formKey || !fieldName) return null;
+    const errs = getUiState(`formerr:${formKey}`, null);
+    return errs && typeof errs === "object" ? errs[fieldName] ?? null : null;
+  };
+
+  const clearFieldError = (formKey, fieldName) => {
+    if (!formKey || !fieldName) return;
+    const errs = getUiState(`formerr:${formKey}`, null);
+    if (errs && errs[fieldName]) {
+      const next = { ...errs };
+      delete next[fieldName];
+      setUiState(`formerr:${formKey}`, next);
+    }
+  };
 
   switch (node.typeName) {
     case "Table": {
@@ -143,79 +413,168 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         };
       });
       const rowCount = colData.reduce((m, c) => Math.max(m, c.rows.length), 0);
+      const PAGE_SIZE = 10;
+      const totalPages = Math.max(1, Math.ceil(rowCount / PAGE_SIZE));
+      const pageStateKey = `tblpage:${node.statementId || keyId}`;
+      const rawPage = Number(getUiState(pageStateKey, 0)) || 0;
+      const curPage = Math.min(totalPages - 1, Math.max(0, rawPage));
+      const startRow = compact ? 0 : curPage * PAGE_SIZE;
+      const endRow = Math.min(startRow + PAGE_SIZE, rowCount);
+      const isWide = !compact && colData.length > 5;
+      const minTableW = isWide ? colData.length * 124 : null;
 
-      const table = div()
-        .w_full()
-        .min_w(0)
+      const inner = div()
         .flex()
         .flex_col()
-        .rounded(RADIUS.md)
-        .border_1()
-        .border_color(t.border)
-        .overflow_hidden();
+        .when(minTableW != null, (el) => el.min_w(minTableW).w_full())
+        .when(minTableW == null, (el) => el.w_full().min_w(0));
 
-      table.child(
+      const sel = interactive && !compact;
+      inner.child(
         div()
           .flex()
           .flex_row()
           .w_full()
-          .bg(t.raised)
           .border_b_1()
           .border_color(t.border)
-          .px(compact ? 6 : 10)
-          .py(compact ? 4 : 6)
-          .gap(8)
+          .px(compact ? 6 : 12)
+          .py(compact ? 5 : 10)
+          .gap(10)
           .children(
-            colData.map((c) =>
+            colData.map((c, ci) =>
               div()
                 .flex_1()
-                .min_w(0)
-                .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                .font_semibold()
+                .min_w(isWide ? 108 : 0)
+                .flex()
+                .flex_row()
+                .items_center()
+                .when(c.type === "number", (el) => el.justify_end())
+                .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                 .text_color(t.muted)
-                .child(c.label)
+                .child(selectablePlain(`${keyId}-th-${ci}`, c.label, sel, t.muted))
             )
           )
       );
 
       if (rowCount === 0) {
-        table.child(
+        inner.child(
           div()
-            .px(10)
-            .py(8)
+            .px(12)
+            .py(10)
             .text_size(TYPE.xs)
             .text_color(t.dim)
             .child(page.isQueryLoading ? "Loading…" : "No rows")
         );
       } else {
-        for (let r = 0; r < rowCount; r++) {
-          table.child(
+        for (let r = startRow; r < endRow; r++) {
+          const visIdx = r - startRow;
+          inner.child(
             div()
               .flex()
               .flex_row()
               .w_full()
-              .px(compact ? 6 : 10)
-              .py(compact ? 4 : 6)
-              .gap(8)
-              .bg(r % 2 === 1 ? canvasBg : t.surface)
-              .when(r < rowCount - 1, (el) => el.border_b_1().border_color(t.border))
+              .px(compact ? 6 : 12)
+              .py(compact ? 5 : 10)
+              .gap(10)
+              .when(visIdx % 2 === 1, (el) => el.bg(canvasBg))
+              .when(r < endRow - 1, (el) => el.border_b_1().border_color(t.border))
               .children(
-                colData.map((c) => {
+                colData.map((c, ci) => {
                   const cell = c.rows[r];
                   const content =
                     cell && typeof cell === "object" && cell.type === "element"
                       ? renderNode(cell, activeFormKey)
                       : div()
+                          .w_full()
+                          .flex()
+                          .flex_row()
+                          .items_center()
+                          .when(c.type === "number", (el) => el.justify_end())
                           .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                           .text_color(t.foreground)
-                          .child(cell == null ? "" : String(cell));
-                  return div().flex_1().min_w(0).child(content);
+                          .child(
+                            selectablePlain(
+                              `${keyId}-td-${r}-${ci}`,
+                              cell == null ? "" : String(cell),
+                              sel
+                            )
+                          );
+                  return div().flex_1().min_w(isWide ? 108 : 0).child(content);
                 })
               )
           );
         }
       }
-      return table;
+
+      const table = div()
+        .id(`${keyId}-tbl-wrap`)
+        .w_full()
+        .min_w(0)
+        .rounded(RADIUS.lg)
+        .border_1()
+        .border_color(t.border)
+        .when(isWide, (el) => el.overflow_x_scrollbar())
+        .when(!isWide, (el) => el.overflow_hidden())
+        .child(inner);
+
+      if (compact || totalPages <= 1) return table;
+
+      const makePageBtn = (btnId, lbl, target, isDisabled, tip) => {
+        let btn = BaseButton.new(btnId)
+          .w(28)
+          .h(28)
+          .rounded(RADIUS.md)
+          .border_1()
+          .border_color(t.border)
+          .flex()
+          .items_center()
+          .justify_center()
+          .text_size(TYPE.sm)
+          .text_color(t.foreground)
+          .disabled(isDisabled || !interactive)
+          .child(lbl);
+        if (isDisabled || !interactive) {
+          btn = btn.opacity(0.35).cursor_not_allowed();
+        } else {
+          btn = btn
+            .map((el) => focusable(el, btnId))
+            .tooltip(tip)
+            .cursor_pointer()
+            .hover((s) => s.bg(t.hover))
+            .active((s) => s.bg(t.selected))
+            .focus((s) => s.border_color(t.accent))
+            .on_click(() => setUiState(pageStateKey, target));
+        }
+        return btn;
+      };
+
+      return div()
+        .w_full()
+        .min_w(0)
+        .flex()
+        .flex_col()
+        .gap(8)
+        .child(table)
+        .child(
+          div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_end()
+            .gap(8)
+            .child(makePageBtn(`${keyId}-pg-prev`, "‹", Math.max(0, curPage - 1), curPage <= 0, "Previous page"))
+            .child(div().text_size(TYPE.xs).text_color(t.muted).child(`${curPage + 1} / ${totalPages}`))
+            .child(
+              makePageBtn(
+                `${keyId}-pg-next`,
+                "›",
+                Math.min(totalPages - 1, curPage + 1),
+                curPage >= totalPages - 1,
+                "Next page"
+              )
+            )
+        );
     }
 
     case "Col":
@@ -230,20 +589,45 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const staged = page.staged?.get(ctrlKey) ?? null;
       const disabled = controlsDisabled;
 
-      const getCellVal = (rIdx, cIdx, initial) =>
-        getFormField(ctrlKey, `cell:${rIdx}:${cIdx}`, String(initial ?? ""));
+      const getCellVal = (rIdx, cIdx, initial) => {
+        const fieldKey = `cell:${rIdx}:${cIdx}`;
+        const col = cols[cIdx];
+        if (interactive && !disabled && col?.type !== "select") {
+          const st = getTextState?.(ctrlKey, fieldKey, {
+            kind: "input",
+            placeholder: String(col?.header || ""),
+            value: String(getFormField(ctrlKey, fieldKey, String(initial ?? ""))),
+          });
+          if (st?.value) return String(st.value());
+        }
+        return String(getFormField(ctrlKey, fieldKey, String(initial ?? "")));
+      };
 
-      const table = div()
-        .w_full()
-        .min_w(0)
+      let changeCount = 0;
+      for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+        const vals = Array.isArray(rows[rIdx]?.values) ? rows[rIdx].values : [];
+        for (let cIdx = 0; cIdx < cols.length; cIdx++) {
+          const initial = String(vals[cIdx] ?? "");
+          if (getCellVal(rIdx, cIdx, initial) !== initial) changeCount++;
+        }
+      }
+
+      const isWide = !compact && (cols.length > 4 || cols.some((c) => Number(c?.width) > 0));
+      const totalCustomWidth = cols.reduce((acc, c) => acc + (Number(c?.width) > 0 ? Number(c.width) : 140), 0);
+
+      const inner = div()
         .flex()
         .flex_col()
-        .rounded(RADIUS.md)
-        .border_1()
-        .border_color(t.border)
-        .overflow_hidden();
+        .when(isWide, (el) => el.min_w(totalCustomWidth).w_full())
+        .when(!isWide, (el) => el.w_full().min_w(0));
 
-      table.child(
+      const applyColSize = (el, col) => {
+        const w = Number(col?.width);
+        if (!compact && Number.isFinite(w) && w > 0) return el.w(w).flex_none();
+        return el.flex_1().min_w(isWide ? 120 : 0);
+      };
+
+      inner.child(
         div()
           .flex()
           .flex_row()
@@ -252,34 +636,46 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           .border_b_1()
           .border_color(t.border)
           .px(compact ? 6 : 10)
-          .py(compact ? 4 : 6)
+          .py(compact ? 4 : 8)
           .gap(8)
           .children(
             cols.map((c, ci) =>
-              div()
-                .flex_1()
-                .min_w(0)
-                .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                .font_semibold()
-                .text_color(t.muted)
-                .child(String(c?.header || c?.key || `Col ${ci + 1}`))
+              applyColSize(
+                div()
+                  .flex()
+                  .flex_row()
+                  .items_center()
+                  .when(c?.type === "number", (el) => el.justify_end())
+                  .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
+                  .font_semibold()
+                  .text_color(t.muted)
+                  .child(
+                    selectablePlain(
+                      `${keyId}-eth-${ci}`,
+                      c?.header || c?.key || `Col ${ci + 1}`,
+                      interactive && !compact,
+                      t.muted
+                    )
+                  ),
+                c
+              )
             )
           )
       );
 
       if (rows.length === 0) {
-        table.child(div().px(10).py(8).text_size(TYPE.xs).text_color(t.dim).child("No rows"));
+        inner.child(div().px(10).py(8).text_size(TYPE.xs).text_color(t.dim).child("No rows"));
       } else {
         rows.forEach((row, rIdx) => {
           const vals = Array.isArray(row?.values) ? row.values : [];
-          table.child(
+          inner.child(
             div()
               .flex()
               .flex_row()
               .items_center()
               .w_full()
               .px(compact ? 6 : 10)
-              .py(compact ? 4 : 5)
+              .py(compact ? 4 : 6)
               .gap(8)
               .bg(rIdx % 2 === 1 ? canvasBg : t.surface)
               .when(rIdx < rows.length - 1, (el) => el.border_b_1().border_color(t.border))
@@ -290,39 +686,56 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                   const curVal = getCellVal(rIdx, cIdx, initial);
 
                   if (!interactive || disabled) {
-                    return div()
-                      .flex_1()
-                      .min_w(0)
-                      .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
-                      .text_color(t.foreground)
-                      .child(String(curVal));
+                    return applyColSize(
+                      div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .when(col?.type === "number", (el) => el.justify_end())
+                        .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
+                        .text_color(t.foreground)
+                        .child(String(curVal)),
+                      col
+                    );
                   }
 
                   if (col?.type === "select" && Array.isArray(col.options) && col.options.length > 0) {
                     const opts = col.options;
                     const curIdx = opts.findIndex((o) => String(o.value) === String(curVal));
                     const curOpt = curIdx >= 0 ? opts[curIdx] : opts[0];
-                    return div()
-                      .id(`${keyId}-et-${rIdx}-${cIdx}`)
-                      .flex_1()
-                      .min_w(0)
+                    const cellOpenKey = `etsel:${ctrlKey}:${rIdx}:${cIdx}`;
+                    const cellOpen = Boolean(getUiState(cellOpenKey, false));
+
+                    const cellTrigger = BaseButton.new(`${keyId}-et-${rIdx}-${cIdx}`)
+                      .w_full()
                       .px(8)
                       .py(4)
                       .rounded(RADIUS.sm)
                       .bg(t.raised)
                       .border_1()
-                      .border_color(inputBorder)
+                      .border_color(cellOpen ? t.accent : inputBorder)
                       .flex()
                       .flex_row()
                       .items_center()
                       .justify_between()
                       .gap(4)
+                      .map((el) =>
+                        focusable(el, `${keyId}-et-${rIdx}-${cIdx}`, {
+                          onMouseDown: () => noteTriggerMouseDown(cellOpenKey, cellOpen),
+                        })
+                      )
                       .cursor_pointer()
                       .hover((s) => s.bg(t.hover).border_color(t.accent))
-                      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                      .focus((s) => s.border_color(t.accent))
                       .on_click(() => {
-                        const nextOpt = opts[(curIdx + 1) % opts.length];
-                        setFormField(ctrlKey, fieldKey, String(nextOpt.value));
+                        if (suppressNextTriggerClick.delete(cellOpenKey)) return;
+                        setUiState(cellOpenKey, !cellOpen);
+                      })
+                      .on_key_down((e, cx) => {
+                        if (e.key === "escape" && cellOpen) {
+                          setUiState(cellOpenKey, false);
+                          cx.stop_propagation();
+                        }
                       })
                       .child(
                         div()
@@ -331,7 +744,56 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                           .truncate()
                           .child(String(curOpt?.label ?? curOpt?.value ?? ""))
                       )
-                      .child(div().text_size(COMPACT_TYPE.xs).text_color(t.muted).child("▾"));
+                      .child(div().text_size(COMPACT_TYPE.xs).text_color(t.muted).child(cellOpen ? "▴" : "▾"));
+
+                    const cellMenu = div()
+                      .min_w(140)
+                      .max_h(220)
+                      .overflow_y_scroll()
+                      .flex()
+                      .flex_col()
+                      .py(4)
+                      .rounded(RADIUS.md)
+                      .bg(popoverBg)
+                      .border_1()
+                      .border_color(t.border)
+                      .shadow_md()
+                      .on_mouse_down_out(() => setUiState(cellOpenKey, false))
+                      .children(
+                        opts.map((o, oi) => {
+                          const isSel = String(o.value) === String(curVal);
+                          return div()
+                            .id(`${keyId}-et-${rIdx}-${cIdx}-o${oi}`)
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(8)
+                            .px(10)
+                            .py(5)
+                            .bg(isSel ? t.selected : popoverBg)
+                            .hover((s) => s.bg(t.hover))
+                            .text_size(TYPE.xs)
+                            .text_color(t.foreground)
+                            .cursor_pointer()
+                            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                            .on_click(() => {
+                              setFormField(ctrlKey, fieldKey, String(o.value));
+                              setUiState(cellOpenKey, false);
+                            })
+                            .child(String(o.label ?? o.value))
+                            .when(isSel, (el) => el.child(div().text_color(t.accent).child("✓")));
+                        })
+                      );
+
+                    return applyColSize(
+                      div().child(
+                        Popup.new(`${keyId}-et-pop-${rIdx}-${cIdx}`, cellTrigger)
+                          .anchor("top_left")
+                          .when(cellOpen, (el) => el.content(cellMenu))
+                      ),
+                      col
+                    );
                   }
 
                   const state = getTextState?.(ctrlKey, fieldKey, {
@@ -340,31 +802,68 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                     value: String(curVal),
                   });
                   if (!state) {
-                    return div()
-                      .flex_1()
-                      .min_w(0)
-                      .text_size(TYPE.sm)
-                      .text_color(t.foreground)
-                      .child(String(curVal));
+                    return applyColSize(
+                      div().text_size(TYPE.sm).text_color(t.foreground).child(String(curVal)),
+                      col
+                    );
                   }
-                  return div()
-                    .flex_1()
-                    .min_w(0)
-                    .px(6)
-                    .py(4)
-                    .rounded(RADIUS.sm)
-                    .bg(canvasBg)
-                    .border_1()
-                    .border_color(inputBorder)
-                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                    .child(Input.new(state).text_size(TYPE.xs).text_color(t.foreground));
+
+                  const openLink = col?.type === "url" ? urlOpener(curVal) : null;
+                  return applyColSize(
+                    div()
+                      .flex()
+                      .flex_row()
+                      .items_center()
+                      .gap(4)
+                      .px(6)
+                      .py(4)
+                      .rounded(RADIUS.sm)
+                      .bg(canvasBg)
+                      .border_1()
+                      .border_color(inputBorder)
+                      .hover((s) => s.border_color(t.muted))
+                      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                      .child(
+                        div()
+                          .flex_1()
+                          .min_w(0)
+                          .child(Input.new(state).text_size(TYPE.xs).text_color(t.foreground))
+                      )
+                      .when(Boolean(openLink), (el) =>
+                        el.child(
+                          BaseButton.new(`${keyId}-et-url-${rIdx}-${cIdx}`)
+                            .px(4)
+                            .py(2)
+                            .rounded(RADIUS.sm)
+                            .text_size(COMPACT_TYPE.xs)
+                            .text_color(t.accent)
+                            .tooltip(curVal)
+                            .cursor_pointer()
+                            .hover((s) => s.bg(t.hover))
+                            .on_click((_e, cx) => openLink(cx))
+                            .child("↗")
+                        )
+                      ),
+                    col
+                  );
                 })
               )
           );
         });
       }
 
-      const wrap = div().w_full().min_w(0).flex().flex_col().gap(6).child(table);
+      const table = div()
+        .id(`${keyId}-etbl-wrap`)
+        .w_full()
+        .min_w(0)
+        .rounded(RADIUS.lg)
+        .border_1()
+        .border_color(t.border)
+        .when(isWide, (el) => el.overflow_x_scrollbar())
+        .when(!isWide, (el) => el.overflow_hidden())
+        .child(inner);
+
+      const wrap = div().w_full().min_w(0).flex().flex_col().gap(8).child(table);
 
       if (interactive && !activeFormKey) {
         const formatTableChanges = () => {
@@ -380,47 +879,132 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           return lines.join("\n");
         };
 
-        let saveBtn = div()
-          .id(`${keyId}-et-save`)
+        const resetChanges = () => {
+          rows.forEach((row, rIdx) => {
+            const vals = Array.isArray(row?.values) ? row.values : [];
+            cols.forEach((col, cIdx) => {
+              const fieldKey = `cell:${rIdx}:${cIdx}`;
+              const initial = String(vals[cIdx] ?? "");
+              setFormField(ctrlKey, fieldKey, initial);
+              if (col?.type !== "select") {
+                const st = getTextState?.(ctrlKey, fieldKey, {
+                  kind: "input",
+                  placeholder: String(col?.header || ""),
+                  value: initial,
+                });
+                st?.set_value?.(initial);
+              }
+            });
+          });
+        };
+
+        let saveBtn = BaseButton.new(`${keyId}-et-save`)
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(5)
           .px(12)
           .py(6)
           .rounded(RADIUS.md)
           .bg(t.solid)
-          .border_1()
-          .border_color(t.solid)
+          [staged ? "border_2" : "border_1"]()
+          .border_color(staged ? t.accent : sent ? t.done : t.solid)
           .text_size(TYPE.sm)
           .font_medium()
           .text_color(t.solid_foreground)
+          .disabled(disabled)
+          .when(Boolean(staged || sent), (el) =>
+            el.child(div().text_color(staged ? t.accent : t.done).font_semibold().child("✓"))
+          )
           .child("Save changes");
 
         if (disabled) {
-          saveBtn = saveBtn.opacity(0.45);
+          saveBtn = saveBtn.opacity(0.45).cursor_not_allowed();
         } else {
           saveBtn = saveBtn
+            .map((el) => focusable(el, `${keyId}-et-save`))
             .cursor_pointer()
-            .hover((s) => s.opacity(0.9))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .hover((s) => s.opacity(0.88))
+            .active((s) => s.opacity(0.78))
+            .focus((s) => s.border_color(t.accent))
             .on_click(() => onAction?.(ctrlKey, `Save ${tableName}`, formatTableChanges()));
         }
 
-        wrap.child(div().flex().flex_row().items_center().gap(8).child(saveBtn));
+        const footerBar = div()
+          .w_full()
+          .flex()
+          .flex_row()
+          .items_center()
+          .justify_between()
+          .gap(8)
+          .when(changeCount > 0, (el) =>
+            el
+              .px(12)
+              .py(8)
+              .rounded(RADIUS.lg)
+              .bg(t.raised)
+              .border_1()
+              .border_color(t.border)
+              .shadow_sm()
+          )
+          .child(
+            changeCount > 0
+              ? div()
+                  .text_size(TYPE.sm)
+                  .text_color(t.foreground)
+                  .child(`${changeCount} ${changeCount === 1 ? "change" : "changes"}`)
+              : div()
+          )
+          .child(
+            div()
+              .flex()
+              .flex_row()
+              .items_center()
+              .gap(8)
+              .when(changeCount > 0 && !disabled, (el) =>
+                el.child(
+                  BaseButton.new(`${keyId}-et-cancel`)
+                    .px(10)
+                    .py(6)
+                    .rounded(RADIUS.md)
+                    .border_1()
+                    .border_color(t.border)
+                    .text_size(TYPE.sm)
+                    .font_medium()
+                    .text_color(t.foreground)
+                    .map((el) => focusable(el, `${keyId}-et-cancel`))
+                    .cursor_pointer()
+                    .hover((s) => s.bg(t.hover))
+                    .active((s) => s.bg(t.selected))
+                    .focus((s) => s.border_color(t.accent))
+                    .on_click(resetChanges)
+                    .child("Cancel")
+                )
+              )
+              .child(saveBtn)
+          );
 
-        if (staged) {
-          wrap.child(div().text_size(TYPE.xs).text_color(t.accent).child(`Staged:\n${staged.message}`));
-        } else if (sent) {
-          wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
-        }
+        wrap.child(footerBar);
       }
 
       return wrap;
     }
 
     case "Label": {
-      return div()
+      const isDisabled = Boolean(p.disabled);
+      const isRequired = Boolean(p.required);
+      let lbl = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(2)
         .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
         .font_medium()
-        .text_color(t.foreground)
-        .child(String(p.text ?? ""));
+        .text_color(isDisabled ? t.dim : t.foreground)
+        .when(isDisabled, (el) => el.cursor_not_allowed())
+        .child(selectablePlain(`${keyId}-lbl`, p.text ?? "", interactive && !compact, isDisabled ? t.dim : null))
+        .when(isRequired, (el) => el.child(div().text_color(t.foreground).child("*")));
+      return lbl;
     }
 
     case "Form": {
@@ -429,80 +1013,102 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const staged = page.staged?.get(ctrlKey) ?? null;
       const fields = Array.isArray(p.fields) ? p.fields : [];
 
+      const validateForm = () => {
+        const errors = {};
+        for (const f of fields) {
+          const inputNode = f?.props?.input;
+          if (!inputNode || inputNode.type !== "element") continue;
+          const rules = inputNode.props?.rules;
+          if (!rules) continue;
+          const { fieldName, value } = readControlFieldValue(inputNode, ctrlKey, ctx);
+          if (!fieldName) continue;
+          const err = validateFieldValue(value, rules);
+          if (err) errors[fieldName] = err;
+        }
+        setUiState(`formerr:${ctrlKey}`, errors);
+        return Object.keys(errors).length === 0;
+      };
+
       const box = div()
         .w_full()
         .min_w(0)
         .flex()
         .flex_col()
-        .gap(compact ? 4 : 12);
+        .gap(compact ? 6 : 16);
 
       for (const f of fields) {
         const el = renderNode(f, ctrlKey);
         if (el) box.child(el);
       }
 
+      // A form holding only questions isn't an answer of its own (each
+      // question stages itself), so its buttons have nothing to send.
+      const questionsOnly = Boolean(page.analysis?.controls) && !page.analysis.nodeToControlKey?.has(node);
       if (p.buttons) {
         const btnEl = renderFormButtons(p.buttons, `${keyId}-btns`, {
+          focusable,
           onFormSubmit,
+          validateForm,
           t,
           page,
           ctrlKey,
           sent,
           staged,
-          controlsDisabled,
+          controlsDisabled: controlsDisabled || questionsOnly,
           interactive,
           compact,
         });
         if (btnEl) box.child(btnEl);
       }
 
-      if (interactive && staged) {
-        box.child(
-          div()
-            .px(8)
-            .py(5)
-            .rounded(RADIUS.md)
-            .bg(canvasBg)
-            .border_1()
-            .border_color(t.accent)
-            .text_size(TYPE.xs)
-            .text_color(t.accent)
-            .child(`Staged:\n${staged.message}`)
-        );
-      } else if (interactive && sent) {
-        box.child(
-          div()
-            .px(8)
-            .py(5)
-            .rounded(RADIUS.md)
-            .bg(canvasBg)
-            .border_1()
-            .border_color(t.done)
-            .text_size(TYPE.xs)
-            .text_color(t.done)
-            .child(`Submitted:\n${sent.message}`)
-        );
-      }
       return box;
     }
 
     case "FormControl": {
-      const col = div().w_full().min_w(0).flex().flex_col().gap(compact ? 2 : 5);
+      const sel = interactive && !compact;
+      const inputObj = p.input?.type === "element" ? p.input : null;
+      const fieldName = inputObj?.props?.name ? String(inputObj.props.name) : null;
+      const isRequired = Boolean(inputObj?.props?.rules?.required);
+      const errMsg = activeFormKey && fieldName ? getFieldError(activeFormKey, fieldName) : null;
+
+      const col = div().w_full().min_w(0).flex().flex_col().gap(compact ? 3 : 8);
       if (p.label) {
         col.child(
           div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(2)
             .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
-            .font_semibold()
+            .font_medium()
             .text_color(t.foreground)
-            .child(String(p.label))
+            .child(selectablePlain(`${keyId}-fcl`, p.label, sel))
+            .when(isRequired, (el) => el.child(div().text_color(t.foreground).child("*")))
         );
       }
       if (p.input) {
         const inp = renderNode(p.input, activeFormKey);
         if (inp) col.child(inp);
       }
-      if (p.hint && !compact) {
-        col.child(div().text_size(TYPE.xs).text_color(t.muted).child(String(p.hint)));
+      if (errMsg && !compact) {
+        col.child(
+          div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(5)
+            .text_size(TYPE.xs)
+            .text_color(t.blocked)
+            .child(div().font_semibold().child("!"))
+            .child(selectablePlain(`${keyId}-fce`, errMsg, sel, t.blocked))
+        );
+      } else if (p.hint && !compact) {
+        col.child(
+          div()
+            .text_size(TYPE.xs)
+            .text_color(t.muted)
+            .child(selectablePlain(`${keyId}-fch`, p.hint, sel, t.muted))
+        );
       }
       return col;
     }
@@ -512,16 +1118,25 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const multi = p.type === "multiple";
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const disabled = controlsDisabled;
+      const disabled = controlsDisabled || Boolean(p.disabled);
 
       const fallback = multi
-        ? Array.isArray(p.defaultValue) ? p.defaultValue : []
+        ? Array.isArray(p.defaultValue)
+          ? p.defaultValue
+          : []
         : p.defaultValue ?? null;
       const current = getFormField(formKey, fieldName, fallback);
 
-      const list = div().w_full().min_w(0).flex().flex_col().gap(compact ? 4 : 6);
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]?.props ?? {};
+      const colsPerRow = compact
+        ? 1
+        : items.length <= 1
+        ? 1
+        : items.length === 2 || items.length === 4
+        ? 2
+        : 3;
+
+      const renderedCards = items.map((raw, i) => {
+        const item = raw?.props ?? {};
         const val = String(item.value ?? item.title ?? i);
         const selected = multi
           ? Array.isArray(current) && current.includes(val)
@@ -532,74 +1147,52 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             ? renderNode(item.topContent, activeFormKey)
             : null;
 
-        let card = div()
-          .id(`${keyId}-opt-${i}`)
-          .w_full()
+        let card = BaseButton.new(`${keyId}-opt-${i}`)
+          .flex_1()
           .min_w(0)
           .flex()
-          .flex_row()
+          .flex_col()
           .items_start()
-          .gap(8)
-          .p(compact ? 5 : 10)
-          .rounded(RADIUS.md)
-          .bg(selected ? t.accent + "18" : canvasBg)
+          .gap(compact ? 4 : 10)
+          .p(compact ? 6 : 12)
+          .rounded(RADIUS.lg)
+          .when(selected, (el) => el.bg(t.raised))
           .border_1()
           .border_color(selected ? t.accent : t.border)
+          .disabled(itemDisabled)
+          .when(Boolean(topEl), (el) => el.child(topEl))
           .child(
             div()
-              .w(14)
-              .h(14)
-              .mt(2)
-              .flex_none()
-              .flex()
-              .items_center()
-              .justify_center()
-              .rounded(multi ? RADIUS.sm : RADIUS.full)
-              .border_1()
-              .border_color(selected ? t.accent : t.muted)
-              .bg(selected ? t.accent : t.surface)
-              .when(selected, (el) =>
-                multi
-                  ? el
-                      .text_size(COMPACT_TYPE.xs)
-                      .font_semibold()
-                      .text_color(t.accent_foreground)
-                      .child("✓")
-                  : el.child(div().w(6).h(6).rounded(RADIUS.full).bg(t.accent_foreground))
-              )
-          )
-          .child(
-            div()
+              .w_full()
               .flex()
               .flex_col()
               .gap(2)
-              .flex_1()
-              .min_w(0)
-              .when(Boolean(topEl), (el) => el.child(topEl))
               .child(
                 div()
                   .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
                   .font_semibold()
-                  .text_color(t.foreground)
+                  .text_color(itemDisabled ? t.dim : t.foreground)
                   .child(String(item.title ?? val))
               )
               .when(Boolean(item.subtitle), (el) =>
                 el.child(
                   div()
                     .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
-                    .text_color(t.muted)
+                    .text_color(itemDisabled ? t.dim : t.muted)
                     .child(String(item.subtitle))
                 )
               )
           );
 
         if (itemDisabled) {
-          card = card.opacity(0.6);
+          card = card.opacity(0.5).cursor_not_allowed();
         } else {
           card = card
+            .map((el) => focusable(el, `${keyId}-opt-${i}`))
             .cursor_pointer()
-            .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .when(!selected, (el) => el.hover((s) => s.border_color(t.muted)))
+            .active((s) => s.bg(t.hover))
+            .focus((s) => s.border_color(t.accent))
             .on_click(() => {
               if (multi) {
                 const arr = Array.isArray(current) ? [...current] : [];
@@ -610,11 +1203,26 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               } else {
                 setFormField(formKey, fieldName, val);
               }
+              clearFieldError(formKey, fieldName);
             });
         }
-        list.child(card);
+        return card;
+      });
+
+      const grid = div().w_full().min_w(0).flex().flex_col().gap(compact ? 4 : 12);
+      for (let i = 0; i < renderedCards.length; i += colsPerRow) {
+        grid.child(
+          div()
+            .w_full()
+            .min_w(0)
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .gap(compact ? 4 : 12)
+            .children(renderedCards.slice(i, i + colsPerRow))
+        );
       }
-      return list;
+      return grid;
     }
 
     case "Chips": {
@@ -622,7 +1230,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const multi = p.type !== "single";
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const disabled = controlsDisabled;
+      const disabled = controlsDisabled || Boolean(p.disabled);
 
       const fallback = multi
         ? Array.isArray(p.defaultValue)
@@ -639,7 +1247,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .flex()
         .flex_row()
         .flex_wrap()
-        .gap(compact ? 4 : 6)
+        .gap(compact ? 4 : 8)
         .children(
           items.map((raw, i) => {
             const item = raw?.props ?? raw ?? {};
@@ -652,31 +1260,33 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             const spec = item.icon ? extractIconSpec(item.icon) : null;
             const glyph = spec && (spec.name || spec.category) ? iconGlyph(spec.name, spec.category) : null;
 
-            let chip = div()
-              .id(`${keyId}-chip-${i}`)
+            let chip = BaseButton.new(`${keyId}-chip-${i}`)
               .flex()
               .flex_row()
               .items_center()
-              .gap(5)
+              .gap(6)
               .px(compact ? 7 : 10)
               .py(compact ? 3 : 5)
-              .rounded(RADIUS.full)
-              .bg(selected ? t.accent + "22" : t.raised)
+              .rounded(RADIUS.md)
+              .when(selected, (el) => el.bg(t.accent + "1f"))
               .border_1()
               .border_color(selected ? t.accent : t.border)
               .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
               .font_medium()
-              .text_color(selected ? t.accent : t.foreground)
+              .text_color(itemDisabled ? t.dim : t.foreground)
+              .disabled(itemDisabled)
               .when(Boolean(glyph), (el) => el.child(div().text_size(TYPE.xs).child(glyph)))
               .child(lbl);
 
             if (itemDisabled) {
-              chip = chip.opacity(0.5);
+              chip = chip.opacity(0.55).cursor_not_allowed();
             } else {
               chip = chip
+                .map((el) => focusable(el, `${keyId}-chip-${i}`))
                 .cursor_pointer()
-                .hover((s) => (selected ? s.opacity(0.9) : s.bg(t.hover).border_color(t.accent)))
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .hover((s) => (selected ? s.opacity(0.9) : s.bg(t.hover).border_color(t.muted)))
+                .active((s) => s.bg(t.selected))
+                .focus((s) => s.border_color(t.accent))
                 .on_click(() => {
                   if (multi) {
                     const arr = Array.isArray(current) ? [...current] : [];
@@ -687,6 +1297,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                   } else {
                     setFormField(formKey, fieldName, selected ? "" : val);
                   }
+                  clearFieldError(formKey, fieldName);
                 });
             }
             return chip;
@@ -697,75 +1308,209 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
     case "Slider": {
       const fieldName = String(p.name ?? keyId);
       const formKey = activeFormKey || keyId;
-      const disabled = controlsDisabled;
+      const disabled = controlsDisabled || Boolean(p.disabled);
       const min = Number.isFinite(Number(p.min)) ? Number(p.min) : 0;
       const max = Number.isFinite(Number(p.max)) && Number(p.max) > min ? Number(p.max) : min + 100;
-      const step = Number(p.step) > 0 ? Number(p.step) : p.variant === "discrete" ? 1 : (max - min) / 10;
-      const rawDefault = Array.isArray(p.value)
-        ? p.value[0]
-        : Array.isArray(p.defaultValue)
-        ? p.defaultValue[0]
-        : typeof p.value === "number"
+      const step = Number(p.step) > 0 ? Number(p.step) : p.variant === "discrete" ? 1 : (max - min) / 100;
+      const rawInit = Array.isArray(p.value)
         ? p.value
-        : min;
-      const stored = getFormField(formKey, fieldName, [clampStep(Number(rawDefault) || min, min, max, step)]);
-      const curVal = clampStep(
-        Array.isArray(stored) ? Number(stored[0]) : Number(stored),
-        min,
-        max,
-        step
-      );
-      const pct = Math.min(100, Math.max(0, ((curVal - min) / Math.max(1e-6, max - min)) * 100));
+        : Array.isArray(p.defaultValue)
+        ? p.defaultValue
+        : typeof p.value === "number"
+        ? [p.value]
+        : [min];
+      const isRange = rawInit.length >= 2;
+      const defaultArr = isRange
+        ? [
+            clampStep(Number.isFinite(Number(rawInit[0])) ? Number(rawInit[0]) : min, min, max, step),
+            clampStep(Number.isFinite(Number(rawInit[1])) ? Number(rawInit[1]) : max, min, max, step),
+          ].sort((a, b) => a - b)
+        : [clampStep(Number.isFinite(Number(rawInit[0])) ? Number(rawInit[0]) : min, min, max, step)];
 
-      const tickCount = Math.min(10, Math.max(4, Math.round((max - min) / Math.max(1e-6, step))));
-      const ticks = [];
-      for (let i = 0; i <= tickCount; i++) {
-        const tv = clampStep(min + ((max - min) * i) / tickCount, min, max, step);
-        const filled = tv <= curVal + 1e-6;
-        let seg = div()
-          .id(`${keyId}-sl-t${i}`)
-          .flex_1()
-          .h(8)
-          .rounded(RADIUS.full)
-          .bg(filled ? t.accent : t.raised);
-        if (!disabled) {
-          seg = seg
-            .cursor_pointer()
-            .hover((s) => s.opacity(0.85))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click(() => setFormField(formKey, fieldName, [tv]));
+      const stored = getFormField(formKey, fieldName, defaultArr);
+      const vals = isRange
+        ? [
+            clampStep(Array.isArray(stored) ? Number(stored[0]) : defaultArr[0], min, max, step),
+            clampStep(Array.isArray(stored) ? Number(stored[1]) : defaultArr[1], min, max, step),
+          ].sort((a, b) => a - b)
+        : [clampStep(Array.isArray(stored) ? Number(stored[0]) : Number(stored), min, max, step)];
+
+      const widthKey = `sliderw:${keyId}`;
+      const dragKey = `sliderdrag:${keyId}`;
+      const trackW = Math.max(80, Number(getUiState(widthKey, 280)) || 280);
+      const dragThumbIdx = getUiState(dragKey, -1);
+
+      const ratioOf = (v) => Math.min(1, Math.max(0, (v - min) / Math.max(1e-6, max - min)));
+      const valFromX = (localX, w) => {
+        const usable = Math.max(1, w - 20);
+        const r = Math.min(1, Math.max(0, (localX - 10) / usable));
+        return clampStep(min + r * (max - min), min, max, step);
+      };
+
+      const updateThumb = (thumbIdx, nextVal) => {
+        if (isRange) {
+          const next = [...vals];
+          next[thumbIdx] = clampStep(nextVal, min, max, step);
+          if (thumbIdx === 0 && next[0] > next[1]) next[0] = next[1];
+          if (thumbIdx === 1 && next[1] < next[0]) next[1] = next[0];
+          setFormField(formKey, fieldName, next);
+        } else {
+          setFormField(formKey, fieldName, [clampStep(nextVal, min, max, step)]);
         }
-        ticks.push(seg);
+        clearFieldError(formKey, fieldName);
+      };
+
+      const startRatio = isRange ? ratioOf(vals[0]) : 0;
+      const endRatio = isRange ? ratioOf(vals[1]) : ratioOf(vals[0]);
+      const usableW = Math.max(0, trackW - 20);
+      const fillLeft = Math.round(startRatio * usableW);
+      const fillWidth = Math.max(0, Math.round((endRatio - startRatio) * usableW) + (endRatio > startRatio ? 10 : 0));
+
+      const dotNodes = [];
+      if (p.variant === "discrete") {
+        const totalSteps = Math.round((max - min) / Math.max(1e-6, step));
+        if (totalSteps > 0 && totalSteps <= 20) {
+          for (let i = 0; i <= totalSteps; i++) {
+            const r = i / totalSteps;
+            const activeDot = r >= startRatio - 1e-6 && r <= endRatio + 1e-6;
+            dotNodes.push(
+              div()
+                .absolute()
+                .left(Math.round(10 + r * usableW - 2))
+                .top(8)
+                .w(4)
+                .h(4)
+                .rounded(RADIUS.full)
+                .bg(activeDot ? t.accent_foreground : t.dim)
+            );
+          }
+        }
       }
 
-      const makeStepBtn = (btnId, lbl, delta) => {
-        let btn = div()
-          .id(btnId)
-          .w(24)
-          .h(24)
-          .flex_none()
+      const makeThumb = (thumbIdx, val) => {
+        const leftPx = Math.round(ratioOf(val) * usableW);
+        let thumb = BaseButton.new(`${keyId}-sl-thumb-${thumbIdx}`)
+          .absolute()
+          .left(leftPx)
+          .top(0)
+          .w(20)
+          .h(20)
           .rounded(RADIUS.sm)
-          .bg(t.raised)
+          .bg(t.surface)
           .border_1()
-          .border_color(t.border)
+          .border_color(dragThumbIdx === thumbIdx ? t.accent : t.border)
+          .shadow_sm()
           .flex()
           .items_center()
           .justify_center()
-          .text_size(TYPE.sm)
-          .font_semibold()
-          .text_color(t.foreground)
-          .child(lbl);
+          .disabled(disabled)
+          .child(div().w(6).h(6).rounded(2).bg(t.accent));
+
         if (disabled) {
-          btn = btn.opacity(0.5);
+          thumb = thumb.cursor_not_allowed();
         } else {
-          btn = btn
-            .cursor_pointer()
+          thumb = thumb
+            .map((el) => focusable(el, `${keyId}-sl-thumb-${thumbIdx}`, true))
+            .tooltip(String(val))
+            .cursor_grab()
             .hover((s) => s.bg(t.hover).border_color(t.accent))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click(() => setFormField(formKey, fieldName, [clampStep(curVal + delta, min, max, step)]));
+            .active((s) => s.cursor_grabbing().border_color(t.accent))
+            .focus((s) => s.border_color(t.accent))
+            .on_key_down((e, cx) => {
+              const k = e.key;
+              if (k === "right" || k === "up") {
+                updateThumb(thumbIdx, val + step);
+                cx.stop_propagation();
+              } else if (k === "left" || k === "down") {
+                updateThumb(thumbIdx, val - step);
+                cx.stop_propagation();
+              } else if (k === "home") {
+                updateThumb(thumbIdx, min);
+                cx.stop_propagation();
+              } else if (k === "end") {
+                updateThumb(thumbIdx, max);
+                cx.stop_propagation();
+              } else if (k === "pageup") {
+                updateThumb(thumbIdx, val + step * 10);
+                cx.stop_propagation();
+              } else if (k === "pagedown") {
+                updateThumb(thumbIdx, val - step * 10);
+                cx.stop_propagation();
+              }
+            });
         }
-        return btn;
+        return thumb;
       };
+
+      let trackArea = div()
+        .id(`${keyId}-sl-track`)
+        .relative()
+        .w_full()
+        .h(20)
+        .flex()
+        .items_center()
+        .on_size_change((size) => {
+          if (size?.width && Math.abs(size.width - trackW) > 1) {
+            setUiState(widthKey, Math.round(size.width));
+          }
+        })
+        .child(
+          div()
+            .w_full()
+            .h(10)
+            .rounded(RADIUS.sm)
+            .bg(t.raised)
+            .overflow_hidden()
+            .relative()
+            .when(fillWidth > 0, (el) =>
+              el.child(
+                div()
+                  .absolute()
+                  .left(fillLeft)
+                  .top(0)
+                  .h(10)
+                  .w(fillWidth)
+                  .rounded(RADIUS.sm)
+                  .bg(t.accent)
+              )
+            )
+        )
+        .children(dotNodes)
+        .child(makeThumb(0, vals[0]))
+        .when(isRange, (el) => el.child(makeThumb(1, vals[1])));
+
+      if (disabled) {
+        trackArea = trackArea.opacity(0.5).cursor_not_allowed();
+      } else {
+        trackArea = trackArea
+          .cursor_pointer()
+          .on_mouse_down("left", (e, cx) => {
+            cx.stop_propagation();
+            const w = e.bounds?.width || trackW;
+            const lx = e.local_position?.x ?? 0;
+            const targetVal = valFromX(lx, w);
+            const idx = isRange
+              ? Math.abs(targetVal - vals[0]) <= Math.abs(targetVal - vals[1])
+                ? 0
+                : 1
+              : 0;
+            setUiState(dragKey, idx);
+            updateThumb(idx, targetVal);
+          })
+          .when(dragThumbIdx >= 0, (el) =>
+            el
+              .on_window_mouse_move((e) => {
+                const w = e.bounds?.width || trackW;
+                const lx = e.local_position?.x ?? 0;
+                updateThumb(dragThumbIdx, valFromX(lx, w));
+              })
+              .on_window_mouse_up("left", () => {
+                setUiState(dragKey, -1);
+              })
+          );
+      }
+
+      const valueLabel = isRange ? `${vals[0]} – ${vals[1]}` : String(vals[0]);
 
       return div()
         .w_full()
@@ -773,11 +1518,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .flex()
         .flex_col()
         .gap(6)
-        .p(compact ? 6 : 10)
-        .rounded(RADIUS.md)
-        .bg(canvasBg)
-        .border_1()
-        .border_color(t.border)
         .child(
           div()
             .flex()
@@ -787,49 +1527,46 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .gap(8)
             .child(
               div()
-                .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                .text_color(t.muted)
-                .child(p.label ? String(p.label) : `${min} – ${max}`)
+                .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
+                .text_color(disabled ? t.dim : t.foreground)
+                .child(p.label ? selectablePlain(`${keyId}-sl-lbl`, p.label, interactive && !compact) : "")
             )
             .child(
               div()
-                .px(6)
+                .px(8)
                 .py(2)
-                .rounded(RADIUS.sm)
-                .bg(t.raised)
-                .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                .font_semibold()
-                .text_color(t.accent)
-                .child(`${curVal} (${pct.toFixed(0)}%)`)
+                .rounded(RADIUS.md)
+                .bg(canvasBg)
+                .border_1()
+                .border_color(t.border)
+                .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
+                .font_medium()
+                .text_color(disabled ? t.dim : t.foreground)
+                .child(selectablePlain(`${keyId}-sl-val`, valueLabel, interactive && !compact))
             )
         )
-        .child(
-          div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(6)
-            .child(makeStepBtn(`${keyId}-sl-dec`, "−", -step))
-            .child(
-              div()
-                .flex_1()
-                .min_w(0)
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(3)
-                .children(ticks)
-            )
-            .child(makeStepBtn(`${keyId}-sl-inc`, "+", step))
+        .child(trackArea)
+        .when(!compact, (el) =>
+          el.child(
+            div()
+              .w_full()
+              .flex()
+              .flex_row()
+              .justify_between()
+              .text_size(TYPE.xs)
+              .text_color(t.muted)
+              .child(String(min))
+              .child(String(max))
+          )
         );
     }
 
     case "DatePicker": {
       const fieldName = String(p.name ?? keyId);
       const formKey = activeFormKey || keyId;
-      const disabled = controlsDisabled;
+      const disabled = controlsDisabled || Boolean(p.disabled);
       const isRange = p.mode === "range";
+      const hasError = Boolean(getFieldError(formKey, fieldName) || p.hasError);
       const initVal =
         typeof p.value === "string"
           ? p.value
@@ -846,123 +1583,326 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           .rounded(RADIUS.md)
           .bg(canvasBg)
           .border_1()
-          .border_color(inputBorder)
+          .border_color(hasError ? t.blocked : inputBorder)
           .text_size(COMPACT_TYPE.xs)
           .text_color(current ? t.foreground : t.dim)
-          .child(current || (isRange ? "YYYY-MM-DD to YYYY-MM-DD" : "YYYY-MM-DD"));
+          .child(current || (isRange ? "Select date range" : "Select a date"));
       }
 
-      const placeholder = isRange ? "YYYY-MM-DD to YYYY-MM-DD" : "YYYY-MM-DD";
-      const state = getTextState?.(formKey, fieldName, {
-        kind: "input",
-        placeholder,
-        value: current,
-      });
+      const openKey = `dpopen:${formKey}:${fieldName}`;
+      const viewKey = `dpview:${formKey}:${fieldName}`;
+      const isOpen = !disabled && Boolean(getUiState(openKey, false));
+      const todayIso = formatIsoDate(0);
+      const todayParsed = parseIsoDate(todayIso);
 
-      const presets = isRange
-        ? [
-            { lbl: "Today–+1d", val: `${formatIsoDate(0)} to ${formatIsoDate(1)}` },
-            { lbl: "Next 7d", val: `${formatIsoDate(0)} to ${formatIsoDate(7)}` },
-          ]
-        : [
-            { lbl: "Today", val: formatIsoDate(0) },
-            { lbl: "+1d", val: formatIsoDate(1) },
-            { lbl: "+7d", val: formatIsoDate(7) },
-          ];
+      const parsedRange = isRange ? parseDateRange(current) : { from: parseIsoDate(current)?.iso ?? null, to: null };
+      const anchorDate = parseIsoDate(parsedRange.from) || todayParsed;
+      const viewYM = getUiState(viewKey, { year: anchorDate.year, month: anchorDate.month });
+      const viewYear = viewYM?.year ?? anchorDate.year;
+      const viewMonth = viewYM?.month ?? anchorDate.month;
 
-      return div()
+      const stepMonth = (delta) => {
+        const d = new Date(viewYear, viewMonth - 1 + delta, 1);
+        setUiState(viewKey, { year: d.getFullYear(), month: d.getMonth() + 1 });
+      };
+
+      const placeholder = isRange ? "Select date range" : "Select a date";
+      let trigger = BaseButton.new(`${keyId}-dp-trig`)
         .w_full()
         .min_w(0)
         .flex()
-        .flex_col()
-        .gap(6)
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(8)
+        .px(11)
+        .py(7)
+        .rounded(RADIUS.md)
+        .bg(canvasBg)
+        .border_1()
+        .border_color(hasError ? t.blocked : isOpen ? t.accent : inputBorder)
+        .disabled(disabled)
         .child(
           div()
-            .w_full()
-            .min_w(0)
             .flex()
             .flex_row()
             .items_center()
             .gap(8)
-            .px(10)
-            .py(6)
-            .rounded(RADIUS.md)
-            .bg(canvasBg)
-            .border_1()
-            .border_color(inputBorder)
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .min_w(0)
+            .flex_1()
             .child(div().text_size(TYPE.sm).text_color(t.muted).child("▦"))
             .child(
               div()
-                .flex_1()
-                .min_w(0)
-                .child(
-                  state
-                    ? Input.new(state).text_size(TYPE.sm).text_color(t.foreground)
-                    : div().text_size(TYPE.sm).text_color(t.muted).child(current || placeholder)
-                )
+                .text_size(TYPE.sm)
+                .text_color(current ? t.foreground : t.dim)
+                .truncate()
+                .child(current || placeholder)
             )
-            .when(Boolean(current), (el) =>
-              el.child(
+        )
+        .child(div().text_size(TYPE.xs).text_color(t.muted).child(isOpen ? "▴" : "▾"));
+
+      if (disabled) {
+        trigger = trigger.opacity(0.55).cursor_not_allowed();
+      } else {
+        trigger = trigger
+          .map((el) =>
+            focusable(el, `${keyId}-dp-trig`, {
+              onMouseDown: () => noteTriggerMouseDown(openKey, isOpen),
+            })
+          )
+          .cursor_pointer()
+          .hover((s) => s.bg(t.hover).border_color(hasError ? t.blocked : t.muted))
+          .focus((s) => s.border_color(hasError ? t.blocked : t.accent))
+          .on_click(() => {
+            if (suppressNextTriggerClick.delete(openKey)) return;
+            setUiState(openKey, !isOpen);
+          })
+          .on_key_down((e, cx) => {
+            if (e.key === "escape" && isOpen) {
+              setUiState(openKey, false);
+              cx.stop_propagation();
+            }
+          });
+      }
+
+      const weeks = isOpen ? buildCalendarWeeks(viewYear, viewMonth) : [];
+      const selectDay = (iso) => {
+        if (!isRange) {
+          setFormField(formKey, fieldName, iso);
+          clearFieldError(formKey, fieldName);
+          setUiState(openKey, false);
+          return;
+        }
+        if (!parsedRange.from || (parsedRange.from && parsedRange.to)) {
+          setFormField(formKey, fieldName, iso);
+          clearFieldError(formKey, fieldName);
+        } else {
+          const [a, b] = iso < parsedRange.from ? [iso, parsedRange.from] : [parsedRange.from, iso];
+          setFormField(formKey, fieldName, `${a} to ${b}`);
+          clearFieldError(formKey, fieldName);
+          setUiState(openKey, false);
+        }
+      };
+
+      const calendarPopover = div()
+        .w(260)
+        .p(10)
+        .rounded(RADIUS.lg)
+        .bg(popoverBg)
+        .border_1()
+        .border_color(t.border)
+        .shadow_md()
+        .flex()
+        .flex_col()
+        .gap(8)
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_mouse_down_out(() => setUiState(openKey, false))
+        .child(
+          div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .child(
+              BaseButton.new(`${keyId}-dp-prev`)
+                .w(26)
+                .h(26)
+                .rounded(RADIUS.sm)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(TYPE.sm)
+                .text_color(t.foreground)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_click(() => stepMonth(-1))
+                .child("‹")
+            )
+            .child(
+              div()
+                .text_size(TYPE.sm)
+                .font_semibold()
+                .text_color(t.foreground)
+                .child(`${MONTH_NAMES[viewMonth - 1]} ${viewYear}`)
+            )
+            .child(
+              BaseButton.new(`${keyId}-dp-next`)
+                .w(26)
+                .h(26)
+                .rounded(RADIUS.sm)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(TYPE.sm)
+                .text_color(t.foreground)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_click(() => stepMonth(1))
+                .child("›")
+            )
+        )
+        .child(
+          div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .justify_between()
+            .children(
+              WEEKDAYS.map((wd) =>
                 div()
+                  .w(32)
+                  .h(22)
+                  .flex()
+                  .items_center()
+                  .justify_center()
                   .text_size(TYPE.xs)
-                  .text_color(t.accent)
-                  .whitespace_nowrap()
-                  .child(current)
+                  .text_color(t.muted)
+                  .child(wd)
               )
             )
         )
-        .when(!disabled, (el) =>
-          el.child(
-            div()
-              .flex()
-              .flex_row()
-              .flex_wrap()
-              .gap(5)
-              .children(
-                presets.map((pr, pi) =>
-                  div()
-                    .id(`${keyId}-dp-p${pi}`)
-                    .px(8)
-                    .py(3)
-                    .rounded(RADIUS.sm)
-                    .bg(current === pr.val ? t.accent + "22" : t.raised)
-                    .border_1()
-                    .border_color(current === pr.val ? t.accent : t.border)
-                    .text_size(TYPE.xs)
-                    .text_color(current === pr.val ? t.accent : t.muted)
-                    .cursor_pointer()
-                    .hover((s) => s.bg(t.hover).text_color(t.foreground))
-                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                    .on_click(() => {
-                      state?.set_value?.(pr.val);
-                      setFormField(formKey, fieldName, pr.val);
+        .child(
+          div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(2)
+            .children(
+              weeks.map((week, wi) =>
+                div()
+                  .w_full()
+                  .flex()
+                  .flex_row()
+                  .justify_between()
+                  .children(
+                    week.map((cell, di) => {
+                      const isToday = cell.iso === todayIso;
+                      const isStart = parsedRange.from === cell.iso;
+                      const isEnd = parsedRange.to === cell.iso;
+                      const isEndpoint = isStart || isEnd;
+                      const isInRange = Boolean(
+                        isRange &&
+                          parsedRange.from &&
+                          parsedRange.to &&
+                          cell.iso > parsedRange.from &&
+                          cell.iso < parsedRange.to
+                      );
+
+                      return BaseButton.new(`${keyId}-dp-d-${wi}-${di}`)
+                        .w(32)
+                        .h(28)
+                        .rounded(RADIUS.sm)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(TYPE.xs)
+                        .when(isEndpoint, (el) =>
+                          el.bg(t.accent).text_color(t.accent_foreground).font_semibold()
+                        )
+                        .when(!isEndpoint && isInRange, (el) =>
+                          el.bg(t.accent + "22").text_color(t.foreground)
+                        )
+                        .when(!isEndpoint && !isInRange, (el) =>
+                          el.text_color(cell.inMonth ? t.foreground : t.dim)
+                        )
+                        .when(isToday && !isEndpoint, (el) =>
+                          el.border_1().border_color(t.accent)
+                        )
+                        .cursor_pointer()
+                        .hover((s) => (isEndpoint ? s.opacity(0.9) : s.bg(t.hover)))
+                        .on_click(() => selectDay(cell.iso))
+                        .child(String(cell.day));
                     })
-                    .child(pr.lbl)
-                )
+                  )
               )
-          )
+            )
+        )
+        .child(
+          div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .pt(4)
+            .border_t_1()
+            .border_color(t.border)
+            .child(
+              BaseButton.new(`${keyId}-dp-today`)
+                .px(8)
+                .py(3)
+                .rounded(RADIUS.sm)
+                .text_size(TYPE.xs)
+                .text_color(t.accent)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_click(() => {
+                  setUiState(viewKey, { year: todayParsed.year, month: todayParsed.month });
+                  if (!isRange) {
+                    setFormField(formKey, fieldName, todayIso);
+                    clearFieldError(formKey, fieldName);
+                    setUiState(openKey, false);
+                  }
+                })
+                .child("Today")
+            )
+            .when(Boolean(current), (el) =>
+              el.child(
+                BaseButton.new(`${keyId}-dp-clear`)
+                  .px(8)
+                  .py(3)
+                  .rounded(RADIUS.sm)
+                  .text_size(TYPE.xs)
+                  .text_color(t.muted)
+                  .cursor_pointer()
+                  .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                  .on_click(() => {
+                    setFormField(formKey, fieldName, "");
+                    setUiState(openKey, false);
+                  })
+                  .child("Clear")
+              )
+            )
+        );
+
+      return div()
+        .w_full()
+        .min_w(0)
+        .child(
+          Popup.new(`${keyId}-dp-pop`, trigger)
+            .anchor("top_left")
+            .when(isOpen, (el) => el.content(calendarPopover))
         );
     }
 
     case "RadioGroup": {
       const fieldName = String(p.name ?? keyId);
       const items = Array.isArray(p.items) ? p.items : [];
-      const formKey = activeFormKey || keyId;
-      const disabled = controlsDisabled;
-      const current = getFormField(formKey, fieldName, p.value ?? p.defaultValue ?? null);
+      // On a live page each RadioGroup is a question of its own: it shows only
+      // the pick staged in the composer, never the agent's default, so what
+      // looks chosen is what will be sent.
+      const questionKey = page?.analysis?.nodeToControlKey?.get(node) ?? null;
+      const formKey = questionKey || activeFormKey || keyId;
+      const disabled = controlsDisabled || Boolean(p.disabled);
+      const current = getFormField(formKey, fieldName, questionKey ? null : (p.value ?? p.defaultValue ?? null));
       return renderChoiceRows(items, {
+        focusable,
+        getFocusHandle: ctx.getFocusHandle,
         keyPrefix: `${keyId}-rad`,
+        kind: "radio",
+        variant: p.variant ?? "clear",
         t,
         canvasBg,
         disabled,
+        compact,
         getItemKey: (item, i) => String(item.value ?? item.label ?? i),
         isSelected: (val) => current === val,
         renderIndicator: (selected) =>
           div()
-            .w(14)
-            .h(14)
-            .mt(2)
+            .w(16)
+            .h(16)
+            .mt(1)
             .flex_none()
             .flex()
             .items_center()
@@ -974,7 +1914,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .when(selected, (el) =>
               el.child(div().w(6).h(6).rounded(RADIUS.full).bg(t.accent_foreground))
             ),
-        onSelect: (val) => setFormField(formKey, fieldName, val),
+        onSelect: (val) => {
+          setFormField(formKey, fieldName, val);
+          clearFieldError(formKey, fieldName);
+        },
       });
     }
 
@@ -982,20 +1925,25 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const fieldName = String(p.name ?? keyId);
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const disabled = controlsDisabled;
+      const disabled = controlsDisabled || Boolean(p.disabled);
       const current = getFormField(formKey, fieldName, p.value ?? defaultCheckedMap(items));
       return renderChoiceRows(items, {
+        focusable,
+        getFocusHandle: ctx.getFocusHandle,
         keyPrefix: `${keyId}-chk`,
+        kind: "checkbox",
+        variant: p.variant ?? "clear",
         t,
         canvasBg,
         disabled,
+        compact,
         getItemKey: (item, i) => String(item.name ?? item.label ?? i),
         isSelected: (itemName) => Boolean(current && current[itemName]),
         renderIndicator: (checked) =>
           div()
-            .w(14)
-            .h(14)
-            .mt(2)
+            .w(16)
+            .h(16)
+            .mt(1)
             .flex_none()
             .flex()
             .items_center()
@@ -1011,8 +1959,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                 .text_color(t.accent_foreground)
                 .child("✓")
             ),
-        onSelect: (itemName, checked) =>
-          setFormField(formKey, fieldName, { ...(current || {}), [itemName]: !checked }),
+        onSelect: (itemName, checked) => {
+          setFormField(formKey, fieldName, { ...(current || {}), [itemName]: !checked });
+          clearFieldError(formKey, fieldName);
+        },
       });
     }
 
@@ -1020,23 +1970,26 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const fieldName = String(p.name ?? keyId);
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const disabled = controlsDisabled;
+      const disabled = controlsDisabled || Boolean(p.disabled);
       const current = getFormField(formKey, fieldName, p.value ?? defaultCheckedMap(items));
       return renderChoiceRows(items, {
+        focusable,
+        getFocusHandle: ctx.getFocusHandle,
         keyPrefix: `${keyId}-sw`,
+        kind: "switch",
+        variant: p.variant ?? "clear",
         t,
         canvasBg,
         disabled,
-        align: "center",
-        trailingIndicator: true,
-        accentRow: false,
-        descSize: TYPE.xs,
+        compact,
+        descSize: TYPE.sm,
         getItemKey: (item, i) => String(item.name ?? item.label ?? i),
         isSelected: (itemName) => Boolean(current && current[itemName]),
         renderIndicator: (on) =>
           div()
-            .w(30)
+            .w(28)
             .h(16)
+            .mt(1)
             .flex_none()
             .rounded(RADIUS.full)
             .bg(on ? t.accent : t.raised)
@@ -1046,9 +1999,18 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .items_center()
             .px(2)
             [on ? "justify_end" : "justify_start"]()
-            .child(div().w(10).h(10).rounded(RADIUS.full).bg(on ? t.accent_foreground : t.muted)),
-        onSelect: (itemName, on) =>
-          setFormField(formKey, fieldName, { ...(current || {}), [itemName]: !on }),
+            .child(
+              div()
+                .w(10)
+                .h(10)
+                .rounded(RADIUS.full)
+                .bg(on ? t.accent_foreground : t.surface)
+                .shadow_sm()
+            ),
+        onSelect: (itemName, on) => {
+          setFormField(formKey, fieldName, { ...(current || {}), [itemName]: !on });
+          clearFieldError(formKey, fieldName);
+        },
       });
     }
 
@@ -1056,83 +2018,158 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const fieldName = String(p.name ?? keyId);
       const items = Array.isArray(p.items) ? p.items : [];
       const formKey = activeFormKey || keyId;
-      const disabled = controlsDisabled;
+      const disabled = controlsDisabled || Boolean(p.disabled);
+      const size = p.size ?? "medium";
+      const hasError = Boolean(getFieldError(formKey, fieldName) || p.hasError);
       const current = getFormField(formKey, fieldName, p.value ?? null);
-      const selectedItem = items.find((it) => String(it?.props?.value) === String(current));
+      const selectedIdx = items.findIndex((it) => String(it?.props?.value) === String(current));
+      const selectedItem = selectedIdx >= 0 ? items[selectedIdx] : null;
       const displayLabel = selectedItem
         ? String(selectedItem.props.label ?? selectedItem.props.value)
         : String(p.placeholder ?? "Select an option…");
       const openKey = `select:${formKey}:${fieldName}`;
-      const isOpen = interactive && !disabled && getUiState(openKey, false);
+      const hlKey = `selecthl:${formKey}:${fieldName}`;
+      const isOpen = interactive && !disabled && Boolean(getUiState(openKey, false));
+      const hlIdx = Number(getUiState(hlKey, selectedIdx >= 0 ? selectedIdx : 0));
 
-      let trigger = div()
-        .id(`${keyId}-sel-trig`)
+      const padX = size === "small" ? 8 : size === "large" ? 12 : 11;
+      const padY = size === "small" ? 5 : size === "large" ? 9 : 7;
+      const radius = size === "small" ? 5 : size === "large" ? RADIUS.lg : RADIUS.md;
+      const fontSize = size === "small" ? TYPE.xs : TYPE.md;
+
+      const selectIdx = (idx) => {
+        if (idx < 0 || idx >= items.length) return;
+        const val = String(items[idx]?.props?.value ?? idx);
+        setFormField(formKey, fieldName, val);
+        clearFieldError(formKey, fieldName);
+        setUiState(openKey, false);
+      };
+
+      let trigger = BaseButton.new(`${keyId}-sel-trig`)
         .w_full()
         .flex()
         .flex_row()
         .items_center()
         .justify_between()
-        .px(10)
-        .py(7)
-        .rounded(RADIUS.md)
-        .bg(canvasBg)
+        .gap(8)
+        .px(padX)
+        .py(padY)
+        .rounded(radius)
+        .bg(isOpen ? t.hover : canvasBg)
         .border_1()
-        .border_color(isOpen ? t.accent : inputBorder)
+        .border_color(hasError ? t.blocked : isOpen ? t.accent : inputBorder)
+        .disabled(disabled)
         .child(
           div()
-            .text_size(TYPE.md)
+            .text_size(fontSize)
             .text_color(selectedItem ? t.foreground : t.dim)
+            .truncate()
             .child(displayLabel)
         )
         .child(div().text_size(TYPE.xs).text_color(t.muted).child(isOpen ? "▴" : "▾"));
 
       if (disabled) {
-        trigger = trigger.opacity(0.6);
+        trigger = trigger.opacity(0.6).cursor_not_allowed();
       } else {
         trigger = trigger
+          .map((el) =>
+            focusable(el, `${keyId}-sel-trig`, {
+              onMouseDown: () => noteTriggerMouseDown(openKey, isOpen),
+            })
+          )
           .cursor_pointer()
-          .hover((s) => s.bg(t.hover))
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click(() => setUiState(openKey, !isOpen));
+          .hover((s) => s.bg(t.hover).border_color(hasError ? t.blocked : t.muted))
+          .focus((s) => s.border_color(hasError ? t.blocked : t.accent))
+          .on_click(() => {
+            if (suppressNextTriggerClick.delete(openKey)) return;
+            if (isOpen) {
+              // Enter / Space on BaseButton activates on_click while the menu
+              // is open: commit the highlighted option and close.
+              selectIdx(hlIdx);
+              return;
+            }
+            setUiState(hlKey, selectedIdx >= 0 ? selectedIdx : 0);
+            setUiState(openKey, true);
+          })
+          .on_key_down((e, cx) => {
+            const k = e.key;
+            if (k === "escape" && isOpen) {
+              setUiState(openKey, false);
+              cx.stop_propagation();
+            } else if (k === "down") {
+              if (!isOpen) {
+                setUiState(openKey, true);
+                setUiState(hlKey, selectedIdx >= 0 ? selectedIdx : 0);
+              } else if (items.length > 0) {
+                setUiState(hlKey, (hlIdx + 1) % items.length);
+              }
+              cx.stop_propagation();
+            } else if (k === "up") {
+              if (!isOpen) {
+                setUiState(openKey, true);
+                setUiState(hlKey, selectedIdx >= 0 ? selectedIdx : Math.max(0, items.length - 1));
+              } else if (items.length > 0) {
+                setUiState(hlKey, (hlIdx - 1 + items.length) % items.length);
+              }
+              cx.stop_propagation();
+            } else if (k === "home" && isOpen && items.length > 0) {
+              setUiState(hlKey, 0);
+              cx.stop_propagation();
+            } else if (k === "end" && isOpen && items.length > 0) {
+              setUiState(hlKey, items.length - 1);
+              cx.stop_propagation();
+            }
+          });
       }
 
-      const box = div().w_full().min_w(0).flex().flex_col().gap(4).child(trigger);
-      if (isOpen) {
-        box.child(
-          div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .rounded(RADIUS.md)
-            .bg(popoverBg)
-            .border_1()
-            .border_color(t.border)
-            .overflow_hidden()
-            .children(
-              items.map((it, idx) => {
-                const val = String(it?.props?.value ?? idx);
-                const lbl = String(it?.props?.label ?? val);
-                const isSel = String(current) === val;
-                return div()
-                  .id(`${keyId}-sel-opt-${idx}`)
-                  .px(10)
-                  .py(6)
-                  .bg(isSel ? t.selected : popoverBg)
-                  .hover((s) => s.bg(t.hover))
-                  .text_size(TYPE.sm)
-                  .text_color(isSel ? t.accent : t.foreground)
-                  .cursor_pointer()
-                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                  .on_click(() => {
-                    setFormField(formKey, fieldName, val);
-                    setUiState(openKey, false);
-                  })
-                  .child(lbl);
-              })
-            )
+      const menuEl = div()
+        .min_w(220)
+        .max_h(300)
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .py(4)
+        .rounded(RADIUS.lg)
+        .bg(popoverBg)
+        .border_1()
+        .border_color(t.border)
+        .shadow_md()
+        .on_mouse_down_out(() => setUiState(openKey, false))
+        .children(
+          items.map((it, idx) => {
+            const val = String(it?.props?.value ?? idx);
+            const lbl = String(it?.props?.label ?? val);
+            const isSel = String(current) === val;
+            const isHl = idx === hlIdx;
+            return div()
+              .id(`${keyId}-sel-opt-${idx}`)
+              .flex()
+              .flex_row()
+              .items_center()
+              .justify_between()
+              .gap(8)
+              .px(10)
+              .py(6)
+              .bg(isSel ? t.selected : isHl ? t.hover : popoverBg)
+              .hover((s) => s.bg(t.hover))
+              .text_size(size === "small" ? TYPE.xs : TYPE.sm)
+              .text_color(t.foreground)
+              .cursor_pointer()
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .on_click(() => selectIdx(idx))
+              .child(lbl)
+              .when(isSel, (el) => el.child(div().text_size(TYPE.xs).text_color(t.accent).child("✓")));
+          })
         );
-      }
-      return box;
+
+      return div()
+        .w_full()
+        .min_w(0)
+        .child(
+          Popup.new(`${keyId}-sel-pop`, trigger)
+            .anchor("top_left")
+            .when(isOpen, (el) => el.content(menuEl))
+        );
     }
 
     case "Input":
@@ -1140,19 +2177,34 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const isArea = node.typeName === "TextArea";
       const fieldName = String(p.name ?? keyId);
       const formKey = activeFormKey || keyId;
-      if (!interactive) {
+      const disabled = controlsDisabled || Boolean(p.disabled);
+      const hasError = Boolean(getFieldError(formKey, fieldName) || p.hasError);
+      const size = p.size ?? "medium";
+      const padX = isArea ? 12 : size === "small" ? 8 : size === "large" ? 12 : 11;
+      const padY = isArea ? 8 : size === "small" ? 4 : size === "large" ? 8 : 6;
+      const radius = isArea
+        ? RADIUS.lg
+        : size === "small"
+        ? 5
+        : size === "large"
+        ? RADIUS.lg
+        : RADIUS.md;
+
+      if (!interactive || disabled) {
         return div()
           .w_full()
-          .px(8)
-          .py(4)
-          .rounded(RADIUS.md)
-          .bg(canvasBg)
+          .px(compact ? 8 : padX)
+          .py(compact ? 4 : padY)
+          .rounded(radius)
+          .bg(disabled && interactive ? t.raised : canvasBg)
           .border_1()
-          .border_color(inputBorder)
-          .text_size(COMPACT_TYPE.xs)
+          .border_color(hasError ? t.blocked : inputBorder)
+          .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
           .text_color(t.dim)
-          .child(String(p.placeholder ?? ""));
+          .when(disabled && interactive, (el) => el.opacity(0.65).cursor_not_allowed())
+          .child(String(p.value || p.placeholder || ""));
       }
+
       const state = getTextState?.(formKey, fieldName, {
         kind: isArea ? "textarea" : "input",
         placeholder: p.placeholder ?? "",
@@ -1168,15 +2220,19 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       return div()
         .w_full()
         .min_w(0)
-        .px(10)
-        .py(7)
-        .rounded(RADIUS.md)
+        .px(padX)
+        .py(padY)
+        .rounded(radius)
         .bg(canvasBg)
         .border_1()
-        .border_color(inputBorder)
+        .border_color(hasError ? t.blocked : inputBorder)
+        .hover((s) => s.border_color(hasError ? t.blocked : t.muted))
         .text_size(TYPE.sm)
         .text_color(t.foreground)
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_mouse_down("left", (_e, cx) => {
+          cx.stop_propagation();
+          clearFieldError(formKey, fieldName);
+        })
         .child(widget);
     }
 
@@ -1187,15 +2243,17 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const staged = ctrlKey ? page.staged?.get(ctrlKey) ?? null : null;
       const dir = p.direction === "column" ? "column" : "row";
 
-      const wrap = div().flex().flex_col().gap(6).w_full();
-      const row = div()
+      return div()
+        .w_full()
         .flex()
         [dir === "row" ? "flex_row" : "flex_col"]()
+        .when(dir === "row", (el) => el.items_center())
         .flex_wrap()
-        .gap(6)
+        .gap(compact ? 6 : 12)
         .children(
           btns.map((b, i) =>
             renderButton(b, `${keyId}-b${i}`, {
+              focusable,
               t,
               page,
               ctrlKey,
@@ -1209,51 +2267,25 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             })
           )
         );
-      wrap.child(row);
-
-      if (interactive && staged) {
-        wrap.child(
-          div()
-            .text_size(TYPE.xs)
-            .text_color(t.accent)
-            .child(`Staged: ${staged.message} (click again to unstage)`)
-        );
-      } else if (interactive && sent) {
-        wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
-      }
-      return wrap;
     }
 
     case "Button": {
       const ctrlKey = page.analysis?.nodeToControlKey?.get(node) ?? null;
       const sent = ctrlKey ? page.sentMap?.get(ctrlKey) ?? null : null;
       const staged = ctrlKey ? page.staged?.get(ctrlKey) ?? null : null;
-      const wrap = div().flex().flex_col().gap(4);
-      wrap.child(
-        renderButton(node, keyId, {
-          t,
-          page,
-          ctrlKey,
-          sent,
-          staged,
-          controlsDisabled,
-          interactive,
-          compact,
-          onPress: null,
-          onAction,
-        })
-      );
-      if (interactive && staged) {
-        wrap.child(
-          div()
-            .text_size(TYPE.xs)
-            .text_color(t.accent)
-            .child(`Staged: ${staged.message} (click again to unstage)`)
-        );
-      } else if (interactive && sent) {
-        wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
-      }
-      return wrap;
+      return renderButton(node, keyId, {
+        focusable,
+        t,
+        page,
+        ctrlKey,
+        sent,
+        staged,
+        controlsDisabled,
+        interactive,
+        compact,
+        onPress: null,
+        onAction,
+      });
     }
 
     case "IconButton": {
@@ -1262,56 +2294,64 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const staged = ctrlKey ? page.staged?.get(ctrlKey) ?? null : null;
       const act = extractButtonAction(node);
       const variant = p.variant ?? "secondary";
+      const isDestructive = p.type === "destructive" || p.appearance === "destructive";
       const size = p.size ?? "medium";
       const isCircle = p.shape === "circle";
       const dimPx =
-        size === "extra-small" ? 24 : size === "small" ? 28 : size === "large" ? 38 : 32;
+        size === "3-extra-small"
+          ? 20
+          : size === "2-extra-small"
+          ? 24
+          : size === "extra-small"
+          ? 28
+          : size === "small"
+          ? 32
+          : size === "large"
+          ? 40
+          : 36;
+      const squareRadius =
+        size === "3-extra-small" || size === "2-extra-small"
+          ? 3
+          : size === "extra-small"
+          ? RADIUS.sm
+          : size === "small"
+          ? 5
+          : size === "large"
+          ? RADIUS.lg
+          : RADIUS.md;
       const fontSize =
-        size === "extra-small" ? TYPE.xs : size === "large" ? TYPE.lg : TYPE.sm;
-      const isSelected = Boolean(staged && staged.message === act.message);
-      const isSentChoice = Boolean(sent && sent.message === act.message);
-      const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
-      const disabled =
-        act.kind === "open_url"
-          ? !interactive || !openUrl
-          : controlsDisabled;
-
-      let bg = t.raised;
-      let fg = t.foreground;
-      let borderColor = t.border;
-      let isSolidFill = false;
-
-      if (isSelected) {
-        bg = t.accent;
-        fg = t.accent_foreground;
-        borderColor = t.accent;
-        isSolidFill = true;
-      } else if (isSentChoice) {
-        bg = t.raised;
-        fg = t.done;
-        borderColor = t.done;
-      } else if (variant === "primary") {
-        bg = t.solid;
-        fg = t.solid_foreground;
-        borderColor = t.solid;
-        isSolidFill = true;
-      } else if (variant === "tertiary") {
-        bg = t.surface;
-        fg = t.muted;
-        borderColor = t.border;
-      }
+        size === "3-extra-small" || size === "2-extra-small"
+          ? COMPACT_TYPE.xs
+          : size === "extra-small"
+          ? TYPE.xs
+          : size === "large"
+          ? TYPE.lg
+          : TYPE.sm;
+      const isOpenUrl = act.kind === "open_url";
+      const isSelected = Boolean(!isOpenUrl && staged && staged.message === act.message);
+      const isSentChoice = Boolean(!isOpenUrl && !isSelected && sent && sent.message === act.message);
+      const openUrl = isOpenUrl ? urlOpener(act.url) : null;
+      const disabled = Boolean(p.disabled) || (isOpenUrl ? !interactive || !openUrl : controlsDisabled);
+      const { bg, fg, borderColor, isSolidFill, hoverBg, activeBg, activeBorder } = resolveButtonColors(
+        variant,
+        isDestructive,
+        isSelected,
+        isSentChoice,
+        t
+      );
 
       const spec = extractIconSpec(p.icon);
       const glyph = iconGlyph(spec.name, spec.category);
+      const hasShadow = !disabled && Boolean(bg) && variant === "primary" && !isDestructive;
 
-      let btn = div()
-        .id(`${keyId}-ibtn`)
+      let btn = BaseButton.new(`${keyId}-ibtn`)
         .w(dimPx)
         .h(dimPx)
         .flex_none()
-        .rounded(isCircle ? RADIUS.full : RADIUS.md)
-        .bg(bg)
-        .border_1()
+        .rounded(isCircle ? RADIUS.full : squareRadius)
+        .when(Boolean(bg), (el) => el.bg(bg))
+        .when(hasShadow, (el) => el.shadow_sm())
+        [isSelected ? "border_2" : "border_1"]()
         .border_color(borderColor)
         .flex()
         .items_center()
@@ -1319,15 +2359,26 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .text_size(fontSize)
         .font_semibold()
         .text_color(fg)
+        .disabled(disabled)
         .child(glyph);
 
+      if (p.name) {
+        btn = btn.tooltip(isOpenUrl && act.url ? `${p.name} (${act.url})` : String(p.name));
+      }
+
       if (disabled) {
-        btn = btn.opacity(isSentChoice ? 0.85 : 0.45);
+        btn = btn.opacity(isSentChoice ? 0.85 : 0.45).cursor_not_allowed();
       } else {
         btn = btn
+          .map((el) => focusable(el, `${keyId}-ibtn`))
           .cursor_pointer()
-          .hover((s) => (isSolidFill ? s.opacity(0.9) : s.bg(t.hover).border_color(t.accent)))
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .hover((s) => (isSolidFill ? s.opacity(0.88) : s.bg(hoverBg)))
+          .active((s) => {
+            if (isSolidFill) return s.opacity(0.78);
+            const next = s.bg(activeBg);
+            return activeBorder ? next.border_color(activeBorder) : next;
+          })
+          .focus((s) => s.border_color(t.accent))
           .on_click((_e, cx) => {
             if (act.kind === "open_url") {
               openUrl(cx);
@@ -1353,91 +2404,208 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
   }
 }
 
-function renderFormButtons(buttonsNode, keyId, ctx) {
-  const p = buttonsNode?.props ?? {};
-  const btns = Array.isArray(p.buttons) ? p.buttons : [];
-  const dir = p.direction === "column" ? "column" : "row";
-  return div()
-    .flex()
-    [dir === "row" ? "flex_row" : "flex_col"]()
-    .flex_wrap()
-    .gap(6)
-    .children(
-      btns.map((b, i) =>
-        renderButton(b, `${keyId}-fb${i}`, {
-          ...ctx,
-          onPress: (act) => {
-            ctx.onFormSubmit?.(ctx.ctrlKey, act.label, act.message);
-          },
-        })
-      )
-    );
-}
-
-function renderButton(node, btnId, ctx) {
-  const { t, ctrlKey, sent, staged, controlsDisabled, interactive, compact, onPress } = ctx;
-  const p = node?.props ?? {};
-  const act = extractButtonAction(node);
-  const variant = p.variant ?? "primary";
-  const isDestructive = p.type === "destructive";
-  const isSelected = Boolean(staged && !onPress && staged.message === act.message);
-  const isSentChoice = Boolean(sent && !onPress && sent.message === act.message);
-  const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
-  const disabled =
-    act.kind === "open_url"
-      ? !interactive || !openUrl
-      : controlsDisabled;
-
-  let bg = t.raised;
+function resolveButtonColors(variant, isDestructive, isSelected, isSentChoice, t) {
+  let bg = null;
   let fg = t.foreground;
   let borderColor = t.border;
   let isSolidFill = false;
+  let hoverBg = t.hover;
+  let activeBg = t.selected;
+  let activeBorder = null;
 
-  if (isSelected) {
-    bg = t.accent;
-    fg = t.accent_foreground;
-    borderColor = t.accent;
-    isSolidFill = true;
-  } else if (isSentChoice) {
-    bg = t.raised;
-    fg = t.done;
-    borderColor = t.done;
-  } else if (isDestructive) {
-    bg = t.blocked;
-    fg = t.background;
-    borderColor = t.blocked;
-    isSolidFill = true;
+  if (isDestructive) {
+    if (variant === "primary") {
+      bg = t.blocked;
+      fg = t.accent_foreground;
+      borderColor = t.blocked;
+      isSolidFill = true;
+    } else if (variant === "secondary") {
+      bg = t.blocked + "14";
+      fg = t.blocked;
+      borderColor = t.blocked + "66";
+      hoverBg = t.blocked + "26";
+      activeBg = t.blocked + "33";
+    } else {
+      bg = null;
+      fg = t.blocked;
+      borderColor = "#00000000";
+      hoverBg = t.blocked + "20";
+      activeBg = t.blocked + "2e";
+      activeBorder = t.blocked + "66";
+    }
   } else if (variant === "primary") {
     bg = t.solid;
     fg = t.solid_foreground;
     borderColor = t.solid;
     isSolidFill = true;
   } else if (variant === "tertiary") {
-    bg = t.surface;
-    fg = t.muted;
-    borderColor = t.border;
+    bg = null;
+    fg = t.foreground;
+    borderColor = "#00000000";
+    activeBorder = t.border;
   }
 
-  let el = div()
-    .id(btnId)
-    .px(compact ? 7 : 12)
-    .py(compact ? 3 : 6)
-    .rounded(RADIUS.md)
-    .bg(bg)
-    .border_1()
+  // Layer staged/sent state on top of the React variant without colliding with primary's solid fill.
+  if (isSelected) {
+    borderColor = t.accent;
+    if (!isSolidFill) bg = t.accent + "14";
+  } else if (isSentChoice) {
+    borderColor = t.done;
+  }
+
+  return { bg, fg, borderColor, isSolidFill, hoverBg, activeBg, activeBorder };
+}
+
+function renderFormButtons(buttonsNode, keyId, ctx) {
+  const p = buttonsNode?.props ?? {};
+  const btns = Array.isArray(p.buttons) ? p.buttons : [];
+  const dir = p.direction === "column" ? "column" : "row";
+  const firstActionIdx = btns.findIndex((b) => extractButtonAction(b).kind !== "open_url");
+  return div()
+    .flex()
+    [dir === "row" ? "flex_row" : "flex_col"]()
+    .when(dir === "row", (el) => el.items_center())
+    .flex_wrap()
+    .gap(ctx.compact ? 6 : 12)
+    .children(
+      btns.map((b, i) => {
+        const variant = b?.props?.variant ?? "primary";
+        return renderButton(b, `${keyId}-fb${i}`, {
+          ...ctx,
+          isDefaultFormBtn: i === firstActionIdx,
+          onPress: (act) => {
+            if (variant === "primary" && ctx.validateForm && !ctx.validateForm()) {
+              return;
+            }
+            ctx.onFormSubmit?.(ctx.ctrlKey, act.label, act.message);
+          },
+        });
+      })
+    );
+}
+
+function renderButton(node, btnId, ctx) {
+  const { t, ctrlKey, sent, staged, controlsDisabled, interactive, compact, onPress, focusable } = ctx;
+  const p = node?.props ?? {};
+  const act = extractButtonAction(node);
+  const variant = p.variant ?? "primary";
+  const isDestructive = p.type === "destructive" || p.buttonType === "destructive";
+  const size = p.size ?? "medium";
+  const isOpenUrl = act.kind === "open_url";
+  const isSelected = Boolean(
+    !isOpenUrl &&
+      staged &&
+      (onPress
+        ? staged.buttonMessage != null
+          ? staged.buttonMessage === act.message
+          : Boolean(ctx.isDefaultFormBtn)
+        : staged.message === act.message)
+  );
+  const isSentChoice = Boolean(
+    !isOpenUrl &&
+      !isSelected &&
+      sent &&
+      (onPress
+        ? String(sent.message ?? "").split("\n")[0] === (act.message || act.label)
+        : sent.message === act.message)
+  );
+  const openUrl = isOpenUrl ? urlOpener(act.url) : null;
+  const disabled = Boolean(p.disabled) || (isOpenUrl ? !interactive || !openUrl : controlsDisabled);
+  const { bg, fg, borderColor, isSolidFill, hoverBg, activeBg, activeBorder } = resolveButtonColors(
+    variant,
+    isDestructive,
+    isSelected,
+    isSentChoice,
+    t
+  );
+
+  const px = compact
+    ? 7
+    : size === "extra-small"
+    ? 8
+    : size === "small"
+    ? 10
+    : size === "large"
+    ? 16
+    : 12;
+  const py = compact
+    ? 3
+    : size === "extra-small"
+    ? 4
+    : size === "small"
+    ? 5
+    : size === "large"
+    ? 10
+    : 7;
+  const radius = compact
+    ? RADIUS.sm
+    : size === "extra-small"
+    ? RADIUS.sm
+    : size === "small"
+    ? 5
+    : size === "large"
+    ? RADIUS.lg
+    : RADIUS.md;
+  const fontSize = compact
+    ? COMPACT_TYPE.sm
+    : size === "extra-small" || size === "small"
+    ? TYPE.xs
+    : size === "large"
+    ? TYPE.md
+    : TYPE.sm;
+  const hasShadow = !disabled && !compact && Boolean(bg) && variant === "primary" && !isDestructive;
+
+  const leftSpec = p.iconLeft ? extractIconSpec(p.iconLeft) : null;
+  const leftGlyph = leftSpec && (leftSpec.name || leftSpec.category) ? iconGlyph(leftSpec.name, leftSpec.category) : null;
+  const rightSpec = p.iconRight ? extractIconSpec(p.iconRight) : null;
+  const rightGlyph = rightSpec && (rightSpec.name || rightSpec.category) ? iconGlyph(rightSpec.name, rightSpec.category) : null;
+
+  let el = BaseButton.new(btnId)
+    .flex()
+    .flex_row()
+    .items_center()
+    .justify_center()
+    .gap(6)
+    .px(px)
+    .py(py)
+    .rounded(radius)
+    .when(Boolean(bg), (b) => b.bg(bg))
+    .when(hasShadow, (b) => b.shadow_sm())
+    [isSelected ? "border_2" : "border_1"]()
     .border_color(borderColor)
-    .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
+    .text_size(fontSize)
     .font_medium()
     .text_color(fg)
-    .child(act.label);
+    .disabled(disabled)
+    .when(isSelected, (b) =>
+      b.child(div().text_color(isSolidFill ? fg : t.accent).font_semibold().child("✓"))
+    )
+    .when(isSentChoice, (b) =>
+      b.child(div().text_color(t.done).font_semibold().child("✓"))
+    )
+    .when(Boolean(leftGlyph), (b) => b.child(div().text_size(fontSize).child(leftGlyph)))
+    .child(act.label)
+    .when(Boolean(rightGlyph), (b) => b.child(div().text_size(fontSize).child(rightGlyph)));
+
+  if (p.tooltip) {
+    el = el.tooltip(String(p.tooltip));
+  } else if (isOpenUrl && act.url) {
+    el = el.tooltip(String(act.url));
+  }
 
   if (disabled) {
-    el = el.opacity(isSentChoice ? 0.85 : 0.45);
+    el = el.opacity(isSentChoice ? 0.85 : 0.45).cursor_not_allowed();
   } else {
     el = el
+      .map((el) => focusable(el, btnId))
       .cursor_pointer()
-      .hover((s) => (isSolidFill ? s.opacity(0.9) : s.bg(t.hover)))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .hover((s) => (isSolidFill ? s.opacity(0.88) : s.bg(hoverBg)))
+      .active((s) => {
+        if (isSolidFill) return s.opacity(0.78);
+        const next = s.bg(activeBg);
+        return activeBorder ? next.border_color(activeBorder) : next;
+      })
+      .focus((s) => s.border_color(t.accent))
       .on_click((_e, cx) => {
         if (act.kind === "open_url") {
           openUrl(cx);
@@ -1452,18 +2620,5 @@ function renderButton(node, btnId, ctx) {
       });
   }
 
-  if (interactive && !onPress && act.kind === "to_assistant" && act.message !== act.label) {
-    return div()
-      .flex()
-      .flex_col()
-      .gap(2)
-      .child(el)
-      .child(
-        div()
-          .text_size(TYPE.xs)
-          .text_color(t.dim)
-          .child(`→ ${act.message.length > 60 ? act.message.slice(0, 57) + "…" : act.message}`)
-      );
-  }
   return el;
 }

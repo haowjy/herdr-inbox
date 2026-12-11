@@ -26,6 +26,32 @@ export function renderOpenUI(page, opts = {}) {
   const onFormSubmit = (fk, lbl, msg) => callbacks.onFormSubmit?.(fk, lbl, msg);
   const onAction = (ck, lbl, msg) => callbacks.onAction?.(ck, lbl, msg);
   const getTextState = opts.getTextState ?? callbacks.getTextState ?? null;
+  const getFocusHandle = opts.getFocusHandle ?? null;
+
+  // A keyboard-reachable control: a Tab stop that tracks a focus handle (keys
+  // travel the focus path, so without one on_key_down never fires) and takes
+  // focus on mouse down. The press stops there so a clickable card or the page
+  // behind it doesn't also react; `propagate` lets it through to a parent that
+  // owns the gesture (the slider track starts its drag from the thumb's press).
+  // Don't add another stop_propagation mouse-down on the same element: it can
+  // run first and swallow the focus.
+  function focusable(el, id, opts = false) {
+    const propagate = typeof opts === "boolean" ? opts : Boolean(opts?.propagate);
+    const onMouseDown = typeof opts === "object" && opts ? opts.onMouseDown ?? null : null;
+    const handle = interactive ? getFocusHandle?.(id) : null;
+    if (!handle) {
+      el = el.tab_index(0);
+      return onMouseDown ? el.on_mouse_down("left", (e, cx) => onMouseDown(e, cx)) : el;
+    }
+    return el
+      .tab_index(0)
+      .track_focus(handle)
+      .on_mouse_down("left", (e, cx) => {
+        onMouseDown?.(e, cx);
+        handle.focus();
+        if (!propagate) cx.stop_propagation();
+      });
+  }
 
   const t = theme();
   const canvasBg = t.canvas || t.background;
@@ -81,6 +107,8 @@ export function renderOpenUI(page, opts = {}) {
     onFormSubmit,
     onAction,
     getTextState,
+    getFocusHandle: (id) => (interactive ? getFocusHandle?.(id) ?? null : null),
+    focusable,
   };
 
   function renderNode(node, activeFormKey = null) {

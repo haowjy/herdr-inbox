@@ -5,9 +5,7 @@
   "overlay": {
     "kind": "window",
     "key": "openui-dashboard",
-    "keep": true,
-    "width": 940,
-    "height": 640
+    "keep": true
   },
   "palette": [
     {

@@ -343,7 +343,14 @@ const INDEX_HTML = `<!doctype html>
   .page-scroll { flex: 1; overflow-y: auto; padding: 16px 24px 24px; }
   .page-inner { max-width: 820px; margin: 0 auto; }
   .composer-dock { background: var(--bg); border-top: 1px solid var(--border); padding: 8px 16px 10px; display: flex; flex-direction: column; }
-  .attached-strip { margin: 0 6px; padding: 5px 10px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--raised); border: 1px solid var(--border); border-bottom: none; display: flex; align-items: center; justify-content: space-between; font-size: var(--text-sm); }
+  .attached-strip { margin: 0 6px; padding: 5px 10px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--raised); border: 1px solid var(--border); border-bottom: none; display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; font-size: var(--text-sm); }
+  .attached-top { display: flex; align-items: center; justify-content: space-between; }
+  #staged-rows { display: flex; flex-direction: column; gap: 4px; }
+  .staged-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .staged-label { flex: 0 0 180px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .staged-details { flex: 1; min-width: 0; padding: 3px 8px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface, var(--bg)); color: inherit; font: inherit; }
+  .staged-x { flex: none; width: 24px; height: 24px; border: none; border-radius: var(--radius-md); background: none; color: var(--dim, inherit); cursor: pointer; }
+  .staged-x:hover { background: var(--hover, var(--raised)); }
   .attached-left { display: flex; align-items: center; gap: 6px; }
   .composer-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
   .composer-card:focus-within { border-color: var(--accent); }
@@ -397,8 +404,6 @@ const INDEX_HTML = `<!doctype html>
   .btn.selected:hover:not(:disabled) { opacity: 0.9; background: var(--accent); }
   .btn.destructive { background: var(--blocked); color: #fff; border-color: var(--blocked); }
   .btn.destructive:hover:not(:disabled) { opacity: 0.9; background: var(--blocked); }
-  .staged-note { font-size: var(--text-xs); color: var(--accent); white-space: pre-wrap; }
-  .staged-box { padding: 6px 8px; border-radius: var(--radius-md); border: 1px solid var(--accent); background: var(--bg); font-size: var(--text-xs); color: var(--accent); white-space: pre-wrap; }
   .opt-cards { display: flex; flex-direction: column; gap: 6px; }
   .opt-card { text-align: left; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg); color: var(--fg); cursor: pointer; }
   .opt-card:hover:not(:disabled) { background: var(--hover); }
@@ -453,11 +458,14 @@ const INDEX_HTML = `<!doctype html>
     <div class="page-scroll"><div class="page-inner" id="page-root"></div></div>
     <div class="composer-dock" id="composer-dock" style="display:none">
       <div class="attached-strip" id="attached-strip" style="display:none">
-        <div class="attached-left">
-          <span class="badge" id="staged-badge">0</span>
-          <span id="staged-count"></span>
+        <div class="attached-top">
+          <div class="attached-left">
+            <span class="badge" id="staged-badge">0</span>
+            <span id="staged-count"></span>
+          </div>
+          <button class="btn ghost" id="btn-clear-staged" type="button" style="padding:2px 6px;font-size:11px">Clear staged</button>
         </div>
-        <button class="btn ghost" id="btn-clear-staged" type="button" style="padding:2px 6px;font-size:11px">Clear staged</button>
+        <div id="staged-rows"></div>
       </div>
       <div class="composer-card">
         <textarea class="composer-ta" id="composer-ta" rows="2" placeholder="Add context, follow-up questions, or a note for this agent…"></textarea>
@@ -479,6 +487,10 @@ let data = { pages: [], pagesDir: "", manualPath: "" };
 let selectedId = null;
 const stagedByPage = new Map(); // pageId -> Map(ctrlKey, {label, message})
 const noteByPage = new Map();   // pageId -> string
+// pageId -> Map(ctrlKey, details). Kept through unstage and re-pick so a
+// slip doesn't lose typing; cleared on Clear.
+const detailsByPage = new Map();
+let focusDetailsKey = null;     // ctrlKey whose details box takes focus on next render
 const formState = new Map();    // pageId::formKey -> Map(name, val)
 const tabState = new Map();     // tabId -> index
 
@@ -497,9 +509,25 @@ function getFormMap(pageId, formKey) {
   return formState.get(k);
 }
 
+function getDetails(pageId) {
+  if (!detailsByPage.has(pageId)) detailsByPage.set(pageId, new Map());
+  return detailsByPage.get(pageId);
+}
+
+// Staged answers in the order their questions appear on the page.
+function stagedInPageOrder(pageId) {
+  const page = data.pages.find((p) => p.pageId === pageId);
+  const order = new Map((page?.controls || []).map((c, i) => [c.key, i]));
+  return [...getStaged(pageId).entries()].sort(
+    ([a], [b]) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity)
+  );
+}
+
 function formatStaged(pageId) {
   const pageDir = data.pagesDir ? data.pagesDir + "/" + pageId : "";
-  return formatAnswers([...getStaged(pageId).values()], noteByPage.get(pageId) || "", pageDir);
+  const details = getDetails(pageId);
+  const items = stagedInPageOrder(pageId).map(([k, it]) => ({ ...it, details: details.get(k) || "" }));
+  return formatAnswers(items, noteByPage.get(pageId) || "", pageDir);
 }
 
 async function copyText(text) {
@@ -521,7 +549,10 @@ function stageAnswer(pageId, ctrlKey, label, message, { toggle = true } = {}) {
   const m = getStaged(pageId);
   const cur = m.get(ctrlKey);
   if (toggle && cur && cur.message === message) m.delete(ctrlKey);
-  else m.set(ctrlKey, { label, message });
+  else {
+    m.set(ctrlKey, { label, message });
+    focusDetailsKey = ctrlKey;
+  }
   render();
 }
 
@@ -864,9 +895,6 @@ function renderNode(node, page, ctx = {}) {
     const row = el("div", "btns" + (p.direction === "column" ? " col-dir" : ""));
     for (const b of p.buttons || []) row.appendChild(renderNode(b, page, { ...ctx, ctrlKey, insideButtons: true }));
     outer.appendChild(row);
-    if (!ctx.onFormSubmit && ctrlKey && staged.has(ctrlKey)) {
-      outer.appendChild(el("div", "staged-note", "Staged: " + staged.get(ctrlKey).message + " (click again to unstage)"));
-    }
     return outer;
   }
   if (t === "Button" || t === "IconButton") {
@@ -889,14 +917,6 @@ function renderNode(node, page, ctx = {}) {
       if (ctx.onFormSubmit) { ctx.onFormSubmit(act); return; }
       if (ctrlKey) stageAnswer(page.pageId, ctrlKey, act.label || p.icon || "Action", act.message);
     };
-    if (!ctx.insideButtons && !ctx.onFormSubmit && ctrlKey && staged.has(ctrlKey)) {
-      const wrap = el("div", "stack");
-      wrap.style.gap = "4px";
-      wrap.style.alignItems = "flex-start";
-      wrap.appendChild(b);
-      wrap.appendChild(el("div", "staged-note", "Staged: " + staged.get(ctrlKey).message + " (click again to unstage)"));
-      return wrap;
-    }
     return b;
   }
   if (t === "Form") {
@@ -911,14 +931,12 @@ function renderNode(node, page, ctx = {}) {
       const btnMsg = act?.message ?? prev?.buttonMessage;
       const { label, message } = buildFormPayload(meta, fmap, btnLabel, btnMsg);
       staged.set(fkey, { label, message, buttonLabel: btnLabel ?? null, buttonMessage: btnMsg ?? null });
+      if (act) focusDetailsKey = fkey;
       if (rerender) render();
     };
     const submit = (act) => stageCurrentForm(act, { rerender: true });
     for (const c of p.fields || []) wrap.appendChild(renderNode(c, page, { formKey: fkey, fmap, stageCurrentForm }));
     if (p.buttons) wrap.appendChild(renderNode(p.buttons, page, { ctrlKey: fkey, onFormSubmit: submit }));
-    if (fkey && staged.has(fkey)) {
-      wrap.appendChild(el("div", "staged-box", "Staged:\\n" + staged.get(fkey).message));
-    }
     return wrap;
   }
   if (t === "FormControl") {
@@ -1110,10 +1128,42 @@ function render() {
   if (ta.value !== note) ta.value = note;
   const hasContent = staged.size > 0 || note.trim().length > 0;
   strip.style.display = staged.size > 0 ? "flex" : "none";
+  const rowsEl = document.getElementById("staged-rows");
+  // Rows are rebuilt on every refresh; keep the cursor in the box being typed in.
+  const active = document.activeElement;
+  const typing = active && active.classList.contains("staged-details")
+    ? { key: active.dataset.key, start: active.selectionStart, end: active.selectionEnd }
+    : null;
+  rowsEl.innerHTML = "";
   if (staged.size > 0) {
     document.getElementById("staged-badge").textContent = String(staged.size);
-    document.getElementById("staged-count").textContent = staged.size === 1 ? "dashboard answer staged" : "dashboard answers staged";
+    document.getElementById("staged-count").textContent = staged.size === 1 ? "answer staged" : "answers staged";
+    const details = getDetails(page.pageId);
+    for (const [ctrlKey, item] of stagedInPageOrder(page.pageId)) {
+      const row = el("div", "staged-row");
+      row.appendChild(el("span", "staged-label", String(item.label || item.message || "").split("\\n")[0]));
+      const input = el("input", "staged-details");
+      input.placeholder = "Add details for this answer…";
+      input.value = details.get(ctrlKey) || "";
+      input.dataset.key = ctrlKey;
+      input.oninput = () => details.set(ctrlKey, input.value);
+      row.appendChild(input);
+      const x = el("button", "staged-x", "×");
+      x.type = "button";
+      x.title = "Remove answer";
+      x.onclick = () => { staged.delete(ctrlKey); render(); };
+      row.appendChild(x);
+      rowsEl.appendChild(row);
+      if (focusDetailsKey === ctrlKey) input.focus();
+      else if (!focusDetailsKey && typing?.key === ctrlKey) {
+        input.focus();
+        if (typing.start != null && typing.end != null) {
+          input.setSelectionRange(typing.start, typing.end);
+        }
+      }
+    }
   }
+  focusDetailsKey = null;
   clearBtn.style.display = hasContent ? "inline-block" : "none";
   copyBtnEl.disabled = !hasContent;
   copyBtnEl.textContent = staged.size > 0 && note.trim() ? ("Copy " + staged.size + " + note") : staged.size > 0 ? ("Copy " + staged.size + (staged.size === 1 ? " answer" : " answers")) : "Copy";
@@ -1137,6 +1187,7 @@ document.getElementById("btn-clear-staged").onclick = () => {
 document.getElementById("btn-clear").onclick = () => {
   if (!selectedId) return;
   getStaged(selectedId).clear();
+  getDetails(selectedId).clear();
   noteByPage.set(selectedId, "");
   render();
 };
@@ -1154,13 +1205,20 @@ document.getElementById("btn-copy").onclick = async () => {
 async function refresh() {
   const res = await fetch("/api/pages");
   data = await res.json();
-  // Prune staged answers for controls that changed or were removed on refresh
+  // Prune staged answers & details for controls that changed or were removed on refresh
   for (const p of data.pages || []) {
-    const staged = stagedByPage.get(p.pageId);
-    if (!staged || staged.size === 0) continue;
     const valid = new Set((p.controls || []).map((c) => c.key));
-    for (const k of [...staged.keys()]) {
-      if (!valid.has(k)) staged.delete(k);
+    const staged = stagedByPage.get(p.pageId);
+    if (staged && staged.size > 0) {
+      for (const k of [...staged.keys()]) {
+        if (!valid.has(k)) staged.delete(k);
+      }
+    }
+    const details = detailsByPage.get(p.pageId);
+    if (details && details.size > 0) {
+      for (const k of [...details.keys()]) {
+        if (!valid.has(k)) details.delete(k);
+      }
     }
   }
   render();

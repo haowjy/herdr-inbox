@@ -1037,13 +1037,20 @@ class DashboardCoordinator {
         }
       }
     }
+    const sameSource = Boolean(existingState && existingState.source === currentSource);
     const formValues = new Map();
     if (existingState?.formValues) {
       for (const [k, v] of existingState.formValues) {
-        if (validKeys.has(k)) formValues.set(k, v);
+        if (sameSource || validKeys.has(k)) formValues.set(k, v);
       }
     }
     const composerNote = existingState?.composerNote ?? "";
+    // Per-answer details, keyed by control. Kept through unstage/re-pick so a
+    // slip doesn't lose typing; cleared on Send (for sent answers) and Clear.
+    const details = new Map();
+    for (const [k, v] of existingState?.details ?? []) {
+      if (validKeys.has(k)) details.set(k, v);
+    }
     const composerResetSeq = existingState?.composerResetSeq ?? 0;
 
     const liveControls = analysis.controls.filter((c) => !sentMap.has(c.key));
@@ -1083,6 +1090,7 @@ class DashboardCoordinator {
       formValues,
       composerNote,
       composerResetSeq,
+      details,
       uiState: existingState?.uiState ?? new Map(),
       changedStatements,
       liveControls,
@@ -1207,6 +1215,7 @@ class DashboardCoordinator {
   setUiState(pageId, key, value) {
     const page = this.pages.get(pageId);
     if (!page) return;
+    if (page.uiState.has(key) && Object.is(page.uiState.get(key), value)) return;
     page.uiState.set(key, value);
     this.notifyAll();
   }
@@ -1227,9 +1236,26 @@ class DashboardCoordinator {
     const control = page.analysis?.controls?.find((c) => c.key === formKey);
     if (control?.kind === "form") {
       this.stageForm(pageId, formKey);
+    } else if (control?.kind === "choice") {
+      this.stageChoice(page, control, value);
     } else {
       this.notifyAll();
     }
+  }
+
+  // A question's pick overwrites its staged entry: "name: value" for the agent,
+  // labeled with the question so the composer says which one it answers.
+  stageChoice(page, control, value) {
+    const meta = page.analysis.choiceMeta?.get(control.key);
+    const optionLabel = meta?.options.get(String(value)) ?? String(value);
+    page.staged.set(control.key, {
+      control,
+      label: control.question || optionLabel,
+      pick: control.question ? optionLabel : "",
+      message: `${meta?.name || meta?.question || "answer"}: ${value}`,
+    });
+    page.lastSendError = null;
+    this.notifyAll();
   }
 
   // Forms always overwrite their staged entry (never toggle off): field edits
@@ -1261,7 +1287,33 @@ class DashboardCoordinator {
   formatStagedAnswers(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return "";
-    return formatAnswers([...page.staged.values()], page.composerNote, page.pageDir);
+    return formatAnswers(this.stagedWithDetails(page), page.composerNote, page.pageDir);
+  }
+
+  // Staged answers in the order their questions appear on the page.
+  stagedInPageOrder(page) {
+    const order = new Map(page.analysis.controls.map((c, i) => [c.key, i]));
+    return [...page.staged.entries()].sort(
+      ([a], [b]) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity)
+    );
+  }
+
+  stagedWithDetails(page) {
+    return this.stagedInPageOrder(page).map(([key, item]) => ({
+      ...item,
+      details: page.details.get(key) ?? "",
+    }));
+  }
+
+  setAnswerDetails(pageId, controlKey, text) {
+    const page = this.pages.get(pageId);
+    if (!page) return;
+    const next = String(text ?? "");
+    const cur = page.details.get(controlKey) ?? "";
+    if (next === cur) return;
+    if (next) page.details.set(controlKey, next);
+    else page.details.delete(controlKey);
+    this.notifyAll();
   }
 
   setComposerNote(pageId, text) {
@@ -1275,13 +1327,21 @@ class DashboardCoordinator {
     const page = this.pages.get(pageId);
     if (!page || !page.staged.has(controlKey)) return;
     page.staged.delete(controlKey);
+    // A question shows only what's staged, so removing its answer clears the pick.
+    if (page.analysis.choiceMeta?.has(controlKey)) {
+      page.formValues.delete(controlKey);
+    }
     this.notifyAll();
   }
 
   clearComposerAndStaged(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return;
+    for (const key of page.staged.keys()) {
+      if (page.analysis.choiceMeta?.has(key)) page.formValues.delete(key);
+    }
     page.staged.clear();
+    page.details.clear();
     page.composerNote = "";
     page.composerResetSeq = (page.composerResetSeq ?? 0) + 1;
     page.lastSendError = null;
@@ -1299,7 +1359,15 @@ class DashboardCoordinator {
     if (existing && existing.message === message) {
       page.staged.delete(controlKey);
     } else {
-      page.staged.set(controlKey, { control, label, message });
+      // Labeled by the question it answers when the page shows one, with the
+      // picked option beside it in the composer's answers dock.
+      const question = control.question ?? "";
+      page.staged.set(controlKey, {
+        control,
+        label: question || label,
+        pick: question ? label : "",
+        message,
+      });
     }
     page.lastSendError = null;
     this.notifyAll();
@@ -1308,7 +1376,7 @@ class DashboardCoordinator {
   async sendStagedAnswers(pageId, cx) {
     const page = this.pages.get(pageId);
     if (!page || page.sending) return;
-    const items = [...page.staged.values()];
+    const items = this.stagedWithDetails(page);
     const note = String(page.composerNote ?? "").trim();
     const pageDir = page.pageDir ?? `${this.pagesRoot()}/${page.pageId}`;
     const combinedText = formatAnswers(items, note, pageDir);
@@ -1343,6 +1411,7 @@ class DashboardCoordinator {
           const key = `${e.statement}#${e.place}@${e.hash}`;
           latest.sentMap.set(key, e);
           latest.staged.delete(key);
+          latest.details.delete(key);
         }
         latest.liveControls = latest.analysis.controls.filter((c) => !latest.sentMap.has(c.key));
         latest.waitingCount = latest.ended ? 0 : latest.liveControls.length;
@@ -1637,7 +1706,7 @@ class DashboardCoordinator {
 
   // Resolve an image src to a path GPUI's `image()` can load: http(s) URLs pass
   // straight through; every file path (absolute, file://, or relative to
-  // appHome() on this computer) is copied into `${appHome()}/data/image-cache/`
+  // the page's folder, on the page's machine) is copied into `${appHome()}/data/image-cache/`
   // through `exec` on the page's machine, since the mod's fs can't read outside
   // $HOME and can't reach other machines. A copy is redone when its page
   // changes, under a new name, because GPUI caches images by path.
@@ -1656,9 +1725,11 @@ class DashboardCoordinator {
       }
     }
     const machine = page?.machine ?? null;
+    // A relative path is the page's own: agents put screenshots beside the
+    // page (`shots/x.png`), on whichever machine the page lives.
     if (!path.startsWith("/")) {
-      if (machine || path.includes("..") || path.includes(":")) return null;
-      path = `${appHome().replace(/\/+$/, "")}/${path}`;
+      if (!page?.pageDir || path.includes("..") || path.includes(":")) return null;
+      path = `${page.pageDir.replace(/\/+$/, "")}/${path.replace(/^\.\//, "")}`;
     }
 
     // Per page: the copy is retaken at its own page's updated_at, so two pages showing

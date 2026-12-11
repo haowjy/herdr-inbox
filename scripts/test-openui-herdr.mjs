@@ -124,8 +124,10 @@ assert.deepEqual(missingFromFixture, [], `Fixture missing component types: ${mis
 
 // 2. Control analysis + OpenUrl exclusion + Action([...]) unwrapping + form defaults
 const analysis = analyzeControls(res1.parsed.root, res1.merged);
-// Controls: etbl (editable_table) + form1 (form) + btns1 (buttons) + ibtn1 (button); ibtn_url & btn_url excluded
-assert.equal(analysis.controls.length, 4, `Expected 4 interactive controls, got ${analysis.controls.length}`);
+// Controls: etbl (editable_table) + form1 (form) + its RadioGroup (a question of its own)
+// + btns1 (buttons) + ibtn1 (button); ibtn_url & btn_url excluded
+assert.equal(analysis.controls.length, 5, `Expected 5 interactive controls, got ${analysis.controls.length}`);
+assert.ok(analysis.controls.some((c) => c.kind === "choice"), "Expected RadioGroup question control");
 assert.ok(analysis.controls.some((c) => c.kind === "editable_table"), "Expected EditableTable control");
 assert.ok(analysis.controls.some((c) => c.kind === "button"), "Expected IconButton control");
 

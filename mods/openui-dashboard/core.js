@@ -136,6 +136,21 @@ function transitiveStmtHash(rootStmt, stmtSources, fallback) {
   return fnv1a(parts.join("\n"));
 }
 
+const FORM_FIELD_TYPES = new Set([
+  "Input", "TextArea", "Select", "Chips", "OptionCards", "CheckBoxGroup",
+  "SwitchGroup", "Slider", "DatePicker",
+]);
+
+// Whether a Form holds a field besides its RadioGroup questions.
+function hasFormField(node) {
+  if (!node || typeof node !== "object") return false;
+  if (FORM_FIELD_TYPES.has(node.typeName)) return true;
+  for (const val of Object.values(node.props ?? {})) {
+    if (Array.isArray(val) ? val.some(hasFormField) : val?.type === "element" && hasFormField(val)) return true;
+  }
+  return false;
+}
+
 // Walk the parsed AST to assign deterministic control keys (`stmt#place@hash`)
 // and collect Form metadata + default field values.
 export function analyzeControls(root, sourceText, { annotate = false } = {}) {
@@ -147,6 +162,10 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
   const controls = [];
   const nodeToControlKey = new WeakMap();
   const formMeta = new Map(); // formKey -> { label, message, defaults: Map }
+  // A RadioGroup is one question wherever it sits (alone, in a Form, in an
+  // Accordion): its own control, chip and details. questionKey -> { name,
+  // question, options: Map(value -> label) }.
+  const choiceMeta = new Map();
   const perStmtCount = new Map();
 
   function nextKey(stmtId) {
@@ -165,6 +184,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
   function collectDefaults(node, defaults) {
     if (!node || typeof node !== "object") return;
     const p = node.props ?? {};
+    if (node.typeName === "RadioGroup") return; // its own question, not a form field
     if (node.typeName === "Input" || node.typeName === "TextArea") {
       const fieldName = String(p.name ?? "");
       if (fieldName && p.value != null && String(p.value).trim()) {
@@ -175,13 +195,10 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     if (
       node.typeName === "OptionCards" ||
       node.typeName === "Chips" ||
-      node.typeName === "RadioGroup" ||
       node.typeName === "Select"
     ) {
       const fieldName = String(p.name ?? "");
-      const defVal = node.typeName === "RadioGroup"
-        ? (p.value ?? p.defaultValue)
-        : (p.defaultValue ?? p.value);
+      const defVal = p.defaultValue ?? p.value;
       if (fieldName && defVal != null && defVal !== "") {
         defaults.set(fieldName, defVal);
       }
@@ -250,15 +267,44 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
   }
 
-  function walk(node, enclosingStmt, insideButtons) {
+  function walk(node, enclosingStmt, insideButtons, question = "") {
     if (!node || typeof node !== "object") return;
     const stmt = node.statementId || enclosingStmt;
+
+    if (node.typeName === "RadioGroup") {
+      const ctrl = { ...nextKey(stmt), kind: "choice", question: question || String(node.props?.name ?? "") };
+      controls.push(ctrl);
+      nodeToControlKey.set(node, ctrl.key);
+      if (annotate) node._ctrlKey = ctrl.key;
+      const options = new Map();
+      for (const it of Array.isArray(node.props?.items) ? node.props.items : []) {
+        const ip = it?.props ?? {};
+        if (ip.value != null) options.set(String(ip.value), String(ip.label ?? ip.value));
+      }
+      const name = String(node.props?.name ?? "");
+      choiceMeta.set(ctrl.key, { name, question: question || name, options });
+      return;
+    }
+
+    // Buttons in a Card answer the card's heading.
+    if (node.typeName === "Card") {
+      const kids = Array.isArray(node.props?.children) ? node.props.children : [];
+      const header = kids.find((k) => k?.typeName === "CardHeader");
+      const title = String(header?.props?.title ?? "").trim();
+      for (const k of kids) walk(k, stmt, insideButtons, title || question);
+      return;
+    }
+
+    if (node.typeName === "FormControl") {
+      walk(node.props?.input, stmt, insideButtons, String(node.props?.label ?? ""));
+      return;
+    }
 
     if (node.typeName === "Buttons") {
       const btns = Array.isArray(node.props?.buttons) ? node.props.buttons : [];
       const interactive = btns.filter((b) => b && !isOpenUrlButton(b));
       if (interactive.length > 0) {
-        const ctrl = { ...nextKey(stmt), kind: "buttons" };
+        const ctrl = { ...nextKey(stmt), kind: "buttons", question };
         controls.push(ctrl);
         nodeToControlKey.set(node, ctrl.key);
         if (annotate) node._ctrlKey = ctrl.key;
@@ -272,7 +318,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
 
     if ((node.typeName === "Button" || node.typeName === "IconButton") && !insideButtons) {
       if (!isOpenUrlButton(node)) {
-        const ctrl = { ...nextKey(stmt), kind: "button" };
+        const ctrl = { ...nextKey(stmt), kind: "button", question };
         controls.push(ctrl);
         nodeToControlKey.set(node, ctrl.key);
         if (annotate) node._ctrlKey = ctrl.key;
@@ -289,11 +335,16 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
 
     if (node.typeName === "Form") {
+      // The form's questions are controls of their own; the form itself is one
+      // only when it has other fields (a name, a date) to send together.
+      const fields = Array.isArray(node.props?.fields) ? node.props.fields : [];
+      for (const f of fields) walk(f, stmt, insideButtons);
+      const defaults = new Map();
+      if (!hasFormField(node)) return;
       const ctrl = { ...nextKey(stmt), kind: "form" };
       controls.push(ctrl);
       nodeToControlKey.set(node, ctrl.key);
       if (annotate) node._ctrlKey = ctrl.key;
-      const defaults = new Map();
       collectDefaults(node, defaults);
       const firstBtn = Array.isArray(node.props?.buttons?.props?.buttons)
         ? node.props.buttons.props.buttons[0]
@@ -311,7 +362,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     if (ACTION_BLOCK_TYPES.has(node.typeName)) {
       const act = node.props?.action;
       if (act && typeof act === "object" && !isOpenUrlAction(node)) {
-        const ctrl = { ...nextKey(stmt), kind: "action" };
+        const ctrl = { ...nextKey(stmt), kind: "action", question };
         controls.push(ctrl);
         nodeToControlKey.set(node, ctrl.key);
         if (annotate) node._ctrlKey = ctrl.key;
@@ -325,15 +376,15 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
     for (const val of Object.values(props)) {
       if (Array.isArray(val)) {
-        for (const item of val) walk(item, stmt, insideButtons);
+        for (const item of val) walk(item, stmt, insideButtons, question);
       } else if (val && typeof val === "object" && val.type === "element") {
-        walk(val, stmt, insideButtons);
+        walk(val, stmt, insideButtons, question);
       }
     }
   }
 
   if (root) walk(root, "root", false);
-  return { controls, nodeToControlKey, stmtHashes, formMeta };
+  return { controls, nodeToControlKey, stmtHashes, formMeta, choiceMeta };
 }
 
 export function serializeFormMeta(formMeta) {
@@ -456,11 +507,19 @@ export function formatAnswers(items, note = "", pageDir = "") {
     : "[openui-dashboard]";
   const parts = [header];
   if (hasItems) {
-    const body =
-      items.length === 1
-        ? items[0].message
-        : items.map((it, idx) => `${idx + 1}. ${it.message}`).join("\n");
-    parts.push(body);
+    // Bullets, not numbers: questions on a page aren't numbered, and a subset
+    // may be answered, so "2." would point at nothing.
+    const bulleted = items.length > 1;
+    const indent = bulleted ? "  " : "";
+    for (const it of items) {
+      const [first, ...rest] = String(it.message ?? "").split("\n");
+      parts.push(bulleted ? `- ${first}` : first, ...rest.map((l) => indent + l));
+      const details = String(it.details ?? "").trim();
+      if (details) {
+        const lines = details.split("\n");
+        parts.push(`${indent}Details: ${lines[0]}`, ...lines.slice(1).map((l) => indent + l));
+      }
+    }
   }
   if (cleanNote) {
     if (hasItems) {
