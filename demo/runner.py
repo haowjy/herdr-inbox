@@ -806,10 +806,10 @@ def setup_sandbox(playbook: dict) -> tuple[Path, dict[str, str], InputClient]:
                     "argv": argv,
                 }
                 res = run_sb(playbook, "do", "space.new", json.dumps(payload), capture=True)
-                try:
-                    space_ids[sname] = json.loads(res.stdout)["space"]
-                except Exception:
-                    pass
+                data = json.loads(res.stdout)
+                if "space" not in data:
+                    raise RuntimeError(f"space.new for {sname!r} did not return a space id: {res.stdout!r}")
+                space_ids[sname] = data["space"]
             else:
                 payload = {
                     "name": ag["tab"],
@@ -833,7 +833,11 @@ def setup_sandbox(playbook: dict) -> tuple[Path, dict[str, str], InputClient]:
 
     # Focus the primary space (e.g. api-service)
     focus_space = playbook.get("focus_space")
-    if focus_space and focus_space in space_ids:
+    if focus_space:
+        if focus_space not in space_ids:
+            raise RuntimeError(
+                f"focus_space {focus_space!r} not found in created spaces: {sorted(space_ids)}"
+            )
         run_sb(
             playbook,
             "do",
@@ -883,14 +887,14 @@ def setup_sandbox(playbook: dict) -> tuple[Path, dict[str, str], InputClient]:
                     "props": {"mode": "page", "page": tid},
                 }
             ),
+            capture=True,
         )
         svgs = wait_for_mermaid_cache(root, min_count=1, timeout=15.0)
         print(f"[setup] Mermaid cache warmed ({len(svgs)} SVG ready).")
-        run_sb(playbook, "do", "tab.close", "{}")
+        run_sb(playbook, "do", "tab.close", "{}", capture=True)
         time.sleep(0.5)
 
-    # Ensure focus is on the star agent's space/tab
-    # (api-service was created last, so it's already active after closing prewarm tab)
+    # Closing the prewarm tab returns focus to the selected space's agent tab.
     verify_no_page_errors(root, tids)
     print(f"[setup] Sandbox ready on {sb_display(root)} (root={root}, tids={tids})")
     return root, tids, inp
@@ -984,7 +988,7 @@ def cmd_up(playbook: dict) -> None:
 
 
 def cmd_down(playbook: dict) -> None:
-    run_sb(playbook, "down", check=False)
+    run_sb(playbook, "down")
 
 
 def cmd_record(playbook: dict, keep: bool = False) -> None:
