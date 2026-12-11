@@ -67,6 +67,91 @@ function formatTooltipNum(v) {
   return addCommas(String(Number(n.toFixed(abs < 10 ? 2 : 1))));
 }
 
+// D3-style nice step inside a tight [lo, hi] domain so charts don't waste
+// plot area rounding the domain up to the next power-of-10 step.
+function computeTightTicks(rawMin, rawMax, targetCount = 6) {
+  let lo = Number.isFinite(rawMin) ? rawMin : 0;
+  let hi = Number.isFinite(rawMax) ? rawMax : 1;
+  if (lo === hi) {
+    if (lo === 0) hi = 1;
+    else if (lo > 0) lo = 0;
+    else hi = 0;
+  }
+  const span = hi - lo;
+  const count = Math.max(2, targetCount);
+  const roughStep = span / count;
+  const pow10 = Math.pow(10, Math.floor(Math.log10(roughStep)));
+  const err = roughStep / pow10;
+  let step;
+  if (err >= Math.sqrt(50)) step = 10 * pow10;
+  else if (err >= Math.sqrt(10)) step = 5 * pow10;
+  else if (err >= Math.sqrt(2)) step = 2 * pow10;
+  else step = pow10;
+
+  const start = Math.ceil((lo - step * 1e-9) / step);
+  const stop = Math.floor((hi + step * 1e-9) / step);
+  const ticks = [];
+  for (let i = start; i <= stop && ticks.length < 20; i++) {
+    const val = i * step;
+    ticks.push(Math.abs(val) < step * 1e-6 ? 0 : Number(val.toPrecision(10)));
+  }
+  if (ticks.length < 2) {
+    return { min: lo, max: hi, ticks: [lo, hi] };
+  }
+  return { min: lo, max: hi, ticks };
+}
+
+function renderPositionedYAxis(ticks, toYPct, plotH, t) {
+  const formatted = ticks.map((tk) => formatCompactNum(tk));
+  const maxChars = Math.max(2, ...formatted.map((s) => s.length));
+  const axisW = Math.max(32, maxChars * 7 + 12);
+  return div()
+    .relative()
+    .w(axisW)
+    .h(plotH)
+    .flex_none()
+    .children(
+      ticks.map((tk, i) =>
+        div()
+          .absolute()
+          .right(8)
+          .top(pctStr(toYPct(tk)))
+          .mt(-7)
+          .text_size(TYPE.xs)
+          .text_color(t.muted)
+          .whitespace_nowrap()
+          .child(formatted[i])
+      )
+    );
+}
+
+function renderPositionedXAxis(ticks, toXPct, t) {
+  return div()
+    .relative()
+    .w_full()
+    .h(18)
+    .mt(5)
+    .children(
+      ticks.map((tk) =>
+        div()
+          .absolute()
+          .top(0)
+          .left(pctStr(toXPct(tk)))
+          .ml(-32)
+          .w(64)
+          .flex()
+          .justify_center()
+          .child(
+            div()
+              .text_size(TYPE.xs)
+              .text_color(t.muted)
+              .whitespace_nowrap()
+              .child(formatCompactNum(tk))
+          )
+      )
+    );
+}
+
 function computeNiceTicks(rawMin, rawMax, targetCount = 4) {
   let lo = Number.isFinite(rawMin) ? rawMin : 0;
   let hi = Number.isFinite(rawMax) ? rawMax : 1;
@@ -1968,11 +2053,15 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         return { name: String(dp.name ?? "Series"), points: pts };
       });
 
+      const totalPoints = datasets.reduce((acc, ds) => acc + ds.points.length, 0);
+      if (datasets.length === 0 || totalPoints === 0) return div();
+
       const stateBase = chartStateBaseKey(keyId, node, datasets.map((ds) => ds.name));
       const hiddenKey = `${stateBase}-hidden`;
       const hoverKey = `${stateBase}-hover`;
       const hiddenSet = interactive ? getHiddenSet(hiddenKey, getUiState) : new Set();
       const hoveredKey = interactive ? String(getUiState(hoverKey, "")) : "";
+      const hoveredDsIdx = hoveredKey !== "" ? Number(hoveredKey.split(":")[0]) : -1;
 
       const visibleDatasets = datasets
         .map((ds, di) => ({ ...ds, origIdx: di, color: palette[di % palette.length] }))
@@ -1993,14 +2082,15 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         }
       }
       if (!isFinite(minX)) { minX = 0; maxX = 1; minY = 0; maxY = 1; }
-      const xScale = computeNiceTicks(minX, maxX, 5);
-      const yScale = computeNiceTicks(minY, maxY, 5);
+      const plotH = compact ? 84 : Math.max(80, Number(p.height) || 260);
+      const yTickTarget = Math.max(2, Math.floor(plotH / 40));
+      const xScale = computeTightTicks(minX, maxX, 10);
+      const yScale = computeTightTicks(minY, maxY, yTickTarget);
       const spanX = Math.max(1e-6, xScale.max - xScale.min);
       const spanY = Math.max(1e-6, yScale.max - yScale.min);
       const hasZ = isFinite(minZ) && isFinite(maxZ) && maxZ > minZ;
       const spanZ = hasZ ? maxZ - minZ : 1;
 
-      const plotH = compact ? 84 : 185;
       const pad = 4;
       const toXPct = (x) => pad + ((x - xScale.min) / spanX) * (100 - pad * 2);
       const toYPct = (y) => pad + ((yScale.max - y) / spanY) * (100 - pad * 2);
@@ -2024,7 +2114,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         ds.points.forEach((pt, pi) => {
           const ptId = `${ds.origIdx}:${pi}`;
           const isHov = hoveredKey === ptId;
-          const isDim = hoveredKey !== "" && !isHov;
+          const isDim = hoveredDsIdx >= 0 && hoveredDsIdx !== ds.origIdx;
           const xPct = toXPct(pt.x);
           const yPct = toYPct(pt.y);
           const baseSize =
@@ -2033,7 +2123,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
               : compact
               ? 6
               : 8;
-          const dotSize = isHov ? baseSize + 3 : baseSize;
+          const dotSize = isHov ? Math.round(baseSize * 1.5) : baseSize;
 
           if (isHov) {
             hoveredInfo = { ds, pt, xPct };
@@ -2051,7 +2141,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
             .bg(ds.color)
             .border_1()
             .border_color(canvasBg)
-            .when(isDim, (el) => el.opacity(0.35));
+            .when(isDim, (el) => el.opacity(0.3));
 
           if (interactive && !compact) {
             dot = dot
@@ -2066,41 +2156,8 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         });
       }
 
-      const yAxis = compact
-        ? null
-        : div()
-            .h(plotH)
-            .pr(8)
-            .flex()
-            .flex_col()
-            .justify_between()
-            .items_end()
-            .flex_none()
-            .children(
-              [...yScale.ticks].reverse().map((tk) =>
-                div()
-                  .text_size(COMPACT_TYPE.xs)
-                  .text_color(t.dim)
-                  .child(formatCompactNum(tk))
-              )
-            );
-
-      const xAxisRow = compact
-        ? null
-        : div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .justify_between()
-            .pt(5)
-            .children(
-              xScale.ticks.map((tk) =>
-                div()
-                  .text_size(COMPACT_TYPE.xs)
-                  .text_color(t.dim)
-                  .child(formatCompactNum(tk))
-              )
-            );
+      const yAxis = compact ? null : renderPositionedYAxis(yScale.ticks, toYPct, plotH, t);
+      const xAxisRow = compact ? null : renderPositionedXAxis(xScale.ticks, toXPct, t);
 
       const plotCol = div()
         .relative()
