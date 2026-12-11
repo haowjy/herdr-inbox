@@ -14,6 +14,7 @@ import {
   shared,
   spaces,
   terminals,
+  theme,
   watchFolder,
   window as herdrWindow,
 } from "herdr";
@@ -484,6 +485,9 @@ class DashboardCoordinator {
     this.imageDims = new Map();
     // Clearing the last run's image copies, started by the first copy
     this.imageCacheCleared = null;
+    // "${themeKey}\0${code}" -> { status, rel?, src?, w?, h?, error?, loadingSince?, gen }
+    this.mermaidCache = new Map();
+    this.mermaidCacheCleared = null;
     // Whether the optional `viewer` mod is installed locally (for remote HTML / localhost tunneling)
     this.hasViewerMod = false;
   }
@@ -2076,6 +2080,124 @@ class DashboardCoordinator {
           this.notifyAll();
         }
       }
+    });
+  }
+
+  mermaidThemeSpec() {
+    const t = theme();
+    const colors = {
+      bg: t.surface || t.background || "#17191d",
+      fg: t.foreground || "#eeeeef",
+      accent: t.accent || undefined,
+      muted: t.muted || undefined,
+      border: t.border || undefined,
+      surface: t.raised && t.raised !== (t.surface || t.background) ? t.raised : undefined,
+    };
+    return {
+      colors,
+      themeKey: JSON.stringify([
+        colors.bg,
+        colors.fg,
+        colors.accent ?? "",
+        colors.muted ?? "",
+        colors.border ?? "",
+        colors.surface ?? "",
+      ]),
+    };
+  }
+
+  resolveMermaid(rawCode, liveCx = null) {
+    const code = String(rawCode ?? "").trim();
+    if (!code) return { status: "error", error: "Empty Mermaid diagram" };
+    const spec = this.mermaidThemeSpec();
+    const mapKey = `${spec.themeKey}\0${code}`;
+    const entry = this.mermaidCache.get(mapKey);
+    if (entry?.status === "ready") return entry;
+    if (entry?.status === "error") return entry;
+    const now = Date.now();
+    if (entry?.loadingSince && now - entry.loadingSince < IMAGE_LOAD_STALE_MS) {
+      return { status: "loading" };
+    }
+    const runner = liveCx || this.ownerCx;
+    if (runner && !checking()) {
+      this.renderMermaid(runner, mapKey, code, spec);
+    }
+    return { status: "loading" };
+  }
+
+  renderMermaid(runner, mapKey, code, spec) {
+    const prev = this.mermaidCache.get(mapKey);
+    const gen = (prev?.gen ?? 0) + 1;
+    this.mermaidCache.set(mapKey, { status: "loading", loadingSince: Date.now(), gen });
+
+    runner.spawn(async () => {
+      const cacheDir = `${appHome()}/data/mermaid-cache`;
+      const rel = `data/mermaid-cache/m-${fnv1a(code)}-${fnv1a(spec.themeKey)}-g${gen}.svg`;
+      const dest = `${appHome()}/${rel}`;
+      const scriptPath = `${appHome()}/mods/openui-dashboard/mermaid-render.cjs`;
+      let tempInput = null;
+      let next = null;
+
+      try {
+        this.mermaidCacheCleared ??= LOCAL_IO.rmDir(cacheDir);
+        await this.mermaidCacheCleared;
+        await fs.mkdir(cacheDir, { recursive: true });
+
+        const args = [
+          scriptPath,
+          "--out",
+          dest,
+          "--colors",
+          JSON.stringify(spec.colors),
+          "--font",
+          "Inter, DejaVu Sans, sans-serif",
+        ];
+        if (code.length > 60000) {
+          tempInput = `${dest}.mmd`;
+          await fs.writeFile(tempInput, code);
+          args.push("--file", tempInput);
+        } else {
+          args.push("--code", code);
+        }
+
+        // Always run on herdr's own machine (never `on: page.machine`).
+        const res = await exec("node", args, { timeout: 20000 });
+        if (res.code === 0) {
+          let w = 400;
+          let h = 280;
+          try {
+            const meta = JSON.parse(res.stdout || "{}");
+            if (Number.isFinite(meta.w) && meta.w > 0) w = meta.w;
+            if (Number.isFinite(meta.h) && meta.h > 0) h = meta.h;
+          } catch {}
+          next = { status: "ready", rel, src: rel, w, h, gen };
+        } else {
+          const rawErr = String(res.stderr || res.stdout || "").split(/\r?\n/).find((l) => l.trim()) || "";
+          const errMsg = /enoent|not found|cannot find/i.test(rawErr)
+            ? "Node.js is required to render Mermaid diagrams"
+            : rawErr.trim() || `node exited with code ${res.code}`;
+          next = { status: "error", error: errMsg, gen };
+        }
+      } catch (err) {
+        const rawErr = String(err?.message || err || "").split(/\r?\n/)[0].trim();
+        const errMsg = /enoent|not found|spawn/i.test(rawErr)
+          ? "Node.js is required to render Mermaid diagrams"
+          : rawErr || "Failed to run mermaid renderer";
+        next = { status: "error", error: errMsg, gen };
+      } finally {
+        if (tempInput) await LOCAL_IO.unlink(tempInput).catch(() => {});
+      }
+
+      if (this.mermaidCache.get(mapKey)?.gen !== gen) {
+        if (next?.status === "ready") await LOCAL_IO.unlink(dest).catch(() => {});
+        return;
+      }
+
+      if (next.status === "ready") {
+        this.imageDims.set(rel, { w: next.w, h: next.h });
+      }
+      this.mermaidCache.set(mapKey, next);
+      this.notifyAll();
     });
   }
 

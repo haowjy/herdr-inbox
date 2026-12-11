@@ -9,6 +9,7 @@
     "Separator",
     "TextContent",
     "MarkDownRenderer",
+    "MermaidDiagram",
     "Callout",
     "TextCallout",
     "TagBlock",

@@ -168,6 +168,16 @@ export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []
     description: "Monospace code block with language label.",
   });
 
+  const MermaidDiagram = defineComponent({
+    name: "MermaidDiagram",
+    props: z.object({
+      code: z.string(),
+      title: z.string().optional(),
+    }),
+    description:
+      "Renders a Mermaid diagram (flowchart, sequence, state, class, ER). Put the diagram-type header on its own line (use \\n for newlines) and keep it under ~40 nodes. Optional title.",
+  });
+
   const Separator = defineComponent({
     name: "Separator",
     props: z.object({
@@ -964,6 +974,7 @@ export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []
     ListBlock,
     ListItem,
     CodeBlock,
+    MermaidDiagram,
     Separator,
     SingleStackedBarChart,
     Series,
@@ -1089,6 +1100,7 @@ export const MINIMAL_CORE_COMPONENTS = [
   "CardHeader",
   "TextContent",
   "MarkDownRenderer",
+  "MermaidDiagram",
   "Callout",
   "TagBlock",
   "Table",
@@ -1107,6 +1119,7 @@ export const DEFAULT_CORE_COMPONENTS = [
   "Separator",
   "TextContent",
   "MarkDownRenderer",
+  "MermaidDiagram",
   "Callout",
   "TextCallout",
   "TagBlock",

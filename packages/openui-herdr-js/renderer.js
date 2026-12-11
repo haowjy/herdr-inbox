@@ -175,6 +175,7 @@ export function renderOpenUI(page, opts = {}) {
   setRenderHooks({
     idPrefix,
     resolveImageSrc: opts.resolveImageSrc ?? callbacks.resolveImageSrc ?? null,
+    resolveMermaid: opts.resolveMermaid ?? callbacks.resolveMermaid ?? null,
     onImageClick: interactive ? (opts.onImageClick ?? callbacks.onImageClick ?? null) : null,
     onOpenUrl: interactive ? (opts.onOpenUrl ?? callbacks.onOpenUrl ?? null) : null,
   });

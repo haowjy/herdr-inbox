@@ -34,6 +34,7 @@ function presetConfig(preset = "dashboard") {
   const allNames = [
     ...new Set([
       ...MINIMAL_CORE_COMPONENTS,
+      ...DEFAULT_CORE_COMPONENTS,
       ...COMPONENT_GROUPS.flatMap((g) => g.components),
     ]),
   ];

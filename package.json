@@ -8,10 +8,11 @@
   },
   "scripts": {
     "bundle": "node scripts/bundle-lang-core.mjs",
+    "bundle:mermaid": "node scripts/bundle-mermaid.mjs",
     "sync:renderer": "node scripts/sync-openui-herdr.mjs",
     "prompt": "node scripts/generate-prompt.mjs",
     "config:reset": "node scripts/generate-prompt.mjs --reset-config",
-    "build": "npm run bundle && npm run sync:renderer && npm run prompt",
+    "build": "npm run bundle && npm run bundle:mermaid && npm run sync:renderer && npm run prompt",
     "test": "node scripts/test-openui-herdr.mjs",
     "serve": "node bin/openui-dashboard-serve.mjs"
   },
@@ -19,6 +20,7 @@
     "@openuidev/lang-core": "1.3.0",
     "@openuidev/react-lang": "^1.3.0",
     "@openuidev/react-ui": "^0.20.3",
+    "beautiful-mermaid": "^1.1.3",
     "esbuild": "0.27.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

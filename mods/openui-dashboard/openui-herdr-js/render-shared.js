@@ -77,6 +77,10 @@ export function setRenderHooks(hooks) {
   imageSeq = 0;
 }
 
+export function getRenderHooks() {
+  return renderHooks;
+}
+
 /** A click handler that opens an @OpenUrl target for this render's page, or null when the
  *  target can't be opened (the button shows disabled). */
 export function urlOpener(url) {

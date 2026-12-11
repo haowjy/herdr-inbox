@@ -25,3 +25,10 @@ Lead with what needs the user's eyes or decision, and show rather than tell:
 - **Decisions up front:** one card per open decision with concrete options and a clear recommendation — never bury questions in prose.
 - **Show the evidence visually:** embed screenshots or mockups (`ImageBlock`/`ImageGallery`) instead of naming image paths, use charts for metrics/trends, and tables (`Table`) for diffs or comparisons (see `PROMPT.md`'s reference table for extra components).
 - **Tuck detail behind tabs or links:** use `Tabs` / `Accordion` for secondary detail, `@OpenUrl("dashboard://<pageId>")` to jump to another agent's dashboard or a sibling sub-dashboard (`$PAGE_DIR--<name>`), and `@OpenUrl("/abs/path/to/index.html")` to open standalone HTML / Atlas pages.
+
+## Draw it
+
+When explaining how parts connect, what happens in what order, or how a state machine behaves, draw it instead of describing it in prose:
+- **Boxes and arrows** (flowcharts, sequences, state machines, class or ER diagrams): use `MermaidDiagram(code, title?)` directly in the `.oui` page — put the diagram-type header on its own line (`\n`) and keep diagrams under ~40 nodes.
+- **A linear sequence or plan:** `Steps`.
+- **Options compared on the same points:** `Table` or `CompositeCardBlock`.
