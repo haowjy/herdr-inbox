@@ -32,6 +32,10 @@ export function renderOpenUI(page, opts = {}) {
   const pushOverlay = opts.pushOverlay ?? null;
   let focusScopeCollector = null;
 
+  function registerFocusTarget(target) {
+    if (focusScopeCollector && target) focusScopeCollector.push(target);
+  }
+
   // A keyboard-reachable control: a Tab stop that tracks a focus handle (keys
   // travel the focus path, so without one on_key_down never fires) and takes
   // focus on mouse down. The press stops there so a clickable card or the page
@@ -40,7 +44,13 @@ export function renderOpenUI(page, opts = {}) {
   // Don't add another stop_propagation mouse-down on the same element: it can
   // run first and swallow the focus.
   function focusable(el, id, opts = false) {
-    if (focusScopeCollector && id) focusScopeCollector.push(id);
+    if (focusScopeCollector && id) {
+      focusScopeCollector.push({
+        id,
+        isFocused: () => Boolean(getFocusHandle?.(id)?.is_focused()),
+        focus: () => getFocusHandle?.(id)?.focus(),
+      });
+    }
     const propagate = typeof opts === "boolean" ? opts : Boolean(opts?.propagate);
     const onMouseDown = typeof opts === "object" && opts ? opts.onMouseDown ?? null : null;
     const handle = interactive ? getFocusHandle?.(id) : null;
@@ -118,14 +128,15 @@ export function renderOpenUI(page, opts = {}) {
     pushOverlay,
     withFocusCollector(fn) {
       const prev = focusScopeCollector;
-      const ids = [];
-      focusScopeCollector = ids;
+      const targets = [];
+      focusScopeCollector = targets;
       try {
-        return { result: fn(), focusIds: ids };
+        return { result: fn(), focusTargets: targets };
       } finally {
         focusScopeCollector = prev;
       }
     },
+    registerFocusTarget,
     focusable,
   };
 

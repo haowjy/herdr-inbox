@@ -2166,6 +2166,11 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .text_color(t.foreground)
             .child(String(val));
         }
+        ctx.registerFocusTarget?.({
+          id: `${keyId}-sl-in-${thumbIdx}`,
+          isFocused: () => Boolean(ctx.isTextFocused?.(formKey, fname)),
+          focus: () => st.focus?.(),
+        });
         const curText = String(st.value() ?? "").trim();
         const curNum = Number(curText);
         const invalid = curText === "" || !Number.isFinite(curNum) || curNum < min || curNum > max;
@@ -2952,6 +2957,11 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       if (!state) {
         return div().text_size(TYPE.sm).text_color(t.muted).child(String(p.placeholder ?? ""));
       }
+      ctx.registerFocusTarget?.({
+        id: `${keyId}-text`,
+        isFocused: () => Boolean(ctx.isTextFocused?.(formKey, fieldName)),
+        focus: () => state.focus?.(),
+      });
       const isFocused = Boolean(ctx.isTextFocused?.(formKey, fieldName));
       const ringColor = hasError
         ? t.blocked + "40"

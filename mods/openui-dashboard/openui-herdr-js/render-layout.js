@@ -573,7 +573,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       const closeBtnId = `${keyId}-close`;
 
       const buildDialog = () => {
-        const { result: kids, focusIds: childFocusIds } = ctx.withFocusCollector
+        const { result: kids, focusTargets: childTargets } = ctx.withFocusCollector
           ? ctx.withFocusCollector(() =>
               (Array.isArray(p.children) ? p.children : [])
                 .map((c) => renderNode(c, activeFormKey))
@@ -583,10 +583,17 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
               result: (Array.isArray(p.children) ? p.children : [])
                 .map((c) => renderNode(c, activeFormKey))
                 .filter(Boolean),
-              focusIds: [],
+              focusTargets: [],
             };
 
-        const trapIds = [closeBtnId, ...childFocusIds];
+        const trapTargets = [
+          {
+            id: closeBtnId,
+            isFocused: () => Boolean(getFocusHandle(closeBtnId)?.is_focused()),
+            focus: () => getFocusHandle(closeBtnId)?.focus(),
+          },
+          ...childTargets,
+        ];
 
         let closeBtn = BaseButton.new(closeBtnId)
           .w(28)
@@ -635,14 +642,14 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                 closeModal();
                 return;
               }
-              if (e.key === "tab" && trapIds.length > 0) {
+              if (e.key === "tab" && trapTargets.length > 0) {
                 cx.stop_propagation();
-                const curIdx = trapIds.findIndex((id) => getFocusHandle(id)?.is_focused());
+                const curIdx = trapTargets.findIndex((target) => target.isFocused());
                 const reverse = Boolean(e.modifiers?.shift);
                 let nextIdx;
-                if (curIdx < 0) nextIdx = reverse ? trapIds.length - 1 : 0;
-                else nextIdx = (curIdx + (reverse ? -1 : 1) + trapIds.length) % trapIds.length;
-                getFocusHandle(trapIds[nextIdx])?.focus();
+                if (curIdx < 0) nextIdx = reverse ? trapTargets.length - 1 : 0;
+                else nextIdx = (curIdx + (reverse ? -1 : 1) + trapTargets.length) % trapTargets.length;
+                trapTargets[nextIdx]?.focus();
               }
             });
           })
@@ -663,7 +670,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                   .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
                   .font_semibold()
                   .text_color(t.foreground)
-                  .child(selectablePlain(`${keyId}-mtitle`, p.title ?? "", interactive && !compact))
+                  .child(selectablePlain(`${keyId}-mtitle`, p.title ?? "", interactive && !compact, null, { bold: true }))
               )
               .child(closeBtn)
           )
