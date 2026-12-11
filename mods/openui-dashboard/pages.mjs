@@ -17,7 +17,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createOpenUI } from "./lang-core.js";
 import { createOpenUIHerdrLibrary } from "./openui-herdr-js/library.js";
-import { analyzeControls, parseAnswersJsonl, parsePageId } from "./core.js";
+import {
+  analyzeControls,
+  extractButtonAction,
+  isSafeName,
+  parseAnswersJsonl,
+  parseDashboardLink,
+  parsePageId,
+} from "./core.js";
 
 const MOD_DIR = path.dirname(fileURLToPath(import.meta.url));
 
@@ -27,8 +34,10 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === "--all") opts.all = true;
     else if (a === "--json") opts.json = true;
-    else if (a === "--dir" && argv[i + 1]) opts.dir = path.resolve(argv[++i]);
-    else if (a === "-h" || a === "--help") opts.help = true;
+    else if (a === "--dir") {
+      if (!argv[i + 1]) throw new Error("--dir requires a path");
+      opts.dir = path.resolve(argv[++i]);
+    } else if (a === "-h" || a === "--help") opts.help = true;
     else throw new Error(`unknown argument: ${a}`);
   }
   return opts;
@@ -52,64 +61,115 @@ function read(file) {
   }
 }
 
+function readJson(file, fallback) {
+  const raw = read(file);
+  if (raw === null) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
 function makeParser() {
   const ui = createOpenUI();
-  const config = JSON.parse(read(path.join(MOD_DIR, "config.json")) ?? "null");
+  const config = readJson(path.join(MOD_DIR, "config.json"), null);
   const { library } = createOpenUIHerdrLibrary(ui, config);
   return ui.createParser(library.toJSONSchema(), "Stack");
 }
 
-// First CardHeader's title, else the folder name: what the user sees on top.
-function titleOf(source, fallback) {
-  const m = /CardHeader\(\s*"((?:[^"\\]|\\.)*)"/.exec(source);
-  return m ? JSON.parse(`"${m[1]}"`) : fallback;
-}
+// First CardHeader's title (else folder name) and every @OpenUrl("dashboard://...")
+// link in the rendered AST, ignoring unreferenced statements and prose/code blocks.
+function titleAndLinks(root, fallback) {
+  let title = null;
+  const links = new Set();
+  const seen = new WeakSet();
 
-function linksOf(source) {
-  const out = new Set();
-  for (const m of source.matchAll(/dashboard:\/\/([^"\s)]+)/g)) out.add(m[1].replace(/\/+$/, ""));
-  return [...out];
+  function walk(val) {
+    if (!val || typeof val !== "object") return;
+    if (seen.has(val)) return;
+    seen.add(val);
+    if (Array.isArray(val)) {
+      for (const item of val) walk(item);
+      return;
+    }
+    if (val.type === "element") {
+      if (title === null && val.typeName === "CardHeader") {
+        const t = String(val.props?.title ?? "").trim();
+        if (t) title = t;
+      }
+      if (val.props?.action && typeof val.props.action === "object") {
+        const act = extractButtonAction(val);
+        if (act.kind === "open_url") {
+          const target = parseDashboardLink(act.url);
+          if (target) links.add(target);
+        }
+      }
+      if (val.props && typeof val.props === "object") {
+        for (const [k, v] of Object.entries(val.props)) {
+          if (k !== "action") walk(v);
+        }
+      }
+      return;
+    }
+    for (const v of Object.values(val)) {
+      if (v && typeof v === "object") walk(v);
+    }
+  }
+
+  walk(root);
+  return { title: title ?? fallback, links: [...links] };
 }
 
 function loadPages(dir) {
   const parser = makeParser();
   const pages = new Map();
+  const unanswered = new Map();
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (!ent.isDirectory()) continue;
+    if (!ent.isDirectory() || !isSafeName(ent.name)) continue;
     const pageDir = path.join(dir, ent.name);
     const source = read(path.join(pageDir, "page.oui"));
     if (source === null) continue;
-    const meta = JSON.parse(read(path.join(pageDir, "meta.json")) ?? "{}");
+    const meta = readJson(path.join(pageDir, "meta.json"), {});
     const parsed = parser.parse(source);
     const controls = parsed.root ? analyzeControls(parsed.root, source).controls : [];
     const sent = parseAnswersJsonl(read(path.join(pageDir, "answers.jsonl")) ?? "");
-    const ended = Boolean(meta.ended);
+    const { title, links } = titleAndLinks(parsed.root, ent.name);
     const { subName, baseTerminal } = parsePageId(ent.name);
+    unanswered.set(ent.name, controls.filter((c) => !sent.has(c.key)).length);
     pages.set(ent.name, {
       pageId: ent.name,
       parent: subName ? baseTerminal : null,
-      title: titleOf(source, ent.name),
+      title,
       agent: meta.agent ?? null,
       space: meta.space ?? null,
       spaceName: meta.space_name ?? null,
-      ended,
-      waiting: ended ? 0 : controls.filter((c) => !sent.has(c.key)).length,
+      ended: Boolean(meta.ended),
+      waiting: 0,
       updatedAt: meta.updated_at ?? null,
-      links: linksOf(source),
+      links,
       dir: pageDir,
     });
   }
-  // A sub-dashboard has its parent's terminal, so it inherits space and liveness.
+  // A sub-dashboard has its parent's terminal, so it inherits space and liveness
+  // before waiting counts are derived.
   for (const p of pages.values()) {
     const parent = p.parent && pages.get(p.parent);
-    if (!parent) continue;
-    p.space ??= parent.space;
-    p.spaceName ??= parent.spaceName;
-    p.agent ??= parent.agent;
-    p.ended = parent.ended;
+    if (parent) {
+      if (parent.space != null) {
+        p.space = parent.space;
+        p.spaceName = parent.spaceName;
+      }
+      p.agent ??= parent.agent;
+      p.ended = parent.ended;
+    }
+    p.waiting = p.ended ? 0 : unanswered.get(p.pageId);
   }
   for (const p of pages.values()) {
-    p.subpages = [...pages.values()].filter((s) => s.parent === p.pageId).map((s) => s.pageId);
+    p.subpages = [...pages.values()]
+      .filter((s) => s.parent === p.pageId)
+      .map((s) => s.pageId)
+      .sort();
     p.brokenLinks = p.links.filter((l) => !pages.has(l));
   }
   return pages;
@@ -149,7 +209,11 @@ function main() {
     lines.push(`  ${bits.join(" · ")}${p.pageId === own?.pageId ? " · this is you" : ""}`);
     for (const id of p.subpages) {
       const s = pages.get(id);
-      lines.push(`  └ dashboard://${id}  ${s.title}${s.waiting ? ` · ${s.waiting} waiting` : ""}`);
+      const subBits = [
+        s.waiting ? `${s.waiting} waiting` : null,
+        s.brokenLinks.length ? `broken links: ${s.brokenLinks.join(", ")}` : null,
+      ].filter(Boolean);
+      lines.push(`  └ dashboard://${id}  ${s.title}${subBits.length ? ` · ${subBits.join(" · ")}` : ""}`);
     }
     const links = p.links.filter((l) => !p.subpages.includes(l));
     if (links.length) lines.push(`  links to: ${links.join(", ")}`);
