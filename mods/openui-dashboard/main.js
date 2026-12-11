@@ -421,7 +421,7 @@ export default class OpenUIDashboard extends View {
             }
           }
           if (entry.onChange) entry.onChange(val);
-          else coordinator.setFormField(pageId, formKey, fieldName, val);
+          else this.setViewFormField(pageId, formKey, fieldName, val, { focusComposer: false });
         });
         state.on("focus", (_e, evCx) => {
           this.focusedTextKeys.add(key);
@@ -499,6 +499,19 @@ export default class OpenUIDashboard extends View {
     }
     for (const id of [...this.pendingFocus]) {
       if (!seenIds.has(id)) this.pendingFocus.delete(id);
+    }
+  }
+
+  // Single view-owned edit path for both native text fields and renderer
+  // callbacks: stages the field/form and points the composer at its details.
+  // A question's pick also gives the details box the keyboard; a form field or
+  // native text edit keeps keyboard focus where the person is typing.
+  setViewFormField(pageId, formKey, fieldName, value, { focusComposer = true } = {}) {
+    coordinator.setFormField(pageId, formKey, fieldName, value);
+    const cur = coordinator.pages.get(pageId);
+    if (cur?.staged.has(formKey)) {
+      const question = focusComposer && Boolean(cur.analysis.choiceMeta?.has(formKey));
+      this.targetComposer(pageId, formKey, { focus: question });
     }
   }
 
@@ -1675,16 +1688,7 @@ export default class OpenUIDashboard extends View {
           getFormField: (formKey, fieldName, fallback) =>
             coordinator.getFormField(page, formKey, fieldName, fallback),
           setFormField: (formKey, fieldName, value) => {
-            coordinator.setFormField(page.pageId, formKey, fieldName, value);
-            // An edit stages its question or form: show its details in the
-            // composer. A question's pick also gives the details box the
-            // keyboard (arrow keys hand focus back to the next radio); a form
-            // field keeps it, since the person is still typing there.
-            const cur = coordinator.pages.get(page.pageId);
-            if (cur?.staged.has(formKey)) {
-              const question = Boolean(cur.analysis.choiceMeta?.has(formKey));
-              this.targetComposer(page.pageId, formKey, { focus: question });
-            }
+            this.setViewFormField(page.pageId, formKey, fieldName, value);
           },
           onFormSubmit: (formKey, label, message) => {
             coordinator.stageForm(page.pageId, formKey, label, message);
