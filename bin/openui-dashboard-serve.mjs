@@ -926,14 +926,8 @@ const INDEX_HTML = `<!doctype html>
     overflow-x: auto;
     display: flex;
     justify-content: center;
-    --bg: var(--openui-foreground, #ffffff);
-    --fg: var(--openui-text-neutral-primary, #18181b);
-    --accent: var(--openui-interactive-accent-default, #2563eb);
-    --muted: var(--openui-text-neutral-secondary, #646974);
-    --surface: var(--openui-sunk, #f1f2f4);
-    --border: color-mix(in srgb, var(--openui-text-neutral-primary, #18181b) 18%, var(--openui-foreground, #ffffff));
   }
-  .od-mermaid-svg svg {
+  .od-mermaid-svg img {
     display: block;
     max-width: 100%;
     height: auto;
