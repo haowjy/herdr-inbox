@@ -474,7 +474,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
         .id(`${keyId}-car-track`)
         .w_full()
         .min_w(0)
-        .overflow_hidden()
+        .overflow_x_scroll()
         .on_size_change((sz) => {
           if (sz?.width && Math.abs(sz.width - viewW) > 4) {
             setUiState(widthKey, Math.round(sz.width));
@@ -531,6 +531,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
         .relative()
         .w_full()
         .min_w(0)
+        .overflow_hidden()
         .child(track)
         .when(Boolean(leftFade), (el) => el.child(leftFade))
         .when(Boolean(rightFade), (el) => el.child(rightFade))

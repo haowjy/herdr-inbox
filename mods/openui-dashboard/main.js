@@ -1564,6 +1564,7 @@ export default class OpenUIDashboard extends View {
       .flex()
       .flex_col()
       .flex_1()
+      .min_w(0)
       .overflow_y_scroll()
       .p(16)
       .gap(12);
@@ -2117,7 +2118,9 @@ export default class OpenUIDashboard extends View {
           .child(
             div()
               .flex_1()
+              .min_w(0)
               .h_full()
+              .overflow_hidden()
               .child(this.renderPageView(this.selectedPageId, { inWindow: true, overlay: p.overlay ?? null }))
           )
       );
