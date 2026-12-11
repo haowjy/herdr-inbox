@@ -5,6 +5,7 @@ import {
   extractButtonAction,
   extractIconSpec,
   iconGlyph,
+  selectablePlain,
   urlOpener,
 } from "./render-shared.js";
 
@@ -38,11 +39,7 @@ function renderChoiceRows(items, opts) {
   const {
     keyPrefix,
     t,
-    canvasBg,
     disabled,
-    align = "start",
-    trailingIndicator = false,
-    accentRow = true,
     descSize = TYPE.sm,
     getItemKey,
     isSelected,
@@ -50,7 +47,7 @@ function renderChoiceRows(items, opts) {
     onSelect,
   } = opts;
 
-  const list = div().w_full().min_w(0).flex().flex_col().gap(6);
+  const list = div().w_full().min_w(0).flex().flex_col().gap(8);
   for (let i = 0; i < items.length; i++) {
     const item = items[i]?.props ?? {};
     const itemKey = getItemKey(item, i);
@@ -59,13 +56,12 @@ function renderChoiceRows(items, opts) {
     const body = div()
       .flex()
       .flex_col()
-      .gap(1)
+      .gap(2)
       .flex_1()
       .min_w(0)
       .child(
         div()
           .text_size(TYPE.md)
-          .font_medium()
           .text_color(t.foreground)
           .child(String(item.label ?? itemKey))
       )
@@ -82,24 +78,18 @@ function renderChoiceRows(items, opts) {
       .id(`${keyPrefix}-${i}`)
       .flex()
       .flex_row()
-      [align === "center" ? "items_center" : "items_start"]()
-      .when(trailingIndicator, (el) => el.justify_between())
-      .gap(trailingIndicator ? 10 : 8)
-      .px(10)
-      .py(7)
-      .rounded(RADIUS.md)
-      .bg(accentRow && active ? t.accent + "18" : canvasBg)
-      .border_1()
-      .border_color(accentRow && active ? t.accent : t.border);
-
-    row = trailingIndicator ? row.child(body).child(indicator) : row.child(indicator).child(body);
+      .items_start()
+      .gap(8)
+      .py(2)
+      .child(indicator)
+      .child(body);
 
     if (disabled) {
-      row = row.opacity(0.6);
+      row = row.opacity(0.55);
     } else {
       row = row
         .cursor_pointer()
-        .when(!(accentRow && active), (el) => el.hover((s) => s.bg(t.hover)))
+        .hover((s) => s.opacity(0.88))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(() => onSelect(itemKey, active));
     }
@@ -143,37 +133,44 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         };
       });
       const rowCount = colData.reduce((m, c) => Math.max(m, c.rows.length), 0);
+      const PAGE_SIZE = 10;
+      const totalPages = Math.max(1, Math.ceil(rowCount / PAGE_SIZE));
+      const pageStateKey = `tblpage:${node.statementId || keyId}`;
+      const rawPage = Number(getUiState(pageStateKey, 0)) || 0;
+      const curPage = Math.min(totalPages - 1, Math.max(0, rawPage));
+      const startRow = compact ? 0 : curPage * PAGE_SIZE;
+      const endRow = compact ? rowCount : Math.min(startRow + PAGE_SIZE, rowCount);
 
       const table = div()
         .w_full()
         .min_w(0)
         .flex()
         .flex_col()
-        .rounded(RADIUS.md)
+        .rounded(RADIUS.lg)
         .border_1()
         .border_color(t.border)
         .overflow_hidden();
 
+      const sel = interactive && !compact;
       table.child(
         div()
           .flex()
           .flex_row()
           .w_full()
-          .bg(t.raised)
           .border_b_1()
           .border_color(t.border)
-          .px(compact ? 6 : 10)
-          .py(compact ? 4 : 6)
-          .gap(8)
+          .px(compact ? 6 : 12)
+          .py(compact ? 5 : 9)
+          .gap(10)
           .children(
-            colData.map((c) =>
+            colData.map((c, ci) =>
               div()
                 .flex_1()
                 .min_w(0)
-                .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                .font_semibold()
+                .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                 .text_color(t.muted)
-                .child(c.label)
+                .when(c.type === "number", (el) => el.text_right())
+                .child(selectablePlain(`${keyId}-th-${ci}`, c.label, sel, t.muted))
             )
           )
       );
@@ -181,26 +178,27 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       if (rowCount === 0) {
         table.child(
           div()
-            .px(10)
-            .py(8)
+            .px(12)
+            .py(10)
             .text_size(TYPE.xs)
             .text_color(t.dim)
             .child(page.isQueryLoading ? "Loading…" : "No rows")
         );
       } else {
-        for (let r = 0; r < rowCount; r++) {
+        for (let r = startRow; r < endRow; r++) {
+          const visIdx = r - startRow;
           table.child(
             div()
               .flex()
               .flex_row()
               .w_full()
-              .px(compact ? 6 : 10)
-              .py(compact ? 4 : 6)
-              .gap(8)
-              .bg(r % 2 === 1 ? canvasBg : t.surface)
-              .when(r < rowCount - 1, (el) => el.border_b_1().border_color(t.border))
+              .px(compact ? 6 : 12)
+              .py(compact ? 5 : 9)
+              .gap(10)
+              .when(visIdx % 2 === 1, (el) => el.bg(canvasBg))
+              .when(r < endRow - 1, (el) => el.border_b_1().border_color(t.border))
               .children(
-                colData.map((c) => {
+                colData.map((c, ci) => {
                   const cell = c.rows[r];
                   const content =
                     cell && typeof cell === "object" && cell.type === "element"
@@ -208,14 +206,62 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                       : div()
                           .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                           .text_color(t.foreground)
-                          .child(cell == null ? "" : String(cell));
+                          .when(c.type === "number", (el) => el.text_right())
+                          .child(selectablePlain(`${keyId}-td-${r}-${ci}`, cell == null ? "" : String(cell), sel));
                   return div().flex_1().min_w(0).child(content);
                 })
               )
           );
         }
       }
-      return table;
+
+      if (compact || totalPages <= 1) return table;
+
+      const makePageBtn = (btnId, lbl, target, isDisabled) => {
+        let btn = div()
+          .id(btnId)
+          .w(26)
+          .h(26)
+          .rounded(RADIUS.md)
+          .border_1()
+          .border_color(t.border)
+          .flex()
+          .items_center()
+          .justify_center()
+          .text_size(TYPE.sm)
+          .text_color(t.foreground)
+          .child(lbl);
+        if (isDisabled || !interactive) {
+          btn = btn.opacity(0.35);
+        } else {
+          btn = btn
+            .cursor_pointer()
+            .hover((s) => s.bg(t.hover))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click(() => setUiState(pageStateKey, target));
+        }
+        return btn;
+      };
+
+      return div()
+        .w_full()
+        .min_w(0)
+        .flex()
+        .flex_col()
+        .gap(8)
+        .child(table)
+        .child(
+          div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_end()
+            .gap(8)
+            .child(makePageBtn(`${keyId}-pg-prev`, "‹", Math.max(0, curPage - 1), curPage <= 0))
+            .child(div().text_size(TYPE.xs).text_color(t.muted).child(`${curPage + 1} / ${totalPages}`))
+            .child(makePageBtn(`${keyId}-pg-next`, "›", Math.min(totalPages - 1, curPage + 1), curPage >= totalPages - 1))
+        );
     }
 
     case "Col":
@@ -262,7 +308,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                 .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                 .font_semibold()
                 .text_color(t.muted)
-                .child(String(c?.header || c?.key || `Col ${ci + 1}`))
+                .child(selectablePlain(`${keyId}-eth-${ci}`, c?.header || c?.key || `Col ${ci + 1}`, interactive && !compact, t.muted))
             )
           )
       );
@@ -382,15 +428,22 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
 
         let saveBtn = div()
           .id(`${keyId}-et-save`)
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(5)
           .px(12)
           .py(6)
           .rounded(RADIUS.md)
           .bg(t.solid)
-          .border_1()
-          .border_color(t.solid)
+          [staged ? "border_2" : "border_1"]()
+          .border_color(staged ? t.accent : sent ? t.done : t.solid)
           .text_size(TYPE.sm)
           .font_medium()
           .text_color(t.solid_foreground)
+          .when(Boolean(staged || sent), (el) =>
+            el.child(div().text_color(staged ? t.accent : t.done).font_semibold().child("✓"))
+          )
           .child("Save changes");
 
         if (disabled) {
@@ -404,12 +457,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         }
 
         wrap.child(div().flex().flex_row().items_center().gap(8).child(saveBtn));
-
-        if (staged) {
-          wrap.child(div().text_size(TYPE.xs).text_color(t.accent).child(`Staged:\n${staged.message}`));
-        } else if (sent) {
-          wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
-        }
       }
 
       return wrap;
@@ -420,7 +467,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
         .font_medium()
         .text_color(t.foreground)
-        .child(String(p.text ?? ""));
+        .child(selectablePlain(`${keyId}-lbl`, p.text ?? "", interactive && !compact));
     }
 
     case "Form": {
@@ -456,37 +503,11 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         if (btnEl) box.child(btnEl);
       }
 
-      if (interactive && staged) {
-        box.child(
-          div()
-            .px(8)
-            .py(5)
-            .rounded(RADIUS.md)
-            .bg(canvasBg)
-            .border_1()
-            .border_color(t.accent)
-            .text_size(TYPE.xs)
-            .text_color(t.accent)
-            .child(`Staged:\n${staged.message}`)
-        );
-      } else if (interactive && sent) {
-        box.child(
-          div()
-            .px(8)
-            .py(5)
-            .rounded(RADIUS.md)
-            .bg(canvasBg)
-            .border_1()
-            .border_color(t.done)
-            .text_size(TYPE.xs)
-            .text_color(t.done)
-            .child(`Submitted:\n${sent.message}`)
-        );
-      }
       return box;
     }
 
     case "FormControl": {
+      const sel = interactive && !compact;
       const col = div().w_full().min_w(0).flex().flex_col().gap(compact ? 2 : 5);
       if (p.label) {
         col.child(
@@ -494,7 +515,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
             .font_semibold()
             .text_color(t.foreground)
-            .child(String(p.label))
+            .child(selectablePlain(`${keyId}-fcl`, p.label, sel))
         );
       }
       if (p.input) {
@@ -502,7 +523,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         if (inp) col.child(inp);
       }
       if (p.hint && !compact) {
-        col.child(div().text_size(TYPE.xs).text_color(t.muted).child(String(p.hint)));
+        col.child(div().text_size(TYPE.xs).text_color(t.muted).child(selectablePlain(`${keyId}-fch`, p.hint, sel, t.muted)));
       }
       return col;
     }
@@ -519,9 +540,16 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         : p.defaultValue ?? null;
       const current = getFormField(formKey, fieldName, fallback);
 
-      const list = div().w_full().min_w(0).flex().flex_col().gap(compact ? 4 : 6);
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i]?.props ?? {};
+      const colsPerRow = compact
+        ? 1
+        : items.length <= 1
+        ? 1
+        : items.length === 2 || items.length === 4
+        ? 2
+        : 3;
+
+      const renderedCards = items.map((raw, i) => {
+        const item = raw?.props ?? {};
         const val = String(item.value ?? item.title ?? i);
         const selected = multi
           ? Array.isArray(current) && current.includes(val)
@@ -534,48 +562,24 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
 
         let card = div()
           .id(`${keyId}-opt-${i}`)
-          .w_full()
+          .flex_1()
           .min_w(0)
           .flex()
-          .flex_row()
+          .flex_col()
           .items_start()
-          .gap(8)
-          .p(compact ? 5 : 10)
-          .rounded(RADIUS.md)
-          .bg(selected ? t.accent + "18" : canvasBg)
+          .gap(compact ? 4 : 8)
+          .p(compact ? 6 : 10)
+          .rounded(RADIUS.lg)
+          .when(selected, (el) => el.bg(t.raised))
           .border_1()
           .border_color(selected ? t.accent : t.border)
+          .when(Boolean(topEl), (el) => el.child(topEl))
           .child(
             div()
-              .w(14)
-              .h(14)
-              .mt(2)
-              .flex_none()
-              .flex()
-              .items_center()
-              .justify_center()
-              .rounded(multi ? RADIUS.sm : RADIUS.full)
-              .border_1()
-              .border_color(selected ? t.accent : t.muted)
-              .bg(selected ? t.accent : t.surface)
-              .when(selected, (el) =>
-                multi
-                  ? el
-                      .text_size(COMPACT_TYPE.xs)
-                      .font_semibold()
-                      .text_color(t.accent_foreground)
-                      .child("✓")
-                  : el.child(div().w(6).h(6).rounded(RADIUS.full).bg(t.accent_foreground))
-              )
-          )
-          .child(
-            div()
+              .w_full()
               .flex()
               .flex_col()
               .gap(2)
-              .flex_1()
-              .min_w(0)
-              .when(Boolean(topEl), (el) => el.child(topEl))
               .child(
                 div()
                   .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
@@ -594,11 +598,11 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           );
 
         if (itemDisabled) {
-          card = card.opacity(0.6);
+          card = card.opacity(0.5);
         } else {
           card = card
             .cursor_pointer()
-            .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
+            .when(!selected, (el) => el.hover((s) => s.border_color(t.muted)))
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click(() => {
               if (multi) {
@@ -612,9 +616,23 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               }
             });
         }
-        list.child(card);
+        return card;
+      });
+
+      const grid = div().w_full().min_w(0).flex().flex_col().gap(compact ? 4 : 10);
+      for (let i = 0; i < renderedCards.length; i += colsPerRow) {
+        grid.child(
+          div()
+            .w_full()
+            .min_w(0)
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .gap(compact ? 4 : 10)
+            .children(renderedCards.slice(i, i + colsPerRow))
+        );
       }
-      return list;
+      return grid;
     }
 
     case "Chips": {
@@ -657,16 +675,16 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               .flex()
               .flex_row()
               .items_center()
-              .gap(5)
+              .gap(6)
               .px(compact ? 7 : 10)
               .py(compact ? 3 : 5)
-              .rounded(RADIUS.full)
-              .bg(selected ? t.accent + "22" : t.raised)
+              .rounded(RADIUS.md)
+              .when(selected, (el) => el.bg(t.accent + "1a"))
               .border_1()
               .border_color(selected ? t.accent : t.border)
               .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
               .font_medium()
-              .text_color(selected ? t.accent : t.foreground)
+              .text_color(t.foreground)
               .when(Boolean(glyph), (el) => el.child(div().text_size(TYPE.xs).child(glyph)))
               .child(lbl);
 
@@ -715,7 +733,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         max,
         step
       );
-      const pct = Math.min(100, Math.max(0, ((curVal - min) / Math.max(1e-6, max - min)) * 100));
 
       const tickCount = Math.min(10, Math.max(4, Math.round((max - min) / Math.max(1e-6, step))));
       const ticks = [];
@@ -773,11 +790,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .flex()
         .flex_col()
         .gap(6)
-        .p(compact ? 6 : 10)
-        .rounded(RADIUS.md)
-        .bg(canvasBg)
-        .border_1()
-        .border_color(t.border)
         .child(
           div()
             .flex()
@@ -787,20 +799,22 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .gap(8)
             .child(
               div()
-                .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                .text_color(t.muted)
-                .child(p.label ? String(p.label) : `${min} – ${max}`)
+                .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
+                .text_color(t.foreground)
+                .child(p.label ? selectablePlain(`${keyId}-sl-lbl`, p.label, interactive && !compact) : "")
             )
             .child(
               div()
-                .px(6)
+                .px(8)
                 .py(2)
-                .rounded(RADIUS.sm)
-                .bg(t.raised)
-                .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                .font_semibold()
-                .text_color(t.accent)
-                .child(`${curVal} (${pct.toFixed(0)}%)`)
+                .rounded(RADIUS.md)
+                .bg(canvasBg)
+                .border_1()
+                .border_color(t.border)
+                .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
+                .font_medium()
+                .text_color(t.foreground)
+                .child(selectablePlain(`${keyId}-sl-val`, String(curVal), interactive && !compact))
             )
         )
         .child(
@@ -818,10 +832,23 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(3)
+                .gap(2)
                 .children(ticks)
             )
             .child(makeStepBtn(`${keyId}-sl-inc`, "+", step))
+        )
+        .when(!compact, (el) =>
+          el.child(
+            div()
+              .w_full()
+              .flex()
+              .flex_row()
+              .justify_between()
+              .text_size(TYPE.xs)
+              .text_color(t.muted)
+              .child(String(min))
+              .child(String(max))
+          )
         );
     }
 
@@ -901,15 +928,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                     ? Input.new(state).text_size(TYPE.sm).text_color(t.foreground)
                     : div().text_size(TYPE.sm).text_color(t.muted).child(current || placeholder)
                 )
-            )
-            .when(Boolean(current), (el) =>
-              el.child(
-                div()
-                  .text_size(TYPE.xs)
-                  .text_color(t.accent)
-                  .whitespace_nowrap()
-                  .child(current)
-              )
             )
         )
         .when(!disabled, (el) =>
@@ -1025,18 +1043,15 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       return renderChoiceRows(items, {
         keyPrefix: `${keyId}-sw`,
         t,
-        canvasBg,
         disabled,
-        align: "center",
-        trailingIndicator: true,
-        accentRow: false,
-        descSize: TYPE.xs,
+        descSize: TYPE.sm,
         getItemKey: (item, i) => String(item.name ?? item.label ?? i),
         isSelected: (itemName) => Boolean(current && current[itemName]),
         renderIndicator: (on) =>
           div()
-            .w(30)
+            .w(28)
             .h(16)
+            .mt(2)
             .flex_none()
             .rounded(RADIUS.full)
             .bg(on ? t.accent : t.raised)
@@ -1046,7 +1061,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .items_center()
             .px(2)
             [on ? "justify_end" : "justify_start"]()
-            .child(div().w(10).h(10).rounded(RADIUS.full).bg(on ? t.accent_foreground : t.muted)),
+            .child(div().w(10).h(10).rounded(RADIUS.full).bg(on ? t.accent_foreground : t.surface)),
         onSelect: (itemName, on) =>
           setFormField(formKey, fieldName, { ...(current || {}), [itemName]: !on }),
       });
@@ -1103,10 +1118,12 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .w_full()
             .flex()
             .flex_col()
+            .py(4)
             .rounded(RADIUS.md)
             .bg(popoverBg)
             .border_1()
             .border_color(t.border)
+            .shadow_md()
             .overflow_hidden()
             .children(
               items.map((it, idx) => {
@@ -1115,19 +1132,25 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                 const isSel = String(current) === val;
                 return div()
                   .id(`${keyId}-sel-opt-${idx}`)
+                  .flex()
+                  .flex_row()
+                  .items_center()
+                  .justify_between()
+                  .gap(8)
                   .px(10)
                   .py(6)
                   .bg(isSel ? t.selected : popoverBg)
                   .hover((s) => s.bg(t.hover))
                   .text_size(TYPE.sm)
-                  .text_color(isSel ? t.accent : t.foreground)
+                  .text_color(t.foreground)
                   .cursor_pointer()
                   .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                   .on_click(() => {
                     setFormField(formKey, fieldName, val);
                     setUiState(openKey, false);
                   })
-                  .child(lbl);
+                  .child(lbl)
+                  .when(isSel, (el) => el.child(div().text_size(TYPE.xs).text_color(t.accent).child("✓")));
               })
             )
         );
@@ -1187,12 +1210,12 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const staged = ctrlKey ? page.staged?.get(ctrlKey) ?? null : null;
       const dir = p.direction === "column" ? "column" : "row";
 
-      const wrap = div().flex().flex_col().gap(6).w_full();
-      const row = div()
+      return div()
+        .w_full()
         .flex()
         [dir === "row" ? "flex_row" : "flex_col"]()
         .flex_wrap()
-        .gap(6)
+        .gap(8)
         .children(
           btns.map((b, i) =>
             renderButton(b, `${keyId}-b${i}`, {
@@ -1209,51 +1232,24 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             })
           )
         );
-      wrap.child(row);
-
-      if (interactive && staged) {
-        wrap.child(
-          div()
-            .text_size(TYPE.xs)
-            .text_color(t.accent)
-            .child(`Staged: ${staged.message} (click again to unstage)`)
-        );
-      } else if (interactive && sent) {
-        wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
-      }
-      return wrap;
     }
 
     case "Button": {
       const ctrlKey = page.analysis?.nodeToControlKey?.get(node) ?? null;
       const sent = ctrlKey ? page.sentMap?.get(ctrlKey) ?? null : null;
       const staged = ctrlKey ? page.staged?.get(ctrlKey) ?? null : null;
-      const wrap = div().flex().flex_col().gap(4);
-      wrap.child(
-        renderButton(node, keyId, {
-          t,
-          page,
-          ctrlKey,
-          sent,
-          staged,
-          controlsDisabled,
-          interactive,
-          compact,
-          onPress: null,
-          onAction,
-        })
-      );
-      if (interactive && staged) {
-        wrap.child(
-          div()
-            .text_size(TYPE.xs)
-            .text_color(t.accent)
-            .child(`Staged: ${staged.message} (click again to unstage)`)
-        );
-      } else if (interactive && sent) {
-        wrap.child(div().text_size(TYPE.xs).text_color(t.done).child(`Sent: ${sent.message}`));
-      }
-      return wrap;
+      return renderButton(node, keyId, {
+        t,
+        page,
+        ctrlKey,
+        sent,
+        staged,
+        controlsDisabled,
+        interactive,
+        compact,
+        onPress: null,
+        onAction,
+      });
     }
 
     case "IconButton": {
@@ -1262,10 +1258,11 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const staged = ctrlKey ? page.staged?.get(ctrlKey) ?? null : null;
       const act = extractButtonAction(node);
       const variant = p.variant ?? "secondary";
+      const isDestructive = p.type === "destructive";
       const size = p.size ?? "medium";
       const isCircle = p.shape === "circle";
       const dimPx =
-        size === "extra-small" ? 24 : size === "small" ? 28 : size === "large" ? 38 : 32;
+        size === "extra-small" ? 28 : size === "small" ? 32 : size === "large" ? 40 : 36;
       const fontSize =
         size === "extra-small" ? TYPE.xs : size === "large" ? TYPE.lg : TYPE.sm;
       const isSelected = Boolean(staged && staged.message === act.message);
@@ -1276,29 +1273,42 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           ? !interactive || !openUrl
           : controlsDisabled;
 
-      let bg = t.raised;
+      let bg = null;
       let fg = t.foreground;
       let borderColor = t.border;
       let isSolidFill = false;
 
-      if (isSelected) {
-        bg = t.accent;
-        fg = t.accent_foreground;
-        borderColor = t.accent;
-        isSolidFill = true;
-      } else if (isSentChoice) {
-        bg = t.raised;
-        fg = t.done;
-        borderColor = t.done;
+      if (isDestructive) {
+        if (variant === "primary") {
+          bg = t.blocked;
+          fg = t.accent_foreground;
+          borderColor = t.blocked;
+          isSolidFill = true;
+        } else if (variant === "secondary") {
+          bg = t.blocked + "10";
+          fg = t.blocked;
+          borderColor = t.blocked + "55";
+        } else {
+          bg = null;
+          fg = t.blocked;
+          borderColor = "#00000000";
+        }
       } else if (variant === "primary") {
         bg = t.solid;
         fg = t.solid_foreground;
         borderColor = t.solid;
         isSolidFill = true;
       } else if (variant === "tertiary") {
-        bg = t.surface;
-        fg = t.muted;
-        borderColor = t.border;
+        bg = null;
+        fg = t.foreground;
+        borderColor = "#00000000";
+      }
+
+      if (isSelected) {
+        borderColor = t.accent;
+        if (!isSolidFill) bg = t.accent + "14";
+      } else if (isSentChoice) {
+        borderColor = t.done;
       }
 
       const spec = extractIconSpec(p.icon);
@@ -1310,8 +1320,8 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .h(dimPx)
         .flex_none()
         .rounded(isCircle ? RADIUS.full : RADIUS.md)
-        .bg(bg)
-        .border_1()
+        .when(Boolean(bg), (el) => el.bg(bg))
+        [isSelected ? "border_2" : "border_1"]()
         .border_color(borderColor)
         .flex()
         .items_center()
@@ -1326,7 +1336,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       } else {
         btn = btn
           .cursor_pointer()
-          .hover((s) => (isSolidFill ? s.opacity(0.9) : s.bg(t.hover).border_color(t.accent)))
+          .hover((s) => (isSolidFill ? s.opacity(0.9) : s.bg(t.hover)))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
             if (act.kind === "open_url") {
@@ -1380,55 +1390,103 @@ function renderButton(node, btnId, ctx) {
   const act = extractButtonAction(node);
   const variant = p.variant ?? "primary";
   const isDestructive = p.type === "destructive";
-  const isSelected = Boolean(staged && !onPress && staged.message === act.message);
-  const isSentChoice = Boolean(sent && !onPress && sent.message === act.message);
+  const size = p.size ?? "medium";
+  const isSelected = Boolean(
+    staged && (onPress ? true : staged.message === act.message)
+  );
+  const isSentChoice = Boolean(
+    !isSelected && sent && (onPress ? true : sent.message === act.message)
+  );
   const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
   const disabled =
     act.kind === "open_url"
       ? !interactive || !openUrl
       : controlsDisabled;
 
-  let bg = t.raised;
+  let bg = null;
   let fg = t.foreground;
   let borderColor = t.border;
   let isSolidFill = false;
 
-  if (isSelected) {
-    bg = t.accent;
-    fg = t.accent_foreground;
-    borderColor = t.accent;
-    isSolidFill = true;
-  } else if (isSentChoice) {
-    bg = t.raised;
-    fg = t.done;
-    borderColor = t.done;
-  } else if (isDestructive) {
-    bg = t.blocked;
-    fg = t.background;
-    borderColor = t.blocked;
-    isSolidFill = true;
+  if (isDestructive) {
+    if (variant === "primary") {
+      bg = t.blocked;
+      fg = t.accent_foreground;
+      borderColor = t.blocked;
+      isSolidFill = true;
+    } else if (variant === "secondary") {
+      bg = t.blocked + "10";
+      fg = t.blocked;
+      borderColor = t.blocked + "55";
+    } else {
+      bg = null;
+      fg = t.blocked;
+      borderColor = "#00000000";
+    }
   } else if (variant === "primary") {
     bg = t.solid;
     fg = t.solid_foreground;
     borderColor = t.solid;
     isSolidFill = true;
   } else if (variant === "tertiary") {
-    bg = t.surface;
-    fg = t.muted;
-    borderColor = t.border;
+    bg = null;
+    fg = t.foreground;
+    borderColor = "#00000000";
   }
+
+  // Layer staged/sent state on top of the React variant without colliding with primary's solid fill.
+  if (isSelected) {
+    borderColor = t.accent;
+    if (!isSolidFill) bg = t.accent + "14";
+  } else if (isSentChoice) {
+    borderColor = t.done;
+  }
+
+  const px = compact
+    ? 7
+    : size === "extra-small"
+    ? 8
+    : size === "small"
+    ? 10
+    : size === "large"
+    ? 14
+    : 12;
+  const py = compact
+    ? 3
+    : size === "extra-small"
+    ? 4
+    : size === "small"
+    ? 5
+    : size === "large"
+    ? 8
+    : 6;
+  const fontSize = compact
+    ? COMPACT_TYPE.sm
+    : size === "extra-small" || size === "small"
+    ? TYPE.xs
+    : TYPE.sm;
 
   let el = div()
     .id(btnId)
-    .px(compact ? 7 : 12)
-    .py(compact ? 3 : 6)
+    .flex()
+    .flex_row()
+    .items_center()
+    .gap(5)
+    .px(px)
+    .py(py)
     .rounded(RADIUS.md)
-    .bg(bg)
-    .border_1()
+    .when(Boolean(bg), (b) => b.bg(bg))
+    [isSelected ? "border_2" : "border_1"]()
     .border_color(borderColor)
-    .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
+    .text_size(fontSize)
     .font_medium()
     .text_color(fg)
+    .when(isSelected, (b) =>
+      b.child(div().text_color(isSolidFill ? fg : t.accent).font_semibold().child("✓"))
+    )
+    .when(isSentChoice, (b) =>
+      b.child(div().text_color(t.done).font_semibold().child("✓"))
+    )
     .child(act.label);
 
   if (disabled) {
@@ -1452,18 +1510,5 @@ function renderButton(node, btnId, ctx) {
       });
   }
 
-  if (interactive && !onPress && act.kind === "to_assistant" && act.message !== act.label) {
-    return div()
-      .flex()
-      .flex_col()
-      .gap(2)
-      .child(el)
-      .child(
-        div()
-          .text_size(TYPE.xs)
-          .text_color(t.dim)
-          .child(`→ ${act.message.length > 60 ? act.message.slice(0, 57) + "…" : act.message}`)
-      );
-  }
   return el;
 }

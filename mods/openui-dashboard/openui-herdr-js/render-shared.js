@@ -5,15 +5,15 @@ import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 
 export const GAP_PX = {
   none: 0,
-  xs: 4,
-  s: 6,
-  m: 10,
-  l: 14,
-  xl: 20,
-  "2xl": 28,
+  xs: 6,
+  s: 8,
+  m: 12,
+  l: 16,
+  xl: 22,
+  "2xl": 32,
 };
 
-export function resolveGap(gapProp, fallback = 10) {
+export function resolveGap(gapProp, fallback = 12) {
   if (typeof gapProp === "number" && Number.isFinite(gapProp)) return Math.max(0, gapProp);
   if (typeof gapProp === "string") {
     if (GAP_PX[gapProp] != null) return GAP_PX[gapProp];
@@ -26,7 +26,7 @@ export function resolveGap(gapProp, fallback = 10) {
 export function applyFlexProps(el, props, defaultDir = "column", defaultGap = "m") {
   const dir = props?.direction === "row" ? "row" : defaultDir;
   el = el.flex()[dir === "row" ? "flex_row" : "flex_col"]();
-  const gap = GAP_PX[props?.gap ?? defaultGap] ?? 10;
+  const gap = GAP_PX[props?.gap ?? defaultGap] ?? 12;
   el = el.gap(gap);
 
   if (props?.wrap) el = el.flex_wrap();
@@ -35,15 +35,19 @@ export function applyFlexProps(el, props, defaultDir = "column", defaultGap = "m
     case "start": el = el.items_start(); break;
     case "center": el = el.items_center(); break;
     case "end": el = el.items_end(); break;
+    case "stretch": el = el.items_stretch(); break;
+    case "baseline": el = el.items_baseline(); break;
     default: break;
   }
 
-  switch (props?.justify) {
+  const justify = props?.wrap && props?.justify === "between" ? "start" : props?.justify;
+  switch (justify) {
     case "start": el = el.justify_start(); break;
     case "center": el = el.justify_center(); break;
     case "end": el = el.justify_end(); break;
     case "between": el = el.justify_between(); break;
     case "around": el = el.justify_around(); break;
+    case "evenly": el = el.justify_evenly(); break;
     default: break;
   }
   return el;
@@ -92,12 +96,34 @@ export function urlOpener(url) {
   };
 }
 
-export function selectableText(id, text, interactive) {
-  if (!interactive) return String(text ?? "");
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+export function selectableText(id, text, interactive, color = null) {
+  const str = String(text ?? "");
+  if (!interactive || !str) return str;
   try {
-    return TextView.markdown(id, String(text ?? "")).selectable(true);
+    let el = TextView.markdown(id, str).selectable(true);
+    if (color) el = el.text_color(color);
+    return el;
   } catch {
-    return String(text ?? "");
+    return str;
+  }
+}
+
+export function selectablePlain(id, text, interactive, color = null) {
+  const str = String(text ?? "");
+  if (!interactive || !str) return str;
+  try {
+    let el = TextView.html(id, `<span>${escapeHtml(str)}</span>`).selectable(true);
+    if (color) el = el.text_color(color);
+    return el;
+  } catch {
+    return str;
   }
 }
 
@@ -111,7 +137,7 @@ export function variantColor(variant, t) {
     case "warning":
       return t.working;
     case "success":
-      return t.done;
+      return t.ansi2 || t.done;
     case "info":
       return t.accent;
     default:
@@ -130,7 +156,7 @@ export function chartPalette(t) {
   ];
 }
 
-export function renderChartLegend(items, t, compact, shape = "circle") {
+export function renderChartLegend(items, t, compact, shape = "circle", interactive = false, keyPrefix = "leg") {
   const radius = shape === "square" ? RADIUS.sm : RADIUS.full;
   return div()
     .flex()
@@ -138,8 +164,9 @@ export function renderChartLegend(items, t, compact, shape = "circle") {
     .flex_wrap()
     .gap(compact ? 6 : 10)
     .children(
-      items.map((it) =>
-        div()
+      items.map((it, idx) => {
+        const text = it.value != null ? `${it.label}: ${it.value}` : String(it.label);
+        return div()
           .flex()
           .flex_row()
           .items_center()
@@ -149,9 +176,9 @@ export function renderChartLegend(items, t, compact, shape = "circle") {
             div()
               .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
               .text_color(t.muted)
-              .child(it.value != null ? `${it.label}: ${it.value}` : String(it.label))
-          )
-      )
+              .child(selectablePlain(`${keyPrefix}-${idx}`, text, interactive && !compact, t.muted))
+          );
+      })
     );
 }
 
@@ -407,9 +434,10 @@ export function renderIconBadge(iconProp, opts, t) {
     fg = t.accent;
     border = t.accent + "44";
   } else if (variant === "success") {
-    bg = t.done + "1a";
-    fg = t.done;
-    border = t.done + "44";
+    const ok = t.ansi2 || t.done;
+    bg = ok + "1a";
+    fg = ok;
+    border = ok + "44";
   } else if (variant === "warning") {
     bg = t.working + "1a";
     fg = t.working;
@@ -445,11 +473,28 @@ export function renderIconBadge(iconProp, opts, t) {
     .child(glyph);
 }
 
-export function renderTag(text, variant, size, t, iconProp = null) {
-  const px = size === "sm" ? 6 : size === "lg" ? 10 : 8;
-  const py = size === "sm" ? 2 : size === "lg" ? 4 : 3;
+export function variantTint(variant, t) {
+  switch (variant) {
+    case "danger":
+    case "error":
+      return { bg: t.blocked + "1f", fg: t.blocked };
+    case "warning":
+      return { bg: t.working + "26", fg: t.working };
+    case "success":
+      return { bg: (t.ansi2 || t.done) + "1f", fg: t.ansi2 || t.done };
+    case "info":
+      return { bg: t.accent + "1f", fg: t.accent };
+    default:
+      return { bg: t.raised, fg: t.foreground };
+  }
+}
+
+export function renderTag(text, variant, size, t, iconProp = null, interactive = false, tagId = "tag") {
+  const px = size === "sm" ? 6 : size === "lg" ? 12 : 8;
+  const py = size === "sm" ? 2 : size === "lg" ? 6 : 4;
+  const radius = size === "lg" ? RADIUS.lg : RADIUS.md;
   const fontSize = size === "sm" ? COMPACT_TYPE.xs : size === "lg" ? TYPE.sm : TYPE.xs;
-  const fg = variantColor(variant, t);
+  const { bg, fg } = variantTint(variant, t);
   const spec = iconProp ? extractIconSpec(iconProp) : null;
   const glyph = spec && (spec.name || spec.category) ? iconGlyph(spec.name, spec.category) : null;
 
@@ -457,17 +502,16 @@ export function renderTag(text, variant, size, t, iconProp = null) {
     .flex()
     .flex_row()
     .items_center()
-    .gap(4)
+    .gap(size === "sm" ? 4 : 6)
     .px(px)
     .py(py)
-    .rounded(RADIUS.full)
-    .bg(t.raised)
-    .border_1()
-    .border_color(t.border)
+    .rounded(radius)
+    .bg(bg)
     .text_size(fontSize)
+    .font_medium()
     .text_color(fg)
     .when(Boolean(glyph), (el) => el.child(div().text_size(fontSize).text_color(fg).child(glyph)))
-    .child(text);
+    .child(selectablePlain(`${tagId}-txt`, text, interactive, fg));
 }
 
 export function renderSafeImage(src, alt, opts, t) {

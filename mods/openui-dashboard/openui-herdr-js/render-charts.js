@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
-import { chartPalette, renderChartLegend } from "./render-shared.js";
+import { chartPalette, renderChartLegend, selectablePlain } from "./render-shared.js";
 
 function normalizeSeries(rawSeries, clampNonNegative = false) {
   return (Array.isArray(rawSeries) ? rawSeries : []).map((s) => {
@@ -32,8 +32,9 @@ function renderAxisCaption(xLabel, yLabel, t, compact) {
     .child(parts.join("   "));
 }
 
-export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
-  const { t, canvasBg, compact } = ctx;
+export function renderChartNode(node, keyId, _activeFormKey, ctx) {
+  const { t, canvasBg, interactive, compact } = ctx;
+  const sel = interactive && !compact;
   const p = node.props ?? {};
   const palette = chartPalette(t);
 
@@ -47,20 +48,26 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
 
       const bar = div()
         .w_full()
-        .h(compact ? 8 : 12)
-        .rounded(RADIUS.full)
-        .bg(t.raised)
-        .overflow_hidden()
+        .h(compact ? 8 : 14)
         .flex()
-        .flex_row();
+        .flex_row()
+        .gap(2);
 
       if (total > 0) {
         for (let i = 0; i < values.length; i++) {
           const v = values[i];
           if (v <= 0) continue;
           const pct = Math.max(1, (v / total) * 100);
-          bar.child(div().h_full().bg(palette[i % palette.length]).w(`${pct.toFixed(2)}%`));
+          bar.child(
+            div()
+              .h_full()
+              .rounded(RADIUS.sm)
+              .bg(palette[i % palette.length])
+              .w(`${pct.toFixed(2)}%`)
+          );
         }
+      } else {
+        bar.child(div().w_full().h_full().rounded(RADIUS.sm).bg(t.raised));
       }
 
       const legendItems = labels.map((lbl, i) => ({
@@ -77,7 +84,7 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
         .gap(6)
         .child(bar)
         .when(!compact && legendItems.length > 0, (el) =>
-          el.child(renderChartLegend(legendItems, t, compact, "circle"))
+          el.child(renderChartLegend(legendItems, t, compact, "circle", interactive, `${keyId}-sleg`))
         );
     }
 
@@ -90,20 +97,26 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
 
       const bar = div()
         .w_full()
-        .h(compact ? 8 : 12)
-        .rounded(RADIUS.full)
-        .bg(t.raised)
-        .overflow_hidden()
+        .h(compact ? 8 : 14)
         .flex()
-        .flex_row();
+        .flex_row()
+        .gap(2);
 
       if (total > 0) {
         for (let i = 0; i < values.length; i++) {
           const v = values[i];
           if (v <= 0) continue;
           const pct = Math.max(1, (v / total) * 100);
-          bar.child(div().h_full().bg(palette[i % palette.length]).w(`${pct.toFixed(2)}%`));
+          bar.child(
+            div()
+              .h_full()
+              .rounded(RADIUS.sm)
+              .bg(palette[i % palette.length])
+              .w(`${pct.toFixed(2)}%`)
+          );
         }
+      } else {
+        bar.child(div().w_full().h_full().rounded(RADIUS.sm).bg(t.raised));
       }
 
       const rows = labels.map((lbl, i) => {
@@ -126,14 +139,14 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
                 div()
                   .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                   .text_color(t.foreground)
-                  .child(String(lbl))
+                  .child(selectablePlain(`${keyId}-pl-${i}`, lbl, sel))
               )
           )
           .child(
             div()
               .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
               .text_color(t.muted)
-              .child(`${v} (${pct}%)`)
+              .child(selectablePlain(`${keyId}-pv-${i}`, `${v} (${pct}%)`, sel, t.muted))
           );
       });
 
@@ -183,14 +196,14 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
                       .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                       .font_medium()
                       .text_color(t.foreground)
-                      .child(String(lbl))
+                      .child(selectablePlain(`${keyId}-rl-${i}`, lbl, sel))
                   )
               )
               .child(
                 div()
                   .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                   .text_color(t.muted)
-                  .child(`${v} (${pct.toFixed(0)}%)`)
+                  .child(selectablePlain(`${keyId}-rv-${i}`, `${v} (${pct.toFixed(0)}%)`, sel, t.muted))
               )
           )
           .child(
@@ -218,15 +231,154 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
         .flex()
         .flex_col()
         .gap(compact ? 4 : 8)
-        .p(compact ? 6 : 10)
-        .rounded(RADIUS.md)
-        .bg(canvasBg)
-        .border_1()
-        .border_color(t.border)
         .children(rows);
     }
 
-    case "BarChart":
+    case "BarChart": {
+      const labels = Array.isArray(p.labels) ? p.labels : [];
+      const seriesList = normalizeSeries(p.series, true);
+      const isStacked = p.variant === "stacked" && seriesList.length > 1;
+      let maxVal = 0;
+      if (isStacked) {
+        for (let li = 0; li < labels.length; li++) {
+          const sum = seriesList.reduce((acc, s) => acc + (s.values[li] ?? 0), 0);
+          if (sum > maxVal) maxVal = sum;
+        }
+      } else {
+        for (const s of seriesList) {
+          for (const v of s.values) if (v > maxVal) maxVal = v;
+        }
+      }
+      if (maxVal <= 0) maxVal = 1;
+
+      const chartH = compact ? 56 : Math.min(200, Math.max(100, Number(p.height) || 140));
+      const midVal = Number((maxVal / 2).toFixed(maxVal < 10 ? 1 : 0));
+
+      const cols = labels.map((lbl, li) => {
+        let barGroup;
+        if (isStacked) {
+          const segs = [];
+          for (let si = seriesList.length - 1; si >= 0; si--) {
+            const v = seriesList[si].values[li] ?? 0;
+            if (v <= 0) continue;
+            const hPx = Math.max(4, Math.round((v / maxVal) * (chartH - 18)));
+            segs.push(
+              div()
+                .w(compact ? 14 : 26)
+                .h(hPx)
+                .when(segs.length === 0, (el) => el.rounded_t(RADIUS.sm))
+                .bg(palette[si % palette.length])
+            );
+          }
+          barGroup = div().flex().flex_col().items_center().justify_end().children(segs);
+        } else {
+          const barW = seriesList.length > 2 ? 12 : seriesList.length > 1 ? 18 : 28;
+          barGroup = div()
+            .flex()
+            .flex_row()
+            .items_end()
+            .justify_center()
+            .gap(3)
+            .children(
+              seriesList.map((s, si) => {
+                const v = s.values[li] ?? 0;
+                const hPx = v > 0 ? Math.max(4, Math.round((v / maxVal) * (chartH - 18))) : 0;
+                return div()
+                  .flex()
+                  .flex_col()
+                  .items_center()
+                  .justify_end()
+                  .gap(2)
+                  .when(!compact && seriesList.length <= 2, (el) =>
+                    el.child(div().text_size(COMPACT_TYPE.xs).text_color(t.muted).child(String(v)))
+                  )
+                  .child(
+                    div()
+                      .w(compact ? 10 : barW)
+                      .h(hPx)
+                      .rounded_t(RADIUS.sm)
+                      .bg(palette[si % palette.length])
+                  );
+              })
+            );
+        }
+
+        return div()
+          .flex_1()
+          .min_w(0)
+          .flex()
+          .flex_col()
+          .items_center()
+          .justify_end()
+          .gap(4)
+          .child(div().h(chartH).flex().items_end().justify_center().child(barGroup))
+          .child(
+            div()
+              .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
+              .text_color(t.muted)
+              .child(String(lbl))
+          );
+      });
+
+      const yAxis = compact
+        ? null
+        : div()
+            .h(chartH)
+            .pb(2)
+            .pr(6)
+            .flex()
+            .flex_col()
+            .justify_between()
+            .items_end()
+            .flex_none()
+            .text_size(COMPACT_TYPE.xs)
+            .text_color(t.dim)
+            .child(String(maxVal))
+            .child(String(midVal))
+            .child("0");
+
+      const plotArea = div()
+        .relative()
+        .flex_1()
+        .min_w(0)
+        .flex()
+        .flex_row()
+        .items_end()
+        .gap(6)
+        .border_b_1()
+        .border_color(t.border)
+        .child(div().absolute().left(0).right(0).top(0).h(1).bg(t.border).opacity(0.35))
+        .child(div().absolute().left(0).right(0).top("50%").h(1).bg(t.border).opacity(0.35))
+        .children(cols);
+
+      const box = div().w_full().min_w(0).flex().flex_col().gap(8);
+      if (seriesList.length > 1 && !compact) {
+        box.child(
+          renderChartLegend(
+            seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
+            t,
+            compact,
+            "square",
+            interactive,
+            `${keyId}-bleg`
+          )
+        );
+      }
+      box.child(
+        div()
+          .w_full()
+          .min_w(0)
+          .flex()
+          .flex_row()
+          .items_start()
+          .when(Boolean(yAxis), (el) => el.child(yAxis))
+          .child(plotArea)
+      );
+      const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
+      if (axisCap) box.child(axisCap);
+      return box;
+    }
+
     case "HorizontalBarChart": {
       const labels = Array.isArray(p.labels) ? p.labels : [];
       const seriesList = normalizeSeries(p.series, true);
@@ -251,7 +403,9 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
             seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
             t,
             compact,
-            "square"
+            "square",
+            interactive,
+            `${keyId}-bleg`
           )
         );
       }
@@ -263,7 +417,7 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
             .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
             .font_medium()
             .text_color(t.foreground)
-            .child(String(labels[li]))
+            .child(selectablePlain(`${keyId}-hbl-${li}`, labels[li], sel))
         );
 
         if (isStacked) {
@@ -428,6 +582,24 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
           );
       });
 
+      const midVal = Number(((maxVal + baseline) / 2).toFixed(maxVal < 10 ? 2 : 0));
+      const yAxis = compact
+        ? null
+        : div()
+            .h(chartH)
+            .pb(2)
+            .pr(6)
+            .flex()
+            .flex_col()
+            .justify_between()
+            .items_end()
+            .flex_none()
+            .text_size(COMPACT_TYPE.xs)
+            .text_color(t.dim)
+            .child(String(Number(maxVal.toFixed(2))))
+            .child(String(midVal))
+            .child(String(Number(baseline.toFixed(2))));
+
       const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
       return div()
         .w_full()
@@ -448,17 +620,27 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
         .child(
           div()
             .w_full()
+            .min_w(0)
             .flex()
             .flex_row()
-            .items_end()
-            .gap(6)
-            .px(8)
-            .py(6)
-            .rounded(RADIUS.md)
-            .bg(canvasBg)
-            .border_1()
-            .border_color(t.border)
-            .children(cols)
+            .items_start()
+            .when(Boolean(yAxis), (el) => el.child(yAxis))
+            .child(
+              div()
+                .relative()
+                .flex_1()
+                .min_w(0)
+                .flex()
+                .flex_row()
+                .items_end()
+                .gap(6)
+                .px(4)
+                .border_b_1()
+                .border_color(t.border)
+                .child(div().absolute().left(0).right(0).top(0).h(1).bg(t.border).opacity(0.35))
+                .child(div().absolute().left(0).right(0).top("50%").h(1).bg(t.border).opacity(0.35))
+                .children(cols)
+            )
         )
         .when(Boolean(axisCap), (el) => el.child(axisCap));
     }
@@ -552,11 +734,6 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
             .flex()
             .flex_col()
             .gap(compact ? 4 : 8)
-            .p(compact ? 6 : 10)
-            .rounded(RADIUS.md)
-            .bg(canvasBg)
-            .border_1()
-            .border_color(t.border)
             .children(axisRows)
         );
     }
