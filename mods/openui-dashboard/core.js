@@ -4,7 +4,7 @@ export { extractButtonAction };
 
 // Pure-JS shared store core for openui-dashboard (zero Herdr or Node imports).
 // Used by the Herdr mod (coordinator.js), the standalone server
-// (bin/openui-dashboard-serve.mjs), and the standalone browser UI (/core.js).
+// (bin/openui-dashboard-serve.mjs), and the standalone browser UI (bin/browser-app.jsx).
 
 export function isSafeName(name) {
   return (
@@ -420,19 +420,6 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
 
   if (root) walk(root, "root", false, "", false);
   return { controls, nodeToControlKey, stmtHashes, formMeta, choiceMeta, standaloneTextFields };
-}
-
-export function serializeFormMeta(formMeta) {
-  const out = {};
-  if (!formMeta) return out;
-  for (const [k, v] of formMeta) {
-    out[k] = {
-      label: v.label,
-      message: v.message,
-      defaults: Object.fromEntries(v.defaults ?? []),
-    };
-  }
-  return out;
 }
 
 export function buildErrorReport(patchName, parsed, componentSignatures = {}) {
