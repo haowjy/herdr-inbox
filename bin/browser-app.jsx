@@ -38,30 +38,7 @@ import {
 
 const DOCK_ROWS = 6;
 const DOCK_ROW_H = 29; // 28px row + 1px gap
-
-const FORM_FIELD_TYPES = new Set([
-  "Input",
-  "TextArea",
-  "Select",
-  "Chips",
-  "OptionCards",
-  "CheckBoxGroup",
-  "SwitchGroup",
-  "Slider",
-  "DatePicker",
-]);
-
-function hasFormField(node) {
-  if (!node || typeof node !== "object") return false;
-  if (Array.isArray(node)) return node.some(hasFormField);
-  if (FORM_FIELD_TYPES.has(node.typeName)) return true;
-  for (const val of Object.values(node.props ?? {})) {
-    if (Array.isArray(val) ? val.some(hasFormField) : val?.type === "element" && hasFormField(val)) {
-      return true;
-    }
-  }
-  return false;
-}
+const DOCK_LIST_EXTRA = 3; // 4px bottom padding minus the last row gap
 
 function isExternalOrDataUrl(src) {
   return /^(?:https?:|data:|blob:|\/files\/)/i.test(src);
@@ -152,21 +129,38 @@ const DashboardPageContext = createContext(null);
 const DashboardFormContext = createContext(null);
 const DashboardButtonsContext = createContext(null);
 
-function resolveControlKey(analysis, kind, statementId, predicate) {
-  const controls = analysis?.controls ?? [];
-  const stmt = statementId || "root";
-  const sameStmt = controls.filter((c) => c.kind === kind && c.statement === stmt);
-  if (sameStmt.length === 1) return sameStmt[0].key;
-  if (sameStmt.length > 1 && predicate) {
-    const hit = sameStmt.find(predicate);
-    if (hit) return hit.key;
+function useControlKey(bindSource) {
+  const dash = useContext(DashboardPageContext);
+  return dash?.analysis?.controlsBySource.get(bindSource?.()["data-openui-source"]);
+}
+
+function indexControls(root, source) {
+  const analysis = analyzeControls(root, source);
+  analysis.controlsBySource = new Map();
+  analysis.nodesByControl = new Map();
+  function walk(value) {
+    if (!value || typeof value !== "object") return;
+    if (value.type === "element") {
+      const key = analysis.nodeToControlKey.get(value);
+      if (key) {
+        analysis.controlsBySource.set(value.statementId ?? value.componentId, key);
+        analysis.nodesByControl.set(key, value);
+      }
+    }
+    for (const child of Object.values(value)) walk(child);
   }
-  if (sameStmt.length > 0) return sameStmt[0].key;
-  if (predicate) {
-    const fallback = controls.find((c) => c.kind === kind && predicate(c));
-    if (fallback) return fallback.key;
-  }
-  return null;
+  walk(root);
+  return analysis;
+}
+
+function identifyAction(action, key) {
+  if (!key || !Array.isArray(action?.steps)) return action;
+  return {
+    ...action,
+    steps: action.steps.map((step) => step.type === ACTION_STEPS.ToAssistant
+      ? { ...step, context: key }
+      : step),
+  };
 }
 
 function buildDashboardLibrary() {
@@ -178,19 +172,13 @@ function buildDashboardLibrary() {
     if (name === "RadioGroup") {
       return {
         ...comp,
-        component: function DashboardRadioGroup({ props, statementId }) {
+        component: function DashboardRadioGroup({ props, bindSource }) {
           const isStreaming = useIsStreaming();
           const dash = useContext(DashboardPageContext);
           const field = useStateField(props.name, props.value);
           const items = Array.isArray(props.items) ? props.items : [];
+          const ctrlKey = useControlKey(bindSource);
           if (!items.length) return null;
-
-          const ctrlKey = resolveControlKey(
-            dash?.analysis,
-            "choice",
-            statementId,
-            (c) => dash?.analysis?.choiceMeta?.get(c.key)?.name === String(props.name ?? ""),
-          );
 
           // Visual state equals staged state: never preselect props.defaultValue.
           const stagedEntry = ctrlKey ? dash?.staged?.get(ctrlKey) : null;
@@ -227,25 +215,11 @@ function buildDashboardLibrary() {
       return {
         ...comp,
         component: function DashboardForm(renderProps) {
-          const { props, statementId } = renderProps;
-          const dash = useContext(DashboardPageContext);
-          const hasField = hasFormField(props.fields);
-          const formName = String(props.name ?? "").trim();
-          const formKey = hasField
-            ? resolveControlKey(
-                dash?.analysis,
-                "form",
-                statementId,
-                (c) => dash?.analysis?.formMeta?.get(c.key)?.formName === formName,
-              )
-            : null;
-          const ctxVal = useMemo(
-            () => ({ formKey, formName, isQuestionOnly: !hasField }),
-            [formKey, formName, hasField],
-          );
+          const formKey = useControlKey(renderProps.bindSource);
+          const ctxVal = useMemo(() => ({ formKey }), [formKey]);
           return (
             <DashboardFormContext.Provider value={ctxVal}>
-              <OrigForm {...renderProps} />
+              <OrigForm {...renderProps} props={{ ...renderProps.props, name: formKey }} />
             </DashboardFormContext.Provider>
           );
         },
@@ -257,15 +231,23 @@ function buildDashboardLibrary() {
       return {
         ...comp,
         component: function DashboardButtons(renderProps) {
-          const { statementId } = renderProps;
-          const dash = useContext(DashboardPageContext);
-          const buttonsKey = resolveControlKey(dash?.analysis, "buttons", statementId);
-          const ctxVal = useMemo(() => ({ buttonsKey }), [buttonsKey]);
+          const buttonsKey = useControlKey(renderProps.bindSource);
           return (
-            <DashboardButtonsContext.Provider value={ctxVal}>
+            <DashboardButtonsContext.Provider value={buttonsKey}>
               <OrigButtons {...renderProps} />
             </DashboardButtonsContext.Provider>
           );
+        },
+      };
+    }
+
+    if (name === "EditableTable") {
+      const OrigTable = comp.component;
+      return {
+        ...comp,
+        component: function DashboardTable(renderProps) {
+          const key = useControlKey(renderProps.bindSource);
+          return <OrigTable {...renderProps} props={{ ...renderProps.props, name: key ?? renderProps.props.name }} />;
         },
       };
     }
@@ -279,21 +261,21 @@ function buildDashboardLibrary() {
       };
       return {
         ...comp,
-        component: function DashboardButton({ props, statementId }) {
+        component: function DashboardButton({ props, bindSource }) {
           const isStreaming = useIsStreaming();
           const triggerAction = useTriggerAction();
           const dash = useContext(DashboardPageContext);
           const formCtx = useContext(DashboardFormContext);
-          const buttonsCtx = useContext(DashboardButtonsContext);
+          const buttonsKey = useContext(DashboardButtonsContext);
+          const buttonKey = useControlKey(bindSource);
 
           const label = String(props.label ?? "");
           const act = extractButtonAction({ typeName: "Button", props });
           const isOpenUrl = act.kind === "open_url";
-          const disabledByQuestionForm = Boolean(formCtx?.isQuestionOnly && !isOpenUrl);
+          const disabledByQuestionForm = Boolean(formCtx && !formCtx.formKey);
           const ctrlKey =
             !formCtx && !isOpenUrl
-              ? buttonsCtx?.buttonsKey ??
-                resolveControlKey(dash?.analysis, "button", statementId)
+              ? buttonsKey ?? buttonKey
               : null;
           const isSelected = Boolean(ctrlKey && dash?.staged?.get(ctrlKey)?.message === act.message);
 
@@ -304,9 +286,9 @@ function buildDashboardLibrary() {
               return;
             }
             if (formCtx?.formKey) {
-              dash?.onFormSubmit?.(formCtx.formKey, formCtx.formName, act);
+              dash?.onFormSubmit?.(formCtx.formKey, act);
               if (hasNonAssistantSteps(props.action)) {
-                triggerAction(label, formCtx.formName, props.action);
+                triggerAction(label, formCtx.formKey, props.action);
               }
               return;
             }
@@ -338,21 +320,21 @@ function buildDashboardLibrary() {
     if (name === "IconButton") {
       return {
         ...comp,
-        component: function DashboardIconButton({ props, statementId }) {
+        component: function DashboardIconButton({ props, bindSource }) {
           const isStreaming = useIsStreaming();
           const triggerAction = useTriggerAction();
           const dash = useContext(DashboardPageContext);
           const formCtx = useContext(DashboardFormContext);
-          const buttonsCtx = useContext(DashboardButtonsContext);
+          const buttonsKey = useContext(DashboardButtonsContext);
+          const buttonKey = useControlKey(bindSource);
 
           const label = String(props.name ?? "Action");
           const act = extractButtonAction({ typeName: "IconButton", props });
           const isOpenUrl = act.kind === "open_url";
-          const disabledByQuestionForm = Boolean(formCtx?.isQuestionOnly && !isOpenUrl);
+          const disabledByQuestionForm = Boolean(formCtx && !formCtx.formKey);
           const ctrlKey =
             !formCtx && !isOpenUrl
-              ? buttonsCtx?.buttonsKey ??
-                resolveControlKey(dash?.analysis, "button", statementId)
+              ? buttonsKey ?? buttonKey
               : null;
           const isSelected = Boolean(ctrlKey && dash?.staged?.get(ctrlKey)?.message === act.message);
 
@@ -363,9 +345,9 @@ function buildDashboardLibrary() {
               return;
             }
             if (formCtx?.formKey) {
-              dash?.onFormSubmit?.(formCtx.formKey, formCtx.formName, act);
+              dash?.onFormSubmit?.(formCtx.formKey, act);
               if (hasNonAssistantSteps(props.action)) {
-                triggerAction(label, formCtx.formName, props.action);
+                triggerAction(label, formCtx.formKey, props.action);
               }
               return;
             }
@@ -398,14 +380,26 @@ function buildDashboardLibrary() {
       };
     }
 
-    if (IMAGE_COMPONENT_TYPES.has(name)) {
+    if (IMAGE_COMPONENT_TYPES.has(name) || name.endsWith("CardBlock")) {
       const OrigComp = comp.component;
       return {
         ...comp,
         component: function DashboardImageWrapper(renderProps) {
           const dash = useContext(DashboardPageContext);
-          const rewritten = rewriteImageProps(name, renderProps.props, dash?.pageId);
-          return <OrigComp {...renderProps} props={rewritten} />;
+          const key = useControlKey(renderProps.bindSource);
+          let props = rewriteImageProps(name, renderProps.props, dash?.pageId);
+          if (props.action) props = { ...props, action: identifyAction(props.action, key) };
+          if (name === "ListBlock" && Array.isArray(props.items)) {
+            props = {
+              ...props,
+              items: props.items.map((item) => {
+                if (!item?.props?.action) return item;
+                const itemKey = dash?.analysis?.controlsBySource.get(item.statementId ?? item.componentId);
+                return { ...item, props: { ...item.props, action: identifyAction(item.props.action, itemKey) } };
+              }),
+            };
+          }
+          return <OrigComp {...renderProps} props={props} />;
         },
       };
     }
@@ -446,11 +440,17 @@ function extractFormValuesFromSnapshot(formEntry) {
   const out = new Map();
   if (!formEntry || typeof formEntry !== "object") return out;
   for (const [fieldName, fieldObj] of Object.entries(formEntry)) {
-    if (fieldObj && typeof fieldObj === "object" && "value" in fieldObj) {
-      out.set(fieldName, fieldObj.value);
-    } else {
-      out.set(fieldName, fieldObj);
-    }
+    if (!fieldObj || typeof fieldObj !== "object" || !("value" in fieldObj)) continue;
+    const { value } = fieldObj;
+    const isoDay = (date) => [
+      date.getFullYear(),
+      String(date.getMonth() + 1).padStart(2, "0"),
+      String(date.getDate()).padStart(2, "0"),
+    ].join("-");
+    if (value instanceof Date) out.set(fieldName, isoDay(value));
+    else if (value?.from instanceof Date || value?.to instanceof Date) {
+      out.set(fieldName, [value.from, value.to].filter(Boolean).map(isoDay).join(" to "));
+    } else out.set(fieldName, value);
   }
   return out;
 }
@@ -483,10 +483,9 @@ function DashboardApp() {
   // Live parsed analysis per page (updated from Renderer's onParseResult or server fallback)
   const [analysisByPage, setAnalysisByPage] = useState(() => new Map());
   const prevFormSnapshotsRef = useRef(new Map()); // pageId -> Map(formName, json)
-  const latestFormValuesRef = useRef(new Map()); // pageId -> Map(formName, Map(fieldName, val))
+  const snapshotsRef = useRef(new Map()); // pageId -> last OpenUI state
 
   const composerRef = useRef(null);
-  const dockListRef = useRef(null);
   const selectedRowRef = useRef(null);
   const copiedTimerRef = useRef(null);
 
@@ -557,37 +556,13 @@ function DashboardApp() {
     [data.pages, selectedId],
   );
 
-  // Use Renderer's live parse analysis if available for this page+source, else server's serialized analysis
-  const pageAnalysis = useMemo(() => {
-    if (!page) return null;
-    const live = analysisByPage.get(page.pageId);
-    if (live && live.source === page.source) return live.analysis;
-    // Fallback constructed from server's snapshot until onParseResult fires
-    const formMeta = new Map();
-    for (const [k, v] of Object.entries(page.formMeta || {})) {
-      formMeta.set(k, {
-        ...v,
-        defaults: new Map(Object.entries(v.defaults || {})),
-      });
-    }
-    const choiceMeta = new Map();
-    for (const [k, v] of Object.entries(page.choiceMeta || {})) {
-      choiceMeta.set(k, {
-        ...v,
-        options: new Map(Object.entries(v.options || {})),
-      });
-    }
-    return {
-      controls: page.controls || [],
-      formMeta,
-      choiceMeta,
-    };
-  }, [page, analysisByPage]);
+  const liveAnalysis = page && analysisByPage.get(page.pageId);
+  const pageAnalysis = liveAnalysis?.source === page?.source ? liveAnalysis?.analysis : null;
 
   const handleParseResult = useCallback(
     (parseResult) => {
       if (!page || !parseResult?.root) return;
-      const analysis = analyzeControls(parseResult.root, page.source || "");
+      const analysis = indexControls(parseResult.root, page.source);
       setAnalysisByPage((prev) => {
         const cur = prev.get(page.pageId);
         if (cur && cur.source === page.source) return prev;
@@ -647,32 +622,23 @@ function DashboardApp() {
     (ctrlKey, label, message) => {
       if (!page || !pageAnalysis) return;
       const control = pageAnalysis.controls.find((c) => c.key === ctrlKey);
-      let stagedNow = false;
+      if (!control) return;
+      const stagedNow = stagedByPage.get(page.pageId)?.get(ctrlKey)?.message !== message;
       setStagedByPage((prev) => {
         const next = new Map(prev);
         const m = new Map(next.get(page.pageId) || []);
-        const existing = m.get(ctrlKey);
-        if (existing && existing.message === message) {
-          m.delete(ctrlKey);
-          stagedNow = false;
+        if (stagedNow) {
+          const question = control.question || "";
+          m.set(ctrlKey, { control, label: question || label, pick: question ? label : "", message });
         } else {
-          const question = control?.question ?? "";
-          m.set(ctrlKey, {
-            control,
-            label: question || label,
-            pick: question ? label : "",
-            message,
-          });
-          stagedNow = true;
+          m.delete(ctrlKey);
         }
         next.set(page.pageId, m);
         return next;
       });
-      if (stagedNow) {
-        targetComposer(page.pageId, ctrlKey, { focus: true });
-      }
+      targetComposer(page.pageId, stagedNow ? ctrlKey : null, { focus: stagedNow });
     },
-    [page, pageAnalysis, targetComposer],
+    [page, pageAnalysis, stagedByPage, targetComposer],
   );
 
   const stageForm = useCallback(
@@ -705,10 +671,9 @@ function DashboardApp() {
   );
 
   const onFormSubmit = useCallback(
-    (formKey, formName, act) => {
+    (formKey, act) => {
       if (!page) return;
-      const pageForms = latestFormValuesRef.current.get(page.pageId);
-      const touchedMap = pageForms?.get(formName) ?? new Map();
+      const touchedMap = extractFormValuesFromSnapshot(snapshotsRef.current.get(page.pageId)?.[formKey]);
       stageForm(page.pageId, formKey, touchedMap, act, { focus: true });
     },
     [page, stageForm],
@@ -737,30 +702,16 @@ function DashboardApp() {
       if (!prevFormSnapshotsRef.current.has(page.pageId)) {
         prevFormSnapshotsRef.current.set(page.pageId, new Map());
       }
-      if (!latestFormValuesRef.current.has(page.pageId)) {
-        latestFormValuesRef.current.set(page.pageId, new Map());
-      }
+      snapshotsRef.current.set(page.pageId, snapshot);
       const prevMap = prevFormSnapshotsRef.current.get(page.pageId);
-      const latestMap = latestFormValuesRef.current.get(page.pageId);
-
       for (const [key, val] of Object.entries(snapshot)) {
-        if (key.startsWith("$") || !val || typeof val !== "object") continue;
-        // Find matching form control by formName
-        let matchedFormKey = null;
-        for (const [fKey, meta] of pageAnalysis.formMeta || []) {
-          if (meta.formName === key) {
-            matchedFormKey = fKey;
-            break;
-          }
-        }
-        if (!matchedFormKey) continue;
+        if (!pageAnalysis.formMeta.has(key)) continue;
         const fieldsMap = extractFormValuesFromSnapshot(val);
-        latestMap.set(key, fieldsMap);
         const serialized = stableJson(val);
         if (prevMap.get(key) === serialized) continue;
         prevMap.set(key, serialized);
         // Keep focus in the input being edited (focus: false), matching herdr
-        stageForm(page.pageId, matchedFormKey, fieldsMap, null, { focus: false });
+        stageForm(page.pageId, key, fieldsMap, null, { focus: false });
       }
     },
     [page, pageAnalysis, stageForm],
@@ -777,18 +728,23 @@ function DashboardApp() {
       if (event.type === "continue_conversation") {
         const msg = String(event.humanFriendlyMessage ?? "").trim();
         if (!msg) return;
-        // EditableTable save
         if (event.formName && event.formState) {
-          const tableCtrl = pageAnalysis?.controls?.find((c) => c.kind === "editable_table");
-          const ctrlKey = tableCtrl?.key ?? `table::${event.formName}`;
-          const rows = event.formState[event.formName]?.value ?? event.formState;
-          const summary = typeof rows === "string" ? rows : JSON.stringify(rows);
-          onButtonToggle(ctrlKey, event.formName, `${msg}\n${summary}`);
+          const table = pageAnalysis?.nodesByControl.get(event.formName);
+          const rows = event.formState[event.formName]?.[event.formName]?.value;
+          if (table?.typeName !== "EditableTable" || !Array.isArray(rows)) return;
+          const name = table.props.name || "Table";
+          const columns = table.props.columns ?? [];
+          const lines = rows.map((row, i) => {
+            const cells = columns.map((column, j) =>
+              `${column.header || column.key || `col${j + 1}`}=${row.values[j] ?? ""}`,
+            );
+            return `- ${row.id ?? `row-${i + 1}`}: ${cells.join(", ")}`;
+          });
+          onButtonToggle(event.formName, `Save ${name}`, [`Update ${name}`, ...lines].join("\n"));
           return;
         }
-        const actionCtrl = pageAnalysis?.controls?.find((c) => c.kind === "action");
-        const ctrlKey = actionCtrl?.key ?? `action::${msg}`;
-        onButtonToggle(ctrlKey, msg, msg);
+        const key = event.params?.context;
+        if (pageAnalysis?.nodesByControl.has(key)) onButtonToggle(key, msg, msg);
       }
     },
     [page, pageAnalysis, onOpenUrl, onButtonToggle],
@@ -933,7 +889,7 @@ function DashboardApp() {
       return next;
     });
     prevFormSnapshotsRef.current.delete(page.pageId);
-    latestFormValuesRef.current.delete(page.pageId);
+    snapshotsRef.current.delete(page.pageId);
     setResetSeqByPage((prev) => {
       const next = new Map(prev);
       next.set(page.pageId, (next.get(page.pageId) ?? 0) + 1);
@@ -973,7 +929,7 @@ function DashboardApp() {
   );
 
   const totalWaiting = (data.pages || []).reduce((s, p) => s + (p.waitingCount || 0), 0);
-  const totalQuestions = page?.waitingCount ?? pageAnalysis?.controls?.length ?? 0;
+  const totalQuestions = page?.controls?.length ?? 0;
   const stagedCount = stagedEntries.length;
   const hasContent = stagedCount > 0 || noteText.trim().length > 0;
   const copyLabel = copiedAnswers
@@ -987,6 +943,8 @@ function DashboardApp() {
   const parentId = page ? parentPageId(page.pageId) : null;
   const hasParentPage = Boolean(parentId && (data.pages || []).some((p) => p.pageId === parentId));
   const resetSeq = page ? resetSeqByPage.get(page.pageId) ?? 0 : 0;
+  // Hydrate only on mount; snapshots are updated by the renderer during edits.
+  const initialState = useMemo(() => snapshotsRef.current.get(selectedId), [selectedId, resetSeq]);
 
   return (
     <ThemeProvider mode={systemMode}>
@@ -1082,6 +1040,7 @@ function DashboardApp() {
                         isStreaming={false}
                         onAction={handleAction}
                         onStateUpdate={handleStateUpdate}
+                        initialState={initialState}
                         onParseResult={handleParseResult}
                         toolProvider={toolProvider}
                       />
@@ -1121,10 +1080,9 @@ function DashboardApp() {
 
                     {dockOpen && (
                       <div
-                        ref={dockListRef}
                         className="od-dock-list"
                         style={{
-                          maxHeight: `${Math.min(stagedEntries.length + 1, DOCK_ROWS) * DOCK_ROW_H}px`,
+                          maxHeight: `${Math.min(stagedEntries.length + 1, DOCK_ROWS) * DOCK_ROW_H + DOCK_LIST_EXTRA}px`,
                         }}
                       >
                         {stagedEntries.map(([ctrlKey, item]) => {
@@ -1141,7 +1099,7 @@ function DashboardApp() {
                               className={`od-dock-row${isActive ? " active" : ""}`}
                               onClick={() => targetComposer(page.pageId, ctrlKey, { focus: true })}
                               onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
+                                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                                   e.preventDefault();
                                   targetComposer(page.pageId, ctrlKey, { focus: true });
                                 }
