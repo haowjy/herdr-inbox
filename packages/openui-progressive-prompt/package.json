@@ -1,6 +1,6 @@
 {
   "name": "openui-progressive-prompt",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "Progressive OpenUI Lang system-prompt generator: splits any @openuidev/lang-core library into a compact core prompt + on-demand reference docs",
   "type": "module",
   "main": "./index.js",
