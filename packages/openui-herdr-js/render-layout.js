@@ -1,6 +1,37 @@
-import { div } from "gpui-kit";
+import { Background, PathBuilder, div } from "gpui-kit";
+import { Button as BaseButton } from "gpui-base";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 import { applyFlexProps, renderLucideIcon, selectablePlain, selectableText } from "./render-shared.js";
+
+let cachedFadeRectPath = null;
+function getFadeRectPath() {
+  if (cachedFadeRectPath) return cachedFadeRectPath;
+  if (typeof PathBuilder === "undefined") return null;
+  cachedFadeRectPath = PathBuilder.fill()
+    .move_to("0%", "0%")
+    .line_to("100%", "0%")
+    .line_to("100%", "100%")
+    .line_to("0%", "100%")
+    .close()
+    .build();
+  return cachedFadeRectPath;
+}
+
+function edgeFadeOverlay(side, bgHex) {
+  if (typeof window === "undefined" || typeof window.paint_path !== "function") return null;
+  if (typeof bgHex !== "string" || !/^#[0-9a-fA-F]{6}$/.test(bgHex)) return null;
+  const path = getFadeRectPath();
+  if (!path) return null;
+  const angle = side === "left" ? 90 : 270;
+  const grad = Background.linear_gradient(
+    angle,
+    Background.stop(bgHex + "ff", 0),
+    Background.stop(bgHex + "00", 1)
+  );
+  let el = div().absolute().top(0).bottom(0).w(40);
+  el = side === "left" ? el.left(0) : el.right(0);
+  return el.child(window.paint_path(path, grad).absolute().inset_0());
+}
 
 // Arrow-key movement shared by Tabs and Carousel: left/right step, home/end
 // jump; wrap only where React wraps (Radix tabs loop, the carousel doesn't).
@@ -16,7 +47,7 @@ function navIndex(key, idx, count, wrap) {
 }
 
 export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
-  const { t, canvasBg, popoverBg, interactive, compact, renderNode, getUiState, setUiState, focusable, getFocusHandle } =
+  const { t, canvasBg, popoverBg, interactive, compact, renderNode, getUiState, setUiState, focusable, getFocusHandle, getScrollHandle } =
     ctx;
   const p = node.props ?? {};
 
@@ -391,107 +422,152 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       const slides = Array.isArray(p.children) ? p.children : [];
       if (slides.length === 0) return div();
       const stateKey = `carousel:${node.statementId || keyId}`;
-      const visibleCount = compact ? 1 : Math.min(slides.length, 2);
-      const maxStart = Math.max(0, slides.length - visibleCount);
+      const widthKey = `carw:${node.statementId || keyId}`;
+      const isSunk = p.variant === "sunk";
+      const slideW = compact ? 200 : 280;
+      const slideGap = compact ? 6 : 12;
+      const slideStride = slideW + slideGap;
+      const viewW = Number(getUiState(widthKey, 640)) || 640;
+      const totalW = slides.length * slideW + Math.max(0, slides.length - 1) * slideGap;
+      const visibleFit = Math.max(1, Math.floor((viewW + slideGap) / slideStride));
+      const maxStart = Math.max(0, slides.length - visibleFit);
       const rawIdx = Number(getUiState(stateKey, 0)) || 0;
       const startIdx = Math.min(maxStart, Math.max(0, rawIdx));
-      const isSunk = p.variant === "sunk";
+      const scrollHandle = getScrollHandle?.(`${keyId}-car-scroll`) ?? null;
 
-      const visibleSlides = slides.slice(startIdx, startIdx + visibleCount).map((rawSlide) => {
+      const slideEls = slides.map((rawSlide) => {
         const currentSlide = Array.isArray(rawSlide) ? rawSlide : [rawSlide];
         const slideKids = currentSlide.map((c) => renderNode(c, activeFormKey)).filter(Boolean);
         return div()
-          .flex_1()
-          .min_w(0)
+          .w(slideW)
+          .flex_none()
           .flex()
           .flex_col()
           .gap(compact ? 4 : 10)
           .p(compact ? 6 : 12)
-          .rounded(RADIUS.lg)
+          .rounded(14)
           .bg(isSunk ? canvasBg : t.surface)
           .border_1()
           .border_color(t.border)
           .children(slideKids);
       });
 
-      const row = div()
+      let track = div()
+        .id(`${keyId}-car-track`)
         .w_full()
         .min_w(0)
+        .overflow_x_scroll()
         .flex()
         .flex_row()
         .items_stretch()
-        .gap(compact ? 6 : 12)
-        .children(visibleSlides);
+        .gap(slideGap)
+        .on_size_change((sz) => {
+          if (sz?.width && Math.abs(sz.width - viewW) > 4) {
+            setUiState(widthKey, Math.round(sz.width));
+          }
+        })
+        .children(slideEls);
 
-      if (compact || maxStart === 0) return row;
+      if (scrollHandle) {
+        track = track.track_scroll(scrollHandle);
+      }
 
-      const canPrev = startIdx > 0;
-      const canNext = startIdx < maxStart;
-      // Arrows sit in a row under the slides, never over slide text; both
-      // stay put and dim at the ends so repeated clicks land on the same spot.
-      const navBtn = (btnId, label, tip, enabled, nextIdx) =>
-        div()
-          .id(btnId)
-          .size(26)
+      if (compact || slides.length <= 1) return track;
+
+      let canPrev = startIdx > 0;
+      let canNext = totalW > viewW + 2 && startIdx < maxStart;
+      if (scrollHandle) {
+        try {
+          const vpW = scrollHandle.viewport_size()?.width ?? 0;
+          const contentW = scrollHandle.content_size()?.width ?? 0;
+          const offX = scrollHandle.offset()?.x ?? 0;
+          if (vpW > 0 && contentW > 0) {
+            canPrev = offX > 2 || startIdx > 0;
+            canNext = offX + vpW < contentW - 2;
+          }
+        } catch {}
+      }
+
+      const goTo = (nextIdx, dir) => {
+        const clamped = Math.min(maxStart, Math.max(0, nextIdx));
+        setUiState(stateKey, clamped);
+        if (scrollHandle) {
+          const revealIdx =
+            dir === "next"
+              ? Math.min(slides.length - 1, clamped + visibleFit - 1)
+              : clamped;
+          try {
+            scrollHandle.scroll_to_item(revealIdx);
+          } catch {}
+        }
+      };
+
+      const makeArrow = (btnId, iconName, tip, dir, targetIdx) =>
+        BaseButton.new(btnId)
+          .size(32)
           .flex_none()
+          .rounded(RADIUS.full)
+          .bg(t.surface)
+          .border_1()
+          .border_color(t.border)
+          .shadow_sm()
           .flex()
           .items_center()
           .justify_center()
-          .rounded(RADIUS.md)
-          .border_1()
-          .border_color(t.border)
-          .bg(t.surface)
-          .text_size(TYPE.md)
-          .text_color(enabled ? t.foreground : t.dim)
-          .opacity(enabled ? 1 : 0.5)
-          .when(interactive && enabled, (btn) =>
-            btn
-              .cursor_pointer()
-              .tooltip(tip)
-              .hover((st) => st.bg(t.hover))
-              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-              .on_click(() => setUiState(stateKey, nextIdx))
-          )
-          .child(label);
-      const first = startIdx + 1;
-      const last = startIdx + visibleCount;
-      const nav = div()
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_end()
-        .gap(6)
-        .child(
-          div()
-            .mr(4)
-            .text_size(TYPE.xs)
-            .text_color(t.dim)
-            .child(`${first === last ? first : `${first}–${last}`} of ${slides.length}`)
-        )
-        .child(navBtn(`${keyId}-prev`, "‹", "Previous", canPrev, startIdx - 1))
-        .child(navBtn(`${keyId}-next`, "›", "Next", canNext, startIdx + 1));
+          .map((el) => focusable(el, btnId))
+          .cursor_pointer()
+          .tooltip(tip)
+          .hover((st) => st.bg(t.hover).border_color(t.muted))
+          .active((st) => st.bg(t.selected))
+          .focus((st) => st.border_color(t.accent))
+          .on_click(() => goTo(targetIdx, dir))
+          .on_key_down((e, cx) => {
+            if (e.key === "left" && canPrev) {
+              goTo(startIdx - 1, "prev");
+              cx.stop_propagation();
+            } else if (e.key === "right" && canNext) {
+              goTo(startIdx + 1, "next");
+              cx.stop_propagation();
+            }
+          })
+          .child(renderLucideIcon(iconName, { size: 16, color: t.foreground }));
+
+      const fadeBg = t.background || canvasBg;
+      const leftFade = canPrev ? edgeFadeOverlay("left", fadeBg) : null;
+      const rightFade = canNext ? edgeFadeOverlay("right", fadeBg) : null;
 
       return div()
         .id(`${keyId}-carousel`)
+        .relative()
         .w_full()
         .min_w(0)
-        .flex()
-        .flex_col()
-        .gap(8)
-        .when(interactive, (el) =>
-          focusable(el, `${keyId}-carousel`)
-            .rounded(RADIUS.lg)
-            .focus((st) => st.border_1().border_color(t.accent))
-            .on_key_down((e, cx) => {
-              const next = navIndex(e.key, startIdx, maxStart + 1, false);
-              if (next == null) return;
-              cx.stop_propagation();
-              setUiState(stateKey, next);
-            })
+        .child(track)
+        .when(Boolean(leftFade), (el) => el.child(leftFade))
+        .when(Boolean(rightFade), (el) => el.child(rightFade))
+        .when(interactive && canPrev, (el) =>
+          el.child(
+            div()
+              .absolute()
+              .top(0)
+              .bottom(0)
+              .left(8)
+              .flex()
+              .items_center()
+              .child(makeArrow(`${keyId}-prev`, "chevron-left", "Previous", "prev", startIdx - 1))
+          )
         )
-        .child(row)
-        .child(nav);
+        .when(interactive && canNext, (el) =>
+          el.child(
+            div()
+              .absolute()
+              .top(0)
+              .bottom(0)
+              .right(8)
+              .flex()
+              .items_center()
+              .child(makeArrow(`${keyId}-next`, "chevron-right", "Next", "next", startIdx + 1))
+          )
+        );
     }
 
     case "Modal": {
