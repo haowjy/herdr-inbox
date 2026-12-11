@@ -25,7 +25,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this piece:
 https://github.com/haowjy/openui-dashboard
 ```
 
-The agent reads [RECIPE.md](RECIPE.md), copies `mods/openui-dashboard/` into `~/.config/herdr-app/mods/openui-dashboard/` (it ships pre-built, so no `npm install` or build step is needed), verifies it with `herdr-app check`, and, if you use `herdr-file-viewer`'s `dock-main` layout, shows that layout's Dashboards block in the sidebar with `herdr-app do layout.show '{"id":"dashboards"}'`. The block ships hidden, because Herdr only lets `dock-main` load without this mod while the block is hidden; the Show is saved, so it runs once. `dock-main` also adds an **Open agent page beside** button to terminal pane headers, which needs nothing.
+The agent reads [RECIPE.md](RECIPE.md), copies `mods/openui-dashboard/` into `~/.config/herdr-app/mods/openui-dashboard/` (it ships pre-built, so no `npm install` or build step is needed), verifies it with `herdr-app check`, and needs nothing more on `herdr-file-viewer`'s `dock-main` layout: its sidebar Dashboards block is on by default (turn it off with the layout's **Dashboards** option), and terminal pane headers get an **Open agent page beside** button.
 
 To see Mermaid diagrams in Herdr, make sure `node` is on the Herdr app’s PATH. No npm install is needed for the mod. Without Node.js, diagrams show their Mermaid source.
 
@@ -43,10 +43,7 @@ mars add haowjy/openui-dashboard
    ```sh
    herdr-app check ~/.config/herdr-app/mods/openui-dashboard
    ```
-2. Open it from Herdr's command palette (`Ctrl+Shift+P` → **"Dashboards: open this space's pages"**) on the default `main` layout. On `herdr-file-viewer`'s `dock-main` layout, show the sidebar's Dashboards block once, and pages also list there:
-   ```sh
-   herdr-app do layout.show '{"id":"dashboards"}'
-   ```
+2. Open it from Herdr's command palette (`Ctrl+Shift+P` → **"Dashboards: open this space's pages"**) on the default `main` layout. On `herdr-file-viewer`'s `dock-main` layout, pages also show in the sidebar's Dashboards block.
 3. *(Optional)* Edit `~/.config/herdr-app/mods/openui-dashboard/config.json` to change `coreComponents` (loaded up front in `PROMPT.md`), `groups` (each `{ name, summary, components }` becomes `openui/reference/<name>.md`), `liveTools` (built-in `git_status`, `git_diff_stat`, `agents`, or your own `{ "name": "tests", "run": ["npm", "test", "--json"] }`), or `agentCommands` (`false` stops pages from running commands their agent wrote with `Query("command", { run: [...] })`), then regenerate:
    ```sh
    npm run prompt -- --mod-dir ~/.config/herdr-app/mods/openui-dashboard
