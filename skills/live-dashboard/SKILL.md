@@ -23,7 +23,16 @@ If `HC_TERMINAL_ID` is set, you run inside Herdr: read `references/herdr.md`. Ot
 Lead with what needs the user's eyes or decision:
 - **Status at a glance:** open with a concise header and KPI cards (`OverviewCardBlock`) or status callouts so the user reads the current state in seconds.
 - **Decisions up front:** one card per open decision with concrete options and a clear recommendation. Never bury a question in prose.
-- **Tuck detail away:** put secondary detail in `Tabs` or `Accordion`, or on a sub-dashboard (below).
+
+## Main page and sub-dashboards
+
+Decide what goes where by the job the user comes to do, not by how long the page gets.
+- **The main page** answers "where do things stand, and what do you need from me": status, open decisions, what changed.
+- **A sub-dashboard** holds something the user visits for a different job: a full review they read through once, one page per PR or per step of a plan, a comparison they come back to while deciding. Write it as a sibling page in `$PAGE_DIR--<name>` (the same patch flow) and link it from the main page with `@OpenUrl("dashboard://<pageId>--<name>")`.
+- **Detail that serves the main page's job** but is needed only sometimes stays on the main page, behind `Tabs` or `Accordion`.
+- **Name what's behind the link:** a noun and a count ("Review: 14 findings", "Step 2 of 4: migrate sessions"), never "Details".
+- **One step deep:** a sub-dashboard links back to the main page and doesn't split into sub-dashboards of its own.
+- **Decisions and changes stay on the main page,** even when their explanation lives on a sub-dashboard: the question sits where the user answers it.
 
 ## Show the evidence
 
@@ -46,6 +55,6 @@ When the page names something the user can open, make it a button they click, no
 - **A web page, PR or issue:** `Button("PR #12", @OpenUrl("https://github.com/..."), "tertiary")`.
 - **A local HTML page or report:** `@OpenUrl("/abs/path/to/index.html")`.
 - **Another agent's dashboard:** `@OpenUrl("dashboard://<pageId>")`.
-- **A sub-dashboard for detail** that would crowd this page (a full review, a long comparison): write it as a sibling page in `$PAGE_DIR--<name>` (the same patch flow) and link it with `@OpenUrl("dashboard://<pageId>--<name>")`.
+- **One of your sub-dashboards:** `@OpenUrl("dashboard://<pageId>--<name>")` (see Main page and sub-dashboards).
 
 Group a card's links in one `Buttons` row at its end.
