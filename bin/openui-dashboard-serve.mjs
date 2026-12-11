@@ -992,19 +992,31 @@ async function readJsonBody(req, maxBytes = 65536) {
 }
 
 async function main() {
+  if (process.argv[2] === "--pages") {
+    // Same page index the Herdr skill runs as `node $MOD_DIR/pages.mjs`.
+    const script = path.join(MOD_DIR, "pages.mjs");
+    const rest = process.argv.slice(3);
+    // The browser backend's pages, even when run from inside a Herdr terminal.
+    if (!rest.includes("--dir")) rest.push("--dir", defaultPagesDir());
+    process.argv = [process.argv[0], script, ...rest];
+    await import(script);
+    return;
+  }
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
     console.log(`openui-dashboard — standalone web dashboard fallback (no Herdr required)
 
 Usage: openui-dashboard [--dir <pages-dir>] [--port <4173>] [--host <127.0.0.1>]
        openui-dashboard --prompt-path
+       openui-dashboard --pages [--all] [--json]
 
 Watches <pages-dir>/<session>/patches/*.oui, parses OpenUI Lang with the same
 schema as the Herdr mod, and serves a live browser dashboard rendered with
 @openuidev/react-lang + @openuidev/react-ui.
 
 --prompt-path prints the absolute path of the OpenUI Lang PROMPT.md agents read
-before writing patches, then exits.`);
+before writing patches, then exits. --pages lists the pages agents keep (title,
+waiting answers, sub-dashboards, dashboard:// links), then exits.`);
     process.exit(0);
   }
   if (opts.promptPath) {

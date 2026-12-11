@@ -6,6 +6,7 @@ Herdr shows your dashboard beside your terminal.
 - **Mod directory:** `MOD_DIR="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/openui-dashboard"`
 - **Prompt:** `$MOD_DIR/openui/PROMPT.md`
 - **Expected mod version:** `0.1.10` (matches `SKILL.md` `metadata.version`)
+- **Other pages:** `node "$MOD_DIR/pages.mjs"` lists the pages in your space: each one's `dashboard://` id, title, agent, waiting answers, sub-dashboards and links (`--all` for every space, `--json` to parse).
 - **Answers:** when the user clicks **Send**, Herdr pastes the answers into your terminal without pressing Enter. Every sent answer is also appended to `$PAGE_DIR/answers.jsonl` (`{statement, place, hash, message, at}`).
 
 ## Install & version check
