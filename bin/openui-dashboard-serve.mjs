@@ -992,12 +992,26 @@ async function readJsonBody(req, maxBytes = 65536) {
 }
 
 async function main() {
-  if (process.argv[2] === "--pages") {
+  const argv = process.argv.slice(2);
+  if (argv.includes("--pages")) {
     // Same page index the Herdr skill runs as `node $MOD_DIR/pages.mjs`.
     const script = path.join(MOD_DIR, "pages.mjs");
-    const rest = process.argv.slice(3);
-    // The browser backend's pages, even when run from inside a Herdr terminal.
-    if (!rest.includes("--dir")) rest.push("--dir", defaultPagesDir());
+    const rest = [];
+    let hasDir = false;
+    for (let i = 0; i < argv.length; i++) {
+      const a = argv[i];
+      if (a === "--pages") continue;
+      if (a === "-d" || a === "--dir") {
+        hasDir = true;
+        rest.push("--dir");
+        if (i + 1 < argv.length) rest.push(argv[++i]);
+      } else {
+        rest.push(a);
+      }
+    }
+    // The browser backend lists every standalone page, even when run inside a Herdr terminal.
+    if (!hasDir) rest.push("--dir", defaultPagesDir());
+    if (!rest.includes("--all")) rest.push("--all");
     process.argv = [process.argv[0], script, ...rest];
     await import(script);
     return;
