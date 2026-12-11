@@ -474,7 +474,7 @@ export default class OpenUIDashboard extends View {
     this.focusHandles.clear();
     this.pendingFocus.clear();
     this.dockScroll.release();
-    coordinator.showPage(this, null);
+    coordinator.showPage(this, null, { immediate: true });
     coordinator.unsubscribe(this.cx);
   }
 

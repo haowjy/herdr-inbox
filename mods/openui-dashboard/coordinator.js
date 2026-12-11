@@ -236,7 +236,7 @@ function resolveLiveTerminals() {
 // A command's stdout is its result: JSON when it parses, else { text, lines }.
 const COMMAND_TIMEOUT_MS = 20000;
 
-function buildPageTools(getPage, config, ran, isShown) {
+function buildPageTools(getPage, config, ran) {
   const entries = Array.isArray(config?.liveTools) ? config.liveTools : null;
   const allowed = entries ? new Set(entries.filter((e) => typeof e === "string")) : null;
 
@@ -247,8 +247,6 @@ function buildPageTools(getPage, config, ran, isShown) {
     const p = getPage();
     if (!p?.cwd) throw new Error("No working directory for this terminal");
     const label = run.join(" ");
-    // Only run for a page someone has open; the first run happens when a view opens it.
-    if (!isShown()) throw new Error("Not run: page not open");
     ran.set(label, { tool: toolName, args: toolName === "command" ? run : [] });
     const sec = Number(timeoutSec);
     const timeout = Number.isFinite(sec) && sec > 0 ? Math.min(120, Math.max(1, sec)) * 1000 : COMMAND_TIMEOUT_MS;
@@ -525,21 +523,28 @@ class DashboardCoordinator {
     }
   }
 
-  // Which page each open view shows (view -> pageId). Live queries poll only
-  // for pages some view shows; a view that opens a page whose runtime skipped
-  // runs restarts it, so its queries run now instead of at the next interval.
-  showPage(view, pageId) {
+  // Which page each open view shows (view -> pageId). Live query runtimes mount
+  // and run only while an open page view (tab, split pane, or floating window
+  // selecting that page) is mounted and the page is not ended — never from the
+  // sidebar alone. Herdr keeps background tabs mounted and does not expose
+  // per-tab visibility to mods, so a mounted background tab still counts as
+  // open; hiding the Herdr window pauses repeating intervals.
+  showPage(view, pageId, { immediate = false } = {}) {
     const prev = this.shownBy.get(view) ?? null;
     if (prev === pageId) return;
     if (pageId) this.shownBy.set(view, pageId);
     else this.shownBy.delete(view);
-    if (!pageId || !this.runtimes.get(pageId)?.skipped) return;
-    queueMicrotask(() => {
-      const p = this.pages.get(pageId);
-      if (!p || !this.runtimes.get(pageId)?.skipped) return;
-      this.disposeRuntime(pageId);
-      this.ensurePageRuntime(pageId, p.source, p.parsed, p.ended);
-    });
+    const reconcile = () => {
+      if (prev && !this.isPageShown(prev)) {
+        this.disposeRuntime(prev);
+      }
+      if (pageId && this.isPageShown(pageId)) {
+        const p = this.pages.get(pageId);
+        if (p) this.ensurePageRuntime(pageId, p.source, p.parsed, p.ended);
+      }
+    };
+    if (immediate) reconcile();
+    else queueMicrotask(reconcile);
   }
 
   isPageShown(pageId) {
@@ -567,13 +572,20 @@ class DashboardCoordinator {
     try {
       rt.close();
     } catch {}
+    // Keep evaluatedRoot for sidebar previews, but clear loading state since no
+    // query can finish once the runtime is gone.
+    const p = this.pages.get(pageId);
+    if (p && p.isQueryLoading) {
+      p.isQueryLoading = false;
+      this.notifyAll();
+    }
   }
 
   ensurePageRuntime(pageId, source, parsed, isEnded) {
     const hasQueries = (parsed?.queryStatements?.length ?? 0) > 0;
     // A pause belongs to this agent's run: a later agent in the same terminal starts unpaused.
     if (isEnded && this.isQueryPaused(pageId)) this.setQueryPaused(pageId, false);
-    if (!hasQueries || isEnded || !this.ownerCx) {
+    if (!hasQueries || isEnded || !this.ownerCx || !this.isPageShown(pageId)) {
       this.disposeRuntime(pageId);
       return;
     }
@@ -605,12 +617,7 @@ class DashboardCoordinator {
     const { library } = createOpenUIHerdrLibrary(rtUi, this.config);
     // Commands this page's Query runs, for the page header: label -> { tool, args }.
     const ran = new Map();
-    let skipped = false;
-    const tools = buildPageTools(() => this.pages.get(pageId), this.config, ran, () => {
-      const shown = this.isPageShown(pageId);
-      if (!shown) skipped = true;
-      return shown;
-    });
+    const tools = buildPageTools(() => this.pages.get(pageId), this.config, ran);
     const runtime = rtUi.createRendererRuntime({
       library,
       toolProvider: () => tools,
@@ -655,9 +662,6 @@ class DashboardCoordinator {
     this.runtimes.set(pageId, {
       source: curSource,
       ran,
-      get skipped() {
-        return skipped;
-      },
       rerender(nextSource) {
         curSource = nextSource;
         // Drop commands the new source no longer names, so the header lists what runs now.
