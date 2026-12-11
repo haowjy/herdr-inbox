@@ -50,14 +50,15 @@ function renderTrendText(trend, t, compact, sel = false, id = "tr") {
     .child(selectablePlain(id, formatted, sel, fg));
 }
 
-function attachCardBlockAction(cardEl, blockAction, itemLabel, keyId, ctx, blockNode = null) {
+function attachCardBlockAction(cardEl, blockAction, itemLabel, keyId, ctx, blockNode = null, borderless = false) {
   if (!blockAction || !ctx.interactive) return cardEl;
   const act = extractButtonAction({ props: { label: itemLabel, action: blockAction } });
   const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
   const ctrlKey = (blockNode && ctx.page?.analysis?.nodeToControlKey?.get(blockNode)) || keyId;
   return cardEl
     .cursor_pointer()
-    .hover((s) => s.bg(ctx.t.hover).border_color(ctx.t.accent))
+    .hover((s) => (borderless ? s.opacity(0.92) : s.bg(ctx.t.hover).border_color(ctx.t.accent)))
+    .active((s) => s.opacity(0.88))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => {
       if (act.kind === "open_url") openUrl?.(cx);
@@ -75,6 +76,85 @@ function renderCardGrid(cards, p, compact) {
     .flex_wrap()
     .gap(gap)
     .children(cards);
+}
+
+function renderCardContainer(cards, p, keyId, node, ctx, visibleCount = 2) {
+  const { t, interactive, compact, getUiState, setUiState } = ctx;
+  if (p.layout !== "carousel" || compact || cards.length <= visibleCount) {
+    return renderCardGrid(cards, p, compact);
+  }
+  const gap = resolveGap(p.gap, 10);
+  const stateKey = `cardcar:${node.statementId || keyId}`;
+  const maxStart = Math.max(0, cards.length - visibleCount);
+  const rawIdx = Number(getUiState(stateKey, 0)) || 0;
+  const startIdx = Math.min(maxStart, Math.max(0, rawIdx));
+  const row = div()
+    .w_full()
+    .min_w(0)
+    .flex()
+    .flex_row()
+    .items_stretch()
+    .gap(gap)
+    .children(cards.slice(startIdx, startIdx + visibleCount));
+
+  const makeNavBtn = (btnId, label, tip, nextIdx) => {
+    let btn = div()
+      .id(btnId)
+      .w(28)
+      .h(28)
+      .flex_none()
+      .rounded(RADIUS.sm)
+      .bg(t.surface)
+      .border_1()
+      .border_color(t.border)
+      .shadow_md()
+      .flex()
+      .items_center()
+      .justify_center()
+      .text_size(TYPE.md)
+      .text_color(t.foreground)
+      .child(label);
+    if (interactive) {
+      btn = btn
+        .cursor_pointer()
+        .tooltip(tip)
+        .hover((s) => s.bg(t.hover))
+        .active((s) => s.opacity(0.8))
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click(() => setUiState(stateKey, nextIdx));
+    }
+    return btn;
+  };
+
+  return div()
+    .relative()
+    .w_full()
+    .min_w(0)
+    .child(row)
+    .when(startIdx > 0, (el) =>
+      el.child(
+        div()
+          .absolute()
+          .top_0()
+          .bottom_0()
+          .left(-10)
+          .flex()
+          .items_center()
+          .child(makeNavBtn(`${keyId}-cprev`, "‹", "Previous", Math.max(0, startIdx - 1)))
+      )
+    )
+    .when(startIdx < maxStart, (el) =>
+      el.child(
+        div()
+          .absolute()
+          .top_0()
+          .bottom_0()
+          .right(-10)
+          .flex()
+          .items_center()
+          .child(makeNavBtn(`${keyId}-cnext`, "›", "Next", Math.min(maxStart, startIdx + 1)))
+      )
+    );
 }
 
 export function renderCardNode(node, keyId, activeFormKey, ctx) {
@@ -143,8 +223,8 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
       return div()
         .flex()
         [vertical ? "flex_col" : "flex_row"]()
-        [vertical ? "items_start" : "items_center"]()
-        .gap(vertical ? 6 : 8)
+        .items_start()
+        .gap(vertical ? 6 : 10)
         .min_w(0)
         .child(badge)
         .child(textCol);
@@ -197,7 +277,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
       const banner = renderSafeImage(
         p.src,
         p.alt || p.title,
-        { height: compact ? 64 : 120, radius: RADIUS.md, canvasBg },
+        { height: compact ? 64 : 156, radius: RADIUS.md, border: false, canvasBg },
         t
       );
       return div()
@@ -344,6 +424,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
           .bg(clickable ? t.surface : canvasBg)
           .border_1()
           .border_color(t.border)
+          .when(clickable, (el) => el.shadow_sm())
           .when(Boolean(lhs), (el) => el.child(div().flex_1().min_w(0).child(lhs)))
           .when(Boolean(rhs), (el) => el.child(div().flex_none().text_right().child(rhs)))
           .when(clickable, (el) =>
@@ -406,11 +487,12 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
           .bg(clickable ? t.surface : canvasBg)
           .border_1()
           .border_color(t.border)
+          .when(clickable, (el) => el.shadow_sm())
           .child(topRow)
           .when(Boolean(bottom), (el) => el.child(bottom));
         return attachCardBlockAction(card, p.action, label, `${keyId}-ovb-${idx}`, ctx, node);
       });
-      return renderCardGrid(cards, p, compact);
+      return renderCardContainer(cards, p, keyId, node, ctx, 3);
     }
 
     case "ContextCardItem": {
@@ -427,9 +509,9 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
             ? ip.title
             : String(ip.title?.props?.text ?? ip.id ?? `Card ${idx + 1}`);
         const card = renderSingleContextCard(ip, `${keyId}-cb-${idx}`, activeFormKey, ctx, clickable);
-        return attachCardBlockAction(card, p.action, label, `${keyId}-cb-${idx}`, ctx, node);
+        return attachCardBlockAction(card, p.action, label, `${keyId}-cb-${idx}`, ctx, node, true);
       });
-      return renderCardGrid(cards, p, compact);
+      return renderCardContainer(cards, p, keyId, node, ctx, 3);
     }
 
     case "CompositeCardItem": {
@@ -445,7 +527,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
         const card = renderSingleCompositeCard(ip, `${keyId}-ccb-${idx}`, activeFormKey, ctx, clickable);
         return attachCardBlockAction(card, p.action, label, `${keyId}-ccb-${idx}`, ctx, node);
       });
-      return renderCardGrid(cards, p, compact);
+      return renderCardContainer(cards, p, keyId, node, ctx, 2);
     }
 
     case "VisualCardItem": {
@@ -461,7 +543,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
         const card = renderSingleVisualCard(ip, `${keyId}-vcb-${idx}`, activeFormKey, ctx, clickable);
         return attachCardBlockAction(card, p.action, label, `${keyId}-vcb-${idx}`, ctx, node);
       });
-      return renderCardGrid(cards, p, compact);
+      return renderCardContainer(cards, p, keyId, node, ctx, 2);
     }
 
     default:
@@ -471,22 +553,33 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
 
 function renderSingleContextCard(ip, cardId, activeFormKey, ctx, clickable = false) {
   const { t, canvasBg, interactive, compact, renderNode } = ctx;
+  const hasBgImage = Boolean(ip.bgImageSrc);
   const variant = ip.bgColor;
-  const hasSemanticBg = variant === "info" || variant === "success" || variant === "warning" || variant === "danger";
+  const hasSemanticBg = !hasBgImage && (variant === "info" || variant === "success" || variant === "warning" || variant === "danger");
   const semantic = hasSemanticBg ? variantTint(variant, t) : null;
   const bg = semantic ? semantic.bg : variant === "gray" || clickable ? t.raised : canvasBg;
-  const titleColor = semantic ? semantic.fg : t.muted;
-  const bodyColor = semantic ? semantic.fg : t.foreground;
+  const titleColor = hasBgImage ? "#ffffffcc" : semantic ? semantic.fg : t.muted;
+  const bodyColor = hasBgImage ? "#ffffff" : semantic ? semantic.fg : t.foreground;
 
-  const titleEl =
-    ip.title && typeof ip.title === "object" && ip.title.type === "element"
-      ? renderNode(ip.title, activeFormKey)
-      : ip.title
+  const isTagTitle = ip.title && typeof ip.title === "object" && ip.title.type === "element";
+  const titleEl = isTagTitle
+    ? hasBgImage && ip.title.typeName === "Tag"
       ? div()
-          .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
-          .text_color(titleColor)
-          .child(selectablePlain(`${cardId}-ct`, ip.title, interactive && !compact, titleColor))
-      : null;
+          .px(8)
+          .py(4)
+          .rounded(RADIUS.sm)
+          .bg("#00000066")
+          .text_size(TYPE.xs)
+          .font_medium()
+          .text_color("#ffffff")
+          .child(String(ip.title.props?.text ?? ""))
+      : renderNode(ip.title, activeFormKey)
+    : ip.title
+    ? div()
+        .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
+        .text_color(titleColor)
+        .child(selectablePlain(`${cardId}-ct`, ip.title, interactive && !compact && !clickable, titleColor))
+    : null;
 
   const bodyText = ip.body ? String(ip.body).replace(/\\n/g, "\n") : "";
   let bodyEl = null;
@@ -498,7 +591,11 @@ function renderSingleContextCard(ip, cardId, activeFormKey, ctx, clickable = fal
         .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
         .font_semibold()
         .text_color(bodyColor)
-        .child(interactive ? TextView.markdown(`${cardId}-md`, bodyText).selectable(true) : bodyText);
+        .child(
+          interactive && !clickable && !hasBgImage
+            ? TextView.markdown(`${cardId}-md`, bodyText).selectable(true)
+            : selectablePlain(`${cardId}-b`, bodyText, interactive && !compact && !clickable, bodyColor)
+        );
     } catch {
       bodyEl = div()
         .w_full()
@@ -512,7 +609,9 @@ function renderSingleContextCard(ip, cardId, activeFormKey, ctx, clickable = fal
 
   return div()
     .id(cardId)
-    .min_w(compact ? 150 : 200)
+    .relative()
+    .min_w(compact ? 150 : 196)
+    .when(hasBgImage, (el) => el.min_h(compact ? 90 : 140))
     .flex_1()
     .flex()
     .flex_col()
@@ -521,19 +620,28 @@ function renderSingleContextCard(ip, cardId, activeFormKey, ctx, clickable = fal
     .p(compact ? 8 : 12)
     .rounded(RADIUS.lg)
     .bg(bg)
-    .when(Boolean(ip.bgImageSrc), (el) =>
-      el.child(
-        renderSafeImage(
-          ip.bgImageSrc,
-          ip.bgImageAlt,
-          { height: compact ? 52 : 96, radius: RADIUS.md, canvasBg },
-          t
+    .overflow_hidden()
+    .when(hasBgImage, (el) =>
+      el
+        .child(
+          div()
+            .absolute()
+            .inset_0()
+            .child(
+              renderSafeImage(
+                ip.bgImageSrc,
+                ip.bgImageAlt,
+                { height: compact ? 90 : 160, radius: 0, border: false, canvasBg },
+                t
+              )
+            )
         )
-      )
+        .child(div().absolute().inset_0().bg("#00000073"))
     )
     .when(Boolean(titleEl) || clickable, (el) =>
       el.child(
         div()
+          .relative()
           .w_full()
           .flex()
           .flex_row()
@@ -548,7 +656,7 @@ function renderSingleContextCard(ip, cardId, activeFormKey, ctx, clickable = fal
           )
       )
     )
-    .when(Boolean(bodyEl), (el) => el.child(bodyEl));
+    .when(Boolean(bodyEl), (el) => el.child(div().relative().w_full().min_w(0).child(bodyEl)));
 }
 
 function renderSingleCompositeCard(ip, cardId, activeFormKey, ctx, clickable = false) {
@@ -574,6 +682,7 @@ function renderSingleCompositeCard(ip, cardId, activeFormKey, ctx, clickable = f
     .bg(clickable ? t.surface : canvasBg)
     .border_1()
     .border_color(t.border)
+    .when(clickable, (el) => el.shadow_sm())
     .child(
       div()
         .w_full()
@@ -599,9 +708,22 @@ function renderSingleCompositeCard(ip, cardId, activeFormKey, ctx, clickable = f
 
 function renderSingleVisualCard(ip, cardId, activeFormKey, ctx, clickable = false) {
   const { t, canvasBg, compact, renderNode } = ctx;
-  const tagEl = ip.tag ? renderNode(ip.tag, activeFormKey) : null;
+  const hasBgImage = Boolean(ip.bgImageSrc);
+  const tagEl = ip.tag
+    ? hasBgImage && ip.tag.typeName === "Tag"
+      ? div()
+          .px(8)
+          .py(4)
+          .rounded(RADIUS.sm)
+          .bg("#00000066")
+          .text_size(TYPE.xs)
+          .font_medium()
+          .text_color("#ffffff")
+          .child(String(ip.tag.props?.text ?? ""))
+      : renderNode(ip.tag, activeFormKey)
+    : null;
   const bodyEl = ip.body ? renderNode(ip.body, activeFormKey) : null;
-  const cardH = compact ? 110 : 210;
+  const cardH = compact ? 110 : 240;
 
   return div()
     .id(cardId)
@@ -616,21 +738,24 @@ function renderSingleVisualCard(ip, cardId, activeFormKey, ctx, clickable = fals
     .bg(t.raised)
     .border_1()
     .border_color(t.border)
+    .when(clickable, (el) => el.shadow_sm())
     .overflow_hidden()
-    .when(Boolean(ip.bgImageSrc), (el) =>
-      el.child(
-        div()
-          .absolute()
-          .inset_0()
-          .child(
-            renderSafeImage(
-              ip.bgImageSrc,
-              ip.bgImageAlt,
-              { height: cardH, radius: 0, canvasBg },
-              t
+    .when(hasBgImage, (el) =>
+      el
+        .child(
+          div()
+            .absolute()
+            .inset_0()
+            .child(
+              renderSafeImage(
+                ip.bgImageSrc,
+                ip.bgImageAlt,
+                { height: cardH, radius: 0, border: false, canvasBg },
+                t
+              )
             )
-          )
-      )
+        )
+        .child(div().absolute().inset_0().bg("#0000004d"))
     )
     .child(
       div()

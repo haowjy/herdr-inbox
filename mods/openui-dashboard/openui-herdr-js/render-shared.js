@@ -491,14 +491,16 @@ export function variantTint(variant, t) {
 
 export function renderTag(text, variant, size, t, iconProp = null, interactive = false, tagId = "tag") {
   const px = size === "sm" ? 6 : size === "lg" ? 12 : 8;
-  const py = size === "sm" ? 2 : size === "lg" ? 6 : 4;
-  const radius = size === "lg" ? RADIUS.lg : RADIUS.md;
+  const py = size === "sm" ? 3 : size === "lg" ? 6 : 5;
+  const radius = size === "lg" ? RADIUS.md : RADIUS.sm;
   const fontSize = size === "sm" ? COMPACT_TYPE.xs : size === "lg" ? TYPE.sm : TYPE.xs;
   const { bg, fg } = variantTint(variant, t);
   const spec = iconProp ? extractIconSpec(iconProp) : null;
   const glyph = spec && (spec.name || spec.category) ? iconGlyph(spec.name, spec.category) : null;
 
   return div()
+    .max_w_full()
+    .overflow_hidden()
     .flex()
     .flex_row()
     .items_center()
@@ -510,12 +512,12 @@ export function renderTag(text, variant, size, t, iconProp = null, interactive =
     .text_size(fontSize)
     .font_medium()
     .text_color(fg)
-    .when(Boolean(glyph), (el) => el.child(div().text_size(fontSize).text_color(fg).child(glyph)))
-    .child(selectablePlain(`${tagId}-txt`, text, interactive, fg));
+    .when(Boolean(glyph), (el) => el.child(div().flex_none().text_size(fontSize).text_color(fg).child(glyph)))
+    .child(div().min_w(0).whitespace_nowrap().truncate().child(selectablePlain(`${tagId}-txt`, text, interactive, fg)));
 }
 
 export function renderSafeImage(src, alt, opts, t) {
-  const { width = null, height = 140, radius = RADIUS.md, canvasBg = t.background } = opts ?? {};
+  const { width = null, height = 140, radius = RADIUS.md, canvasBg = t.background, border = true } = opts ?? {};
   const cleanSrc = typeof src === "string" ? src.trim() : "";
   const cleanAlt = String(alt ?? "").trim();
   const { resolveImageSrc, onImageClick, idPrefix = "img" } = renderHooks;
@@ -526,12 +528,11 @@ export function renderSafeImage(src, alt, opts, t) {
       let frame = div()
         .rounded(radius)
         .bg(canvasBg)
-        .border_1()
-        .border_color(t.border)
         .overflow_hidden()
         .flex()
         .items_center()
         .justify_center();
+      if (border) frame = frame.border_1().border_color(t.border);
       if (width != null) frame = frame.w(width).flex_none();
       else frame = frame.w_full();
       if (height != null) frame = frame.h(height);

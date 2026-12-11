@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
-import { applyFlexProps, selectablePlain } from "./render-shared.js";
+import { applyFlexProps, selectablePlain, selectableText } from "./render-shared.js";
 
 export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
   const { t, canvasBg, popoverBg, interactive, compact, renderNode, getUiState, setUiState } = ctx;
@@ -31,7 +31,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       if (variant === "clear") {
         box = box.px(12);
       } else if (variant === "sunk") {
-        box = box.p(14).bg(canvasBg).border_1().border_color(t.border);
+        box = box.p(14).bg(canvasBg).border_1().border_color(t.border).shadow_sm();
       } else {
         box = box.p(14).bg(t.surface).border_1().border_color(t.border);
       }
@@ -40,7 +40,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
 
     case "CardHeader": {
       const sel = interactive && !compact;
-      const col = div().flex().flex_col().gap(compact ? 1 : 2).w_full().min_w(0);
+      const col = div().flex().flex_col().gap(compact ? 1 : 4).w_full().min_w(0);
       if (p.title) {
         col.child(
           div()
@@ -94,9 +94,10 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
 
       const strip = div()
         .w_full()
+        .min_w(0)
+        .overflow_x_scroll()
         .flex()
         .flex_row()
-        .flex_wrap()
         .gap(compact ? 10 : 16)
         .border_b_1()
         .border_color(t.border)
@@ -106,17 +107,22 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
             const isActive = val === String(activeItem.props.value);
             let tabBtn = div()
               .id(`${keyId}-tab-${idx}`)
-              .py(compact ? 4 : 7)
+              .flex_none()
+              .max_w(232)
+              .py(compact ? 4 : 8)
               .border_b_2()
               .border_color(isActive ? t.foreground : "#00000000")
               .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
               [isActive ? "font_semibold" : "font_medium"]()
               .text_color(isActive ? t.foreground : t.muted)
+              .whitespace_nowrap()
+              .truncate()
               .child(String(it.props.trigger ?? val));
             if (interactive) {
               tabBtn = tabBtn
                 .cursor_pointer()
                 .hover((s) => s.text_color(t.foreground))
+                .active((s) => s.opacity(0.8))
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click(() => setUiState(stateKey, val));
             }
@@ -133,9 +139,9 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
         .min_w(0)
         .flex()
         .flex_col()
-        .gap(compact ? 4 : 10)
+        .gap(compact ? 4 : 12)
         .child(strip)
-        .child(div().w_full().min_w(0).flex().flex_col().gap(compact ? 4 : 8).children(bodyKids));
+        .child(div().w_full().min_w(0).flex().flex_col().gap(compact ? 4 : 10).children(bodyKids));
     }
 
     case "TabItem": {
@@ -149,73 +155,93 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       const items = (Array.isArray(p.items) ? p.items : []).filter((it) => it?.props?.value != null);
       if (items.length === 0) return div();
       const stateKey = `acc:${node.statementId || keyId}`;
-      const defaultOpen = compact ? "" : String(items[0].props.value);
-      const openVal = getUiState(stateKey, defaultOpen);
+      const isMultiple = p.type === "multiple";
+      const variant = p.variant ?? "clear";
+      const defaultOpen = compact ? (isMultiple ? [] : "") : isMultiple ? [String(items[0].props.value)] : String(items[0].props.value);
+      const rawOpen = getUiState(stateKey, defaultOpen);
+      const openSet = new Set(
+        Array.isArray(rawOpen) ? rawOpen.map(String) : rawOpen ? [String(rawOpen)] : []
+      );
 
-      return div()
-        .w_full()
-        .min_w(0)
-        .flex()
-        .flex_col()
-        .children(
-          items.map((it, idx) => {
-            const val = String(it.props.value);
-            const isOpen = openVal === val;
-            const bodyKids = isOpen
-              ? (Array.isArray(it.props.content) ? it.props.content : [])
-                  .map((c) => renderNode(c, activeFormKey))
-                  .filter(Boolean)
-              : [];
-            let trigger = div()
-              .id(`${keyId}-acc-${idx}`)
-              .w_full()
-              .flex()
-              .flex_row()
-              .items_center()
-              .justify_between()
-              .py(compact ? 6 : 10)
-              .when(idx === 0, (el) => el.pt(0))
-              .child(
+      let container = div().w_full().min_w(0).flex().flex_col();
+      if (!compact && variant === "card") {
+        container = container.rounded(RADIUS.lg).bg(t.surface).border_1().border_color(t.border).px(14).pt(12);
+      } else if (!compact && variant === "sunk") {
+        container = container.rounded(RADIUS.lg).bg(canvasBg).border_1().border_color(t.border).px(14).pt(12);
+      }
+
+      return container.children(
+        items.map((it, idx) => {
+          const val = String(it.props.value);
+          const isOpen = openSet.has(val);
+          const bodyKids = isOpen
+            ? (Array.isArray(it.props.content) ? it.props.content : [])
+                .map((c) => renderNode(c, activeFormKey))
+                .filter(Boolean)
+            : [];
+          let trigger = div()
+            .id(`${keyId}-acc-${idx}`)
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(8)
+            .py(compact ? 6 : 12)
+            .when(idx === 0, (el) => el.pt(0))
+            .child(
+              div()
+                .flex_1()
+                .min_w(0)
+                .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
+                .text_color(t.foreground)
+                .child(String(it.props.trigger ?? val))
+            )
+            .child(
+              div()
+                .flex_none()
+                .text_size(TYPE.xs)
+                .text_color(t.foreground)
+                .child(isOpen ? "▴" : "▾")
+            );
+          if (interactive) {
+            trigger = trigger
+              .cursor_pointer()
+              .hover((s) => s.opacity(0.8))
+              .active((s) => s.opacity(0.65))
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .on_click(() => {
+                if (isMultiple) {
+                  const next = new Set(openSet);
+                  if (isOpen) next.delete(val);
+                  else next.add(val);
+                  setUiState(stateKey, Array.from(next));
+                } else {
+                  setUiState(stateKey, isOpen ? "" : val);
+                }
+              });
+          }
+          return div()
+            .w_full()
+            .min_w(0)
+            .flex()
+            .flex_col()
+            .when(idx < items.length - 1, (el) => el.border_b_1().border_color(t.border))
+            .child(trigger)
+            .when(isOpen, (el) =>
+              el.child(
                 div()
-                  .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
-                  .font_medium()
-                  .text_color(t.foreground)
-                  .child(String(it.props.trigger ?? val))
+                  .w_full()
+                  .min_w(0)
+                  .pb(compact ? 6 : 14)
+                  .flex()
+                  .flex_col()
+                  .gap(10)
+                  .children(bodyKids)
               )
-              .child(
-                div()
-                  .text_size(TYPE.xs)
-                  .text_color(t.muted)
-                  .child(isOpen ? "▴" : "▾")
-              );
-            if (interactive) {
-              trigger = trigger
-                .cursor_pointer()
-                .hover((s) => s.opacity(0.85))
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click(() => setUiState(stateKey, isOpen ? "" : val));
-            }
-            return div()
-              .w_full()
-              .min_w(0)
-              .flex()
-              .flex_col()
-              .when(idx < items.length - 1, (el) => el.border_b_1().border_color(t.border))
-              .child(trigger)
-              .when(isOpen, (el) =>
-                el.child(
-                  div()
-                    .w_full()
-                    .min_w(0)
-                    .pb(compact ? 6 : 12)
-                    .flex()
-                    .flex_col()
-                    .gap(8)
-                    .children(bodyKids)
-                )
-              );
-          })
-        );
+            );
+        })
+      );
     }
 
     case "AccordionItem": {
@@ -266,7 +292,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                       .h(compact ? 18 : 24)
                       .flex_none()
                       .rounded(RADIUS.full)
-                      .bg(t.raised)
+                      .bg(t.surface)
                       .border_1()
                       .border_color(t.border)
                       .flex()
@@ -285,24 +311,24 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                 div()
                   .flex()
                   .flex_col()
-                  .gap(2)
+                  .gap(3)
                   .flex_1()
                   .min_w(0)
                   .pt(2)
                   .when(!isLast, (el) => el.pb(compact ? 6 : 14))
                   .child(
                     div()
-                      .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
-                      .font_semibold()
-                      .text_color(t.foreground)
-                      .child(selectablePlain(`${keyId}-st-t-${idx}`, ip.title ?? "", sel))
+                      .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
+                      .font_medium()
+                      .text_color(t.muted)
+                      .child(selectablePlain(`${keyId}-st-t-${idx}`, ip.title ?? "", sel, t.muted))
                   )
                   .when(Boolean(ip.details), (el) =>
                     el.child(
                       div()
                         .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
-                        .text_color(t.muted)
-                        .child(selectablePlain(`${keyId}-st-d-${idx}`, ip.details, sel, t.muted))
+                        .text_color(t.foreground)
+                        .child(selectableText(`${keyId}-st-d-${idx}`, ip.details, sel))
                     )
                   )
               );
@@ -323,7 +349,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
     case "Separator": {
       const vertical = p.orientation === "vertical";
       return vertical
-        ? div().w(1).h_full().bg(t.border)
+        ? div().w(1).h_full().min_h(16).bg(t.border)
         : div().w_full().h(1).bg(t.border);
     }
 
@@ -365,45 +391,67 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
 
       if (compact || maxStart === 0) return row;
 
-      const makeNavBtn = (btnId, label, nextIdx, disabled) => {
+      const makeNavBtn = (btnId, label, tip, nextIdx) => {
         let btn = div()
           .id(btnId)
           .w(28)
           .h(28)
           .flex_none()
-          .rounded(RADIUS.md)
+          .rounded(RADIUS.sm)
           .bg(t.surface)
           .border_1()
           .border_color(t.border)
-          .shadow_sm()
+          .shadow_md()
           .flex()
           .items_center()
           .justify_center()
           .text_size(TYPE.md)
           .text_color(t.foreground)
           .child(label);
-        if (disabled || !interactive) {
-          btn = btn.opacity(0.35);
-        } else {
+        if (interactive) {
           btn = btn
             .cursor_pointer()
+            .tooltip(tip)
             .hover((s) => s.bg(t.hover))
+            .active((s) => s.opacity(0.8))
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click(() => setUiState(stateKey, nextIdx));
         }
         return btn;
       };
 
+      const canPrev = startIdx > 0;
+      const canNext = startIdx < maxStart;
+
       return div()
+        .relative()
         .w_full()
         .min_w(0)
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(8)
-        .child(makeNavBtn(`${keyId}-prev`, "‹", Math.max(0, startIdx - 1), startIdx <= 0))
-        .child(div().flex_1().min_w(0).child(row))
-        .child(makeNavBtn(`${keyId}-next`, "›", Math.min(maxStart, startIdx + 1), startIdx >= maxStart));
+        .child(row)
+        .when(canPrev, (el) =>
+          el.child(
+            div()
+              .absolute()
+              .top_0()
+              .bottom_0()
+              .left(-10)
+              .flex()
+              .items_center()
+              .child(makeNavBtn(`${keyId}-prev`, "‹", "Previous", Math.max(0, startIdx - 1)))
+          )
+        )
+        .when(canNext, (el) =>
+          el.child(
+            div()
+              .absolute()
+              .top_0()
+              .bottom_0()
+              .right(-10)
+              .flex()
+              .items_center()
+              .child(makeNavBtn(`${keyId}-next`, "›", "Next", Math.min(maxStart, startIdx + 1)))
+          )
+        );
     }
 
     case "Modal": {
@@ -448,7 +496,9 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       if (interactive) {
         closeBtn = closeBtn
           .cursor_pointer()
+          .tooltip("Close")
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .active((s) => s.opacity(0.75))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click(() => setUiState(stateKey, false));
       }
@@ -459,7 +509,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
         .min_w(0)
         .flex()
         .flex_col()
-        .rounded(RADIUS.lg)
+        .rounded(12)
         .bg(popoverBg)
         .border_1()
         .border_color(t.border)
@@ -473,7 +523,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
             .items_center()
             .justify_between()
             .gap(8)
-            .px(12)
+            .px(14)
             .py(10)
             .border_b_1()
             .border_color(t.border)
@@ -490,10 +540,12 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
           div()
             .w_full()
             .min_w(0)
+            .max_h(520)
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(compact ? 4 : 12)
-            .p(compact ? 8 : 12)
+            .p(compact ? 8 : 14)
             .children(kids)
         );
     }

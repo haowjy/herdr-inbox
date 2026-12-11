@@ -19,6 +19,8 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
   switch (node.typeName) {
     case "TextContent": {
       const size = p.size ?? "default";
+      const variant = p.variant ?? "clear";
+      const text = String(p.text ?? "").replace(/\\n/g, "\n");
       const px =
         size === "small" || size === "small-heavy"
           ? compact ? COMPACT_TYPE.xs : TYPE.sm
@@ -30,9 +32,14 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
         .min_w(0)
         .text_size(px)
         .text_color(t.foreground)
-        .child(selectableText(`${keyId}-txt`, p.text ?? "", interactive));
+        .child(selectableText(`${keyId}-txt`, text, interactive));
       if (size === "small-heavy" || size === "large-heavy") {
         el = el.font_semibold();
+      }
+      if (!compact && variant === "card") {
+        el = el.p(12).rounded(RADIUS.md).bg(t.surface).border_1().border_color(t.border);
+      } else if (!compact && variant === "sunk") {
+        el = el.p(12).rounded(RADIUS.md).bg(canvasBg).border_1().border_color(t.border);
       }
       return el;
     }
@@ -46,9 +53,9 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
         .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
         .text_color(t.foreground);
       if (!compact && variant === "card") {
-        wrap = wrap.p(10).rounded(RADIUS.md).bg(t.surface).border_1().border_color(t.border);
+        wrap = wrap.p(14).rounded(RADIUS.lg).bg(t.surface);
       } else if (!compact && variant === "sunk") {
-        wrap = wrap.p(10).rounded(RADIUS.md).bg(canvasBg).border_1().border_color(t.border);
+        wrap = wrap.p(14).rounded(RADIUS.lg).bg(canvasBg);
       }
       try {
         return wrap.child(TextView.markdown(keyId, md).selectable(interactive));
@@ -130,7 +137,9 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                     .items_center()
                     .rounded(RADIUS.sm)
                     .text_color(copied ? t.done : t.muted)
+                    .tooltip(copied ? "Copied to clipboard" : "Copy code")
                     .hover((s) => s.bg(t.hover).text_color(t.foreground))
+                    .active((s) => s.opacity(0.75))
                     .cursor_pointer()
                     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                     .on_click((_e, cx) => {
@@ -138,12 +147,15 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                       setUiState(copiedKey, true);
                       cx.timer.after(1500, () => setUiState(copiedKey, false));
                     })
-                    .child(copied ? "Copied" : "Copy")
+                    .child(copied ? "✓ Copied" : "Copy")
                 )
             )
           )
           .child(
             div()
+              .w_full()
+              .min_w(0)
+              .overflow_x_scroll()
               .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
               .text_color(t.foreground)
               .child(selectableText(`${keyId}-code`, `${fence}\n${code}\n${fence}`, true))
@@ -203,63 +215,224 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
       const images = Array.isArray(p.images) ? p.images : [];
       if (images.length === 0) return div();
       const stateKey = `imggal:${node.statementId || keyId}`;
+      const showAllKey = `imggal-all:${node.statementId || keyId}`;
       const selectedIdx = getUiState(stateKey, -1);
+      const showAll = Boolean(getUiState(showAllKey, false));
+      const gap = compact ? 4 : 6;
+      const totalH = compact ? 116 : 240;
+      const halfH = Math.floor((totalH - gap) / 2);
 
-      const grid = div()
-        .w_full()
-        .min_w(0)
-        .flex()
-        .flex_row()
-        .flex_wrap()
-        .gap(compact ? 4 : 8)
-        .children(
-          images.map((item, idx) => {
-            const isSel = selectedIdx === idx;
-            let tile = div()
-              .id(`${keyId}-ig-${idx}`)
-              .min_w(compact ? 80 : 150)
-              .flex_1()
+      const renderTile = (item, idx, h) => {
+        const isSel = selectedIdx === idx;
+        let tile = div()
+          .id(`${keyId}-ig-${idx}`)
+          .flex_1()
+          .min_w(0)
+          .h(h)
+          .overflow_hidden()
+          .when(isSel, (el) => el.border_2().border_color(t.accent))
+          .child(
+            renderSafeImage(
+              item?.src,
+              item?.alt,
+              {
+                height: h,
+                radius: 0,
+                border: false,
+                canvasBg,
+                onClick: () => setUiState(stateKey, idx),
+              },
+              t
+            )
+          );
+        if (interactive) {
+          tile = tile
+            .cursor_pointer()
+            .hover((s) => s.opacity(0.92))
+            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_click(() => setUiState(stateKey, isSel ? -1 : idx));
+        }
+        return tile;
+      };
+
+      let collage;
+      if (showAll && images.length > 5) {
+        collage = div()
+          .w_full()
+          .min_w(0)
+          .flex()
+          .flex_col()
+          .gap(8)
+          .child(
+            div()
+              .w_full()
+              .min_w(0)
               .flex()
-              .flex_col()
-              .gap(4)
-              .p(4)
+              .flex_row()
+              .flex_wrap()
+              .gap(gap)
               .rounded(RADIUS.md)
-              .bg(t.surface)
-              .border_1()
-              .border_color(isSel ? t.accent : t.border)
-              .child(
-                renderSafeImage(
-                  item?.src,
-                  item?.alt,
-                  {
-                    height: compact ? 56 : 112,
-                    radius: RADIUS.sm,
-                    canvasBg,
-                    // Opening the image also selects its tile, so its details show beneath.
-                    onClick: () => setUiState(stateKey, idx),
-                  },
-                  t
+              .overflow_hidden()
+              .children(
+                images.map((item, idx) =>
+                  div()
+                    .min_w(compact ? 80 : 150)
+                    .flex_1()
+                    .rounded(RADIUS.sm)
+                    .overflow_hidden()
+                    .child(renderTile(item, idx, halfH))
                 )
               )
-              .when(Boolean(item?.alt) && !compact, (el) =>
-                el.child(
+          )
+          .when(interactive && !compact, (el) =>
+            el.child(
+              div()
+                .flex()
+                .justify_end()
+                .child(
                   div()
+                    .id(`${keyId}-ig-less`)
+                    .px(10)
+                    .py(4)
+                    .rounded(RADIUS.md)
+                    .bg(t.raised)
+                    .border_1()
+                    .border_color(t.border)
                     .text_size(TYPE.xs)
-                    .text_color(t.muted)
-                    .truncate()
-                    .child(String(item.alt))
+                    .font_medium()
+                    .text_color(t.foreground)
+                    .cursor_pointer()
+                    .hover((s) => s.bg(t.hover))
+                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                    .on_click(() => setUiState(showAllKey, false))
+                    .child("Show Less")
                 )
-              );
-            if (interactive) {
-              tile = tile
+            )
+          );
+      } else {
+        const count = images.length;
+        let gridBody;
+        if (count === 1) {
+          gridBody = renderTile(images[0], 0, totalH);
+        } else if (count === 2) {
+          gridBody = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .gap(gap)
+            .child(renderTile(images[0], 0, totalH))
+            .child(renderTile(images[1], 1, totalH));
+        } else if (count === 3) {
+          gridBody = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .gap(gap)
+            .child(renderTile(images[0], 0, totalH))
+            .child(
+              div()
+                .flex_1()
+                .min_w(0)
+                .flex()
+                .flex_col()
+                .gap(gap)
+                .child(renderTile(images[1], 1, halfH))
+                .child(renderTile(images[2], 2, halfH))
+            );
+        } else if (count === 4) {
+          gridBody = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .gap(gap)
+            .child(renderTile(images[0], 0, totalH))
+            .child(
+              div()
+                .flex_1()
+                .min_w(0)
+                .flex()
+                .flex_col()
+                .gap(gap)
+                .child(renderTile(images[1], 1, halfH))
+                .child(
+                  div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .gap(gap)
+                    .child(renderTile(images[2], 2, halfH))
+                    .child(renderTile(images[3], 3, halfH))
+                )
+            );
+        } else {
+          // 5+ images: 2fr hero left + 1fr middle (2 stacked) + 1fr right (2 stacked)
+          gridBody = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .gap(gap)
+            .child(div().flex_1().min_w(0).child(renderTile(images[0], 0, totalH)))
+            .child(
+              div()
+                .flex_1()
+                .min_w(0)
+                .flex()
+                .flex_row()
+                .gap(gap)
+                .child(
+                  div()
+                    .flex_1()
+                    .min_w(0)
+                    .flex()
+                    .flex_col()
+                    .gap(gap)
+                    .child(renderTile(images[1], 1, halfH))
+                    .child(renderTile(images[2], 2, halfH))
+                )
+                .child(
+                  div()
+                    .flex_1()
+                    .min_w(0)
+                    .flex()
+                    .flex_col()
+                    .gap(gap)
+                    .child(renderTile(images[3], 3, halfH))
+                    .child(renderTile(images[4], 4, halfH))
+                )
+            );
+        }
+
+        collage = div()
+          .relative()
+          .w_full()
+          .min_w(0)
+          .rounded(RADIUS.md)
+          .overflow_hidden()
+          .child(gridBody)
+          .when(count > 5 && interactive && !compact, (el) =>
+            el.child(
+              div()
+                .id(`${keyId}-ig-all`)
+                .absolute()
+                .bottom(8)
+                .right(8)
+                .px(10)
+                .py(5)
+                .rounded(RADIUS.md)
+                .bg(t.solid)
+                .text_size(TYPE.xs)
+                .font_medium()
+                .text_color(t.solid_foreground)
+                .shadow_md()
                 .cursor_pointer()
-                .hover((s) => s.border_color(t.accent))
+                .hover((s) => s.opacity(0.9))
+                .active((s) => s.opacity(0.8))
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click(() => setUiState(stateKey, isSel ? -1 : idx));
-            }
-            return tile;
-          })
-        );
+                .on_click(() => setUiState(showAllKey, true))
+                .child("Show All")
+            )
+          );
+      }
 
       const active = selectedIdx >= 0 ? images[selectedIdx] : null;
       return div()
@@ -268,7 +441,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
         .flex()
         .flex_col()
         .gap(8)
-        .child(grid)
+        .child(collage)
         .when(Boolean(active && (active.details || active.alt)) && !compact, (el) =>
           el.child(
             div()
@@ -339,13 +512,14 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
             const ip = item?.props ?? {};
             const hasSub = Boolean(ip.subtitle);
             const hasAct = Boolean(ip.actionLabel);
-            const boxPx = hasSub ? (isSmall ? 30 : 36) : (isSmall ? 20 : 24);
+            const clickableRow = Boolean(interactive && ip.action);
+            const boxPx = hasSub ? (isSmall ? 34 : 40) : (isSmall ? 20 : 24);
             const leading =
               isImage && ip.image?.src
                 ? renderSafeImage(
                     ip.image.src,
                     ip.image.alt,
-                    { width: boxPx, height: boxPx, radius: RADIUS.md, canvasBg },
+                    { width: boxPx, height: boxPx, radius: RADIUS.md, border: false, canvasBg },
                     t
                   )
                 : div()
@@ -362,7 +536,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                     .text_color(t.muted)
                     .child(String(idx + 1));
 
-            const row = div()
+            let row = div()
               .id(`${keyId}-li-${idx}`)
               .w_full()
               .flex()
@@ -393,45 +567,48 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                         div()
                           .text_size(isSmall ? COMPACT_TYPE.sm : TYPE.md)
                           .text_color(t.foreground)
-                          .child(selectablePlain(`${keyId}-li-t-${idx}`, ip.title ?? "", interactive && !compact))
+                          .child(selectablePlain(`${keyId}-li-t-${idx}`, ip.title ?? "", interactive && !compact && !clickableRow))
                       )
                       .when(hasSub, (el) =>
                         el.child(
                           div()
                             .text_size(isSmall ? COMPACT_TYPE.xs : TYPE.sm)
                             .text_color(t.muted)
-                            .child(selectablePlain(`${keyId}-li-s-${idx}`, ip.subtitle, interactive && !compact, t.muted))
+                            .child(selectablePlain(`${keyId}-li-s-${idx}`, ip.subtitle, interactive && !compact && !clickableRow, t.muted))
                         )
                       )
                   )
               );
 
             if (hasAct) {
-              let actEl = div()
-                .id(`${keyId}-li-act-${idx}`)
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(4)
-                .flex_none()
-                .text_size(isSmall ? COMPACT_TYPE.xs : TYPE.sm)
-                .text_color(t.muted)
-                .child(String(ip.actionLabel))
-                .child("›");
-              if (interactive && ip.action) {
-                const act = extractButtonAction({ props: { label: ip.actionLabel, action: ip.action } });
-                const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
-                const itemCtrlKey = page?.analysis?.nodeToControlKey?.get(item) ?? `${keyId}-li-${idx}`;
-                actEl = actEl
-                  .cursor_pointer()
-                  .hover((s) => s.text_color(t.foreground))
-                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                  .on_click((_e, cx) => {
-                    if (act.kind === "open_url") openUrl?.(cx);
-                    else onAction?.(itemCtrlKey, act.label, act.message);
-                  });
-              }
-              row.child(actEl);
+              row.child(
+                div()
+                  .flex()
+                  .flex_row()
+                  .items_center()
+                  .gap(4)
+                  .flex_none()
+                  .text_size(isSmall ? COMPACT_TYPE.xs : TYPE.sm)
+                  .text_color(t.muted)
+                  .child(String(ip.actionLabel))
+                  .child("›")
+              );
+            }
+
+            if (clickableRow) {
+              const act = extractButtonAction({ props: { label: ip.actionLabel || ip.title, action: ip.action } });
+              const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
+              const itemCtrlKey = page?.analysis?.nodeToControlKey?.get(item) ?? `${keyId}-li-${idx}`;
+              row = row
+                .rounded(RADIUS.sm)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .active((s) => s.opacity(0.85))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => {
+                  if (act.kind === "open_url") openUrl?.(cx);
+                  else onAction?.(itemCtrlKey, act.label, act.message);
+                });
             }
             return row;
           })
