@@ -561,6 +561,15 @@ function buildArcSectorPath(cx, cy, innerR, outerR, startAngle, endAngle, roundC
 
 // ── Main Chart Renderer ─────────────────────────────────────────────────────
 
+// Like Recharts' preserveStartEnd interval: past a dozen categories, show
+// every k-th x label plus the last, keeping each cell so columns stay aligned.
+function showXLabel(i, n, compact) {
+  const step = Math.ceil(n / (compact ? 8 : 12));
+  if (i % step === 0) return true;
+  // The last label, unless it would crowd the one just before it.
+  return i === n - 1 && i % step >= step / 2;
+}
+
 export function renderChartNode(node, keyId, _activeFormKey, ctx) {
   const { t, canvasBg, popoverBg, interactive, compact, getUiState, setUiState } = ctx;
   const sel = interactive && !compact;
@@ -1102,6 +1111,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
       }
       plotArea.children(cols);
 
+      const thinX = labels.length > (compact ? 8 : 12);
       const xLabelsRow = div()
         .w_full()
         .flex()
@@ -1110,21 +1120,24 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         .px(4)
         .pt(5)
         .children(
-          labels.map((lbl) =>
-            div()
-              .flex_1()
-              .min_w(0)
-              .overflow_hidden()
-              .flex()
-              .justify_center()
-              .child(
-                div()
-                  .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                  .text_color(t.muted)
-                  .truncate()
-                  .child(String(lbl))
-              )
-          )
+          labels.map((lbl, i) => {
+            const text = div().text_size(compact ? COMPACT_TYPE.xs : TYPE.xs).text_color(t.muted);
+            const cell = div().flex_1().min_w(0).flex().justify_center();
+            if (!thinX) return cell.overflow_hidden().child(text.truncate().child(String(lbl)));
+            if (!showXLabel(i, labels.length, compact)) return cell;
+            // Thinned: the cell is a sliver, so the label spills over its
+            // neighbours, centred on the cell's start (a few px off at this density).
+            return cell.relative().h(14).child(
+              div()
+                .absolute()
+                .top_0()
+                .left(-36)
+                .w(72)
+                .flex()
+                .justify_center()
+                .child(text.whitespace_nowrap().child(String(lbl)))
+            );
+          })
         );
 
       const chartWithX = div()
@@ -1648,27 +1661,31 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
               )
             );
 
+      const thinX = labels.length > (compact ? 8 : 12);
       const xLabelsRow = div()
         .w_full()
         .flex()
         .flex_row()
         .pt(5)
         .children(
-          labels.map((lbl) =>
-            div()
-              .flex_1()
-              .min_w(0)
-              .overflow_hidden()
-              .flex()
-              .justify_center()
-              .child(
-                div()
-                  .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-                  .text_color(t.muted)
-                  .truncate()
-                  .child(String(lbl))
-              )
-          )
+          labels.map((lbl, i) => {
+            const text = div().text_size(compact ? COMPACT_TYPE.xs : TYPE.xs).text_color(t.muted);
+            const cell = div().flex_1().min_w(0).flex().justify_center();
+            if (!thinX) return cell.overflow_hidden().child(text.truncate().child(String(lbl)));
+            if (!showXLabel(i, labels.length, compact)) return cell;
+            // Thinned: the cell is a sliver, so the label spills over its
+            // neighbours, centred on the cell's start (a few px off at this density).
+            return cell.relative().h(14).child(
+              div()
+                .absolute()
+                .top_0()
+                .left(-36)
+                .w(72)
+                .flex()
+                .justify_center()
+                .child(text.whitespace_nowrap().child(String(lbl)))
+            );
+          })
         );
 
       const box = div()
