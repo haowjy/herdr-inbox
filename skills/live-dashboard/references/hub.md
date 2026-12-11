@@ -16,15 +16,6 @@ A question about one agent's work can sit on that agent's page, where the answer
 
 ## Finding their pages
 
-A page id is the agent's terminal id in Herdr, or the slug it chose in the browser backend. List the pages with their titles, waiting counts, sub-dashboards and links:
+A page id is the agent's terminal id in Herdr, or the slug it chose in the browser backend. Your backend's reference names the page index command ("Other pages"): it lists each page's id, title, waiting answers, sub-dashboards and links. Run it again before each hub update: the waiting counts tell you which lines changed, and it flags links to pages that no longer exist.
 
-- Herdr: `node "$MOD_DIR/pages.mjs"` (your space; `--all` for every space, `--json` to parse).
-- Browser: `npx -y github:haowjy/openui-dashboard --pages` (`--json` to parse).
-
-When you start an agent, give it your page id so its page can link back to the hub: `Button("Hub", @OpenUrl("dashboard://<your pageId>"), "tertiary")`.
-
-Run the list again before each hub update: the waiting counts tell you which lines changed, and it flags links to pages that no longer exist.
-
-## How links open (Herdr)
-
-A link to another agent's page focuses it where it's already open, or opens it beside that agent's terminal, so the user answers next to the agent that receives the answer. A link to one of your own sub-dashboards opens in the popped-out page window and reuses it, so your main page and terminal stay where they are.
+When you start an agent that keeps its own page, give it your page id so its page can link back to the hub: `Button("Hub", @OpenUrl("dashboard://<your pageId>"), "tertiary")`.

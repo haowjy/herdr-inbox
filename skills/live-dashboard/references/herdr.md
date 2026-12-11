@@ -2,7 +2,7 @@
 
 Herdr shows your dashboard beside your terminal.
 
-- **Page directory:** `PAGE_DIR="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/pages/$HC_TERMINAL_ID"`
+- **Page directory:** `PAGE_DIR="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/data/pages/$HC_TERMINAL_ID"` (your `<pageId>` is `$HC_TERMINAL_ID`)
 - **Mod directory:** `MOD_DIR="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/openui-dashboard"`
 - **Prompt:** `$MOD_DIR/openui/PROMPT.md`
 - **Expected mod version:** `0.1.14` (matches `SKILL.md` `metadata.version`)
