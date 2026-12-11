@@ -1037,10 +1037,11 @@ class DashboardCoordinator {
         }
       }
     }
+    const sameSource = Boolean(existingState && existingState.source === currentSource);
     const formValues = new Map();
     if (existingState?.formValues) {
       for (const [k, v] of existingState.formValues) {
-        if (validKeys.has(k)) formValues.set(k, v);
+        if (sameSource || validKeys.has(k)) formValues.set(k, v);
       }
     }
     const composerNote = existingState?.composerNote ?? "";
@@ -1214,6 +1215,7 @@ class DashboardCoordinator {
   setUiState(pageId, key, value) {
     const page = this.pages.get(pageId);
     if (!page) return;
+    if (page.uiState.has(key) && Object.is(page.uiState.get(key), value)) return;
     page.uiState.set(key, value);
     this.notifyAll();
   }
