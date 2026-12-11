@@ -995,25 +995,15 @@ async function main() {
   const argv = process.argv.slice(2);
   if (argv.includes("--pages")) {
     // Same page index the Herdr skill runs as `node $MOD_DIR/pages.mjs`.
-    const script = path.join(MOD_DIR, "pages.mjs");
-    const rest = [];
-    let hasDir = false;
-    for (let i = 0; i < argv.length; i++) {
-      const a = argv[i];
-      if (a === "--pages") continue;
-      if (a === "-d" || a === "--dir") {
-        hasDir = true;
-        rest.push("--dir");
-        if (i + 1 < argv.length) rest.push(argv[++i]);
-      } else {
-        rest.push(a);
-      }
+    const { runPages } = await import(path.join(MOD_DIR, "pages.mjs"));
+    const rest = argv.filter((a) => a !== "--pages");
+    try {
+      // The browser backend lists every standalone page, even when run inside a Herdr terminal.
+      runPages(rest, { defaultDir: defaultPagesDir(), all: true });
+    } catch (err) {
+      process.stderr.write(`openui-dashboard --pages: ${err.message}\n`);
+      process.exit(1);
     }
-    // The browser backend lists every standalone page, even when run inside a Herdr terminal.
-    if (!hasDir) rest.push("--dir", defaultPagesDir());
-    if (!rest.includes("--all")) rest.push("--all");
-    process.argv = [process.argv[0], script, ...rest];
-    await import(script);
     return;
   }
   const opts = parseArgs(process.argv.slice(2));
@@ -1022,7 +1012,7 @@ async function main() {
 
 Usage: openui-dashboard [--dir <pages-dir>] [--port <4173>] [--host <127.0.0.1>]
        openui-dashboard --prompt-path
-       openui-dashboard --pages [--all] [--json]
+       openui-dashboard --pages [--dir <pages-dir>] [--json]
 
 Watches <pages-dir>/<session>/patches/*.oui, parses OpenUI Lang with the same
 schema as the Herdr mod, and serves a live browser dashboard rendered with

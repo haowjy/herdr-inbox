@@ -21,26 +21,36 @@ import {
   analyzeControls,
   extractButtonAction,
   isSafeName,
+  parentPageId,
   parseAnswersJsonl,
   parseDashboardLink,
-  parsePageId,
 } from "./core.js";
 
-const MOD_DIR = path.dirname(fileURLToPath(import.meta.url));
+const SELF = fileURLToPath(import.meta.url);
+const MOD_DIR = path.dirname(SELF);
 
-function parseArgs(argv) {
-  const opts = { all: false, json: false, dir: null };
+function parseArgs(argv, defaults = {}) {
+  const opts = { all: Boolean(defaults.all), json: false, dir: null, help: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--all") opts.all = true;
     else if (a === "--json") opts.json = true;
-    else if (a === "--dir") {
-      if (!argv[i + 1]) throw new Error("--dir requires a path");
+    else if (a === "-d" || a === "--dir") {
+      if (!argv[i + 1]) throw new Error(`${a} requires a path`);
       opts.dir = path.resolve(argv[++i]);
     } else if (a === "-h" || a === "--help") opts.help = true;
     else throw new Error(`unknown argument: ${a}`);
   }
   return opts;
+}
+
+function usageText() {
+  const out = [];
+  for (const line of fs.readFileSync(SELF, "utf8").split("\n").slice(1)) {
+    if (!line.startsWith("//")) break;
+    out.push(line.replace(/^\/\/ ?/, ""));
+  }
+  return out.join("\n") + "\n";
 }
 
 function defaultPagesDir() {
@@ -130,16 +140,19 @@ function loadPages(dir) {
     const pageDir = path.join(dir, ent.name);
     const source = read(path.join(pageDir, "page.oui"));
     if (source === null) continue;
-    const meta = readJson(path.join(pageDir, "meta.json"), {});
-    const parsed = parser.parse(source);
+    const rawMeta = readJson(path.join(pageDir, "meta.json"), null);
+    const meta = rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta) ? rawMeta : {};
+    let parsed = { root: null };
+    try {
+      parsed = parser.parse(source);
+    } catch {}
     const controls = parsed.root ? analyzeControls(parsed.root, source).controls : [];
     const sent = parseAnswersJsonl(read(path.join(pageDir, "answers.jsonl")) ?? "");
     const { title, links } = titleAndLinks(parsed.root, ent.name);
-    const { subName, baseTerminal } = parsePageId(ent.name);
     unanswered.set(ent.name, controls.filter((c) => !sent.has(c.key)).length);
     pages.set(ent.name, {
       pageId: ent.name,
-      parent: subName ? baseTerminal : null,
+      parent: parentPageId(ent.name),
       title,
       agent: meta.agent ?? null,
       space: meta.space ?? null,
@@ -149,6 +162,8 @@ function loadPages(dir) {
       updatedAt: meta.updated_at ?? null,
       links,
       dir: pageDir,
+      subpages: [],
+      brokenLinks: [],
     });
   }
   // A sub-dashboard has its parent's terminal, so it inherits space and liveness
@@ -162,26 +177,24 @@ function loadPages(dir) {
       }
       p.agent ??= parent.agent;
       p.ended = parent.ended;
+      parent.subpages.push(p.pageId);
     }
     p.waiting = p.ended ? 0 : unanswered.get(p.pageId);
   }
   for (const p of pages.values()) {
-    p.subpages = [...pages.values()]
-      .filter((s) => s.parent === p.pageId)
-      .map((s) => s.pageId)
-      .sort();
+    p.subpages.sort();
     p.brokenLinks = p.links.filter((l) => !pages.has(l));
   }
   return pages;
 }
 
-function main() {
-  const opts = parseArgs(process.argv.slice(2));
+export function runPages(argv = process.argv.slice(2), defaults = {}) {
+  const opts = parseArgs(argv, defaults);
   if (opts.help) {
-    process.stdout.write(fs.readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 12).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
+    process.stdout.write(usageText());
     return;
   }
-  const dir = opts.dir ?? defaultPagesDir();
+  const dir = opts.dir ?? defaults.defaultDir ?? defaultPagesDir();
   if (!fs.existsSync(dir)) {
     process.stdout.write(opts.json ? "[]\n" : `No pages yet (${dir} does not exist).\n`);
     return;
@@ -215,7 +228,7 @@ function main() {
       ].filter(Boolean);
       lines.push(`  └ dashboard://${id}  ${s.title}${subBits.length ? ` · ${subBits.join(" · ")}` : ""}`);
     }
-    const links = p.links.filter((l) => !p.subpages.includes(l));
+    const links = p.links.filter((l) => !p.subpages.includes(l) && pages.has(l));
     if (links.length) lines.push(`  links to: ${links.join(", ")}`);
     if (p.brokenLinks.length) lines.push(`  broken links (no such page): ${p.brokenLinks.join(", ")}`);
     lines.push("");
@@ -223,9 +236,20 @@ function main() {
   process.stdout.write(lines.join("\n"));
 }
 
-try {
-  main();
-} catch (err) {
-  process.stderr.write(`pages.mjs: ${err.message}\n`);
-  process.exit(1);
+function isMain() {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(SELF);
+  } catch {
+    return path.resolve(process.argv[1]) === SELF;
+  }
+}
+
+if (isMain()) {
+  try {
+    runPages(process.argv.slice(2));
+  } catch (err) {
+    process.stderr.write(`pages.mjs: ${err.message}\n`);
+    process.exit(1);
+  }
 }
