@@ -626,6 +626,7 @@ function renderSingleContextCard(ip, cardId, activeFormKey, ctx, clickable = fal
     : null;
 
   const bodyText = ip.body ? String(ip.body).replace(/\\n/g, "\n") : "";
+  const hasMarkdownSyntax = /\[[^\]]+\]\([^)]+\)|`[^`]+`|\*\*[^*]+\*\*/.test(bodyText);
   let bodyEl = null;
   if (bodyText) {
     try {
@@ -636,7 +637,7 @@ function renderSingleContextCard(ip, cardId, activeFormKey, ctx, clickable = fal
         .font_semibold()
         .text_color(bodyColor)
         .child(
-          interactive && !clickable && !hasBgImage
+          interactive && !clickable && !hasBgImage && hasMarkdownSyntax
             ? selectableText(`${cardId}-md`, bodyText, true, bodyColor, { bold: true })
             : selectablePlain(`${cardId}-b`, bodyText, interactive && !compact && !clickable, bodyColor, { bold: true })
         );

@@ -118,10 +118,11 @@ export function selectableText(id, text, interactive, color = null, opts = null)
 
 export function selectablePlain(id, text, interactive, color = null, opts = null) {
   const str = String(text ?? "");
-  if (!interactive || !str) return str;
+  // TextView ignores parent font weights and HTML <strong> in this GPUI build,
+  // so bold labels/values render as native GPUI text to keep their weight.
+  if (!interactive || !str || opts?.bold) return str;
   try {
-    const tag = opts?.bold ? "strong" : "span";
-    let el = TextView.html(id, `<${tag}>${escapeHtml(str)}</${tag}>`).selectable(true);
+    let el = TextView.html(id, `<span>${escapeHtml(str)}</span>`).selectable(true);
     if (color) el = el.text_color(color);
     // A text view sizes to its whole line; as a flex child it would never
     // shrink, so long text overran the next table column instead of wrapping.
