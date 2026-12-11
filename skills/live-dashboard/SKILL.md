@@ -2,7 +2,7 @@
 name: live-dashboard
 description: Create or update a live OpenUI dashboard of current state, pending decisions, and recommendations instead of dumping walls of text in the terminal.
 metadata:
-  version: "0.1.10"
+  version: "0.1.11"
 ---
 
 # live-dashboard
@@ -54,7 +54,7 @@ When you explain how parts connect, what happens in what order, or what changes 
 When the page names something the user can open, make it a button they click, not text they copy:
 - **A web page, PR or issue:** `Button("PR #12", @OpenUrl("https://github.com/..."), "tertiary")`.
 - **A local HTML page or report:** `@OpenUrl("/abs/path/to/index.html")`.
-- **Another agent's dashboard:** `@OpenUrl("dashboard://<pageId>")`.
+- **Another agent's dashboard:** `@OpenUrl("dashboard://<pageId>")`. Find its id with the page index (see your backend's reference).
 - **One of your sub-dashboards:** `@OpenUrl("dashboard://<pageId>--<name>")` (see Main page and sub-dashboards).
 
 Group a card's links in one `Buttons` row at its end.
