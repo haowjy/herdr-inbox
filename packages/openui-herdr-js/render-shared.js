@@ -150,15 +150,44 @@ export function variantColor(variant, t) {
   }
 }
 
+// Series colors follow the user's herdr theme: its accent and terminal colors
+// (ansi*), so a theme change recolors every chart. The second six use the
+// theme's bright colors; where a theme's bright color is barely different from
+// its normal one (many light themes), a tint of the normal color toward the
+// background stands in, so 13 series stay distinct before cycling.
+const CHART_ANSI = [2, 3, 1, 5, 6, 4];
+
+function rgbOf(hex) {
+  const m = /^#?([0-9a-f]{6})/i.exec(String(hex ?? ""));
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function mixHex(a, b, w) {
+  const x = rgbOf(a), y = rgbOf(b);
+  if (!x || !y) return a;
+  return "#" + x.map((v, i) => Math.round(v * (1 - w) + y[i] * w).toString(16).padStart(2, "0")).join("");
+}
+
+function near(a, b) {
+  const x = rgbOf(a), y = rgbOf(b);
+  return Boolean(x && y) && Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) + Math.abs(x[2] - y[2]) < 32; // ~22 for a light theme's bright vs normal; ~56 between distinct pastels
+}
+
 export function chartPalette(t) {
-  return [
-    t.accent,
-    t.ansi2 || t.done,
-    t.working,
-    t.blocked,
-    t.ansi5 || t.muted,
-    t.ansi6 || t.dim,
-  ];
+  const out = [];
+  const add = (c) => {
+    if (c && !out.some((o) => near(o, c))) out.push(c);
+  };
+  add(t.accent);
+  for (const i of CHART_ANSI) add(t[`ansi${i}`]);
+  for (const i of CHART_ANSI) {
+    const normal = t[`ansi${i}`];
+    const bright = t[`ansi${i + 8}`];
+    add(bright && !near(bright, normal) ? bright : mixHex(normal, t.background, 0.45));
+  }
+  return out;
 }
 
 const LUCIDE_GLYPHS = {

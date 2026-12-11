@@ -4,11 +4,11 @@ This package reimplements `@openuidev/react-ui` in GPUI. Every component should 
 
 ## Where it differs on purpose
 
-These differences wait on the owner's decision. A parity pass leaves them alone:
+Look and feel follow the user's herdr, not React, and follow it when it changes. The owner chose this so dashboards sit inside herdr and change with its settings. A parity pass leaves these alone:
 
-- Chart colors come from herdr's theme palette, not React's blue ramp.
-- Type sizes are herdr's 12–13 px, not React's 16 px.
-- `Slice` in chart labels isn't supported.
+- **Colors:** every color comes from `theme()`. Chart series use the theme's accent, then its terminal colors (`ansi*`), in `chartPalette`; they are never React's blue ramp.
+- **Type:** sizes are herdr's own scale (`TYPE`, 11–13 px), not React's 16 px. The mod never sets a font family, so text inherits herdr's interface font, and herdr's zoom setting scales it.
+- **Slice:** `Slice` in chart labels isn't supported; that still waits on the owner.
 
 ## How to check parity
 
