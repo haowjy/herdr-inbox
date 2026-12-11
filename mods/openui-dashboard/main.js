@@ -144,12 +144,13 @@ function toggleSidebarCollapse() {
 // A rendered image's click: pop it out in a floating window to fit, zoom and pan
 // (render's "image" mode). One window: opening another image replaces it in place.
 const IMAGE_WINDOW = "openui-dashboard-image";
+let lbOpenSeq = 0;
 function openImageLightbox(src, alt, gallery = null) {
   openOverlay({
     mod: "openui-dashboard",
     kind: "window",
     key: IMAGE_WINDOW,
-    props: { mode: "image", src, alt, gallery },
+    props: { mode: "image", src, alt, gallery, openSeq: `${Date.now()}-${++lbOpenSeq}` },
   });
 }
 
@@ -606,7 +607,7 @@ export default class OpenUIDashboard extends View {
     if (mode === "sidebar") return this.renderSidebar();
     if (mode === "menu") return this.renderContextMenu(p.page, p.overlay);
     if (mode === "image") {
-      return this.renderImageLightbox(p.src, p.alt, p.overlay, p.gallery ?? null);
+      return this.renderImageLightbox(p.src, p.alt, p.overlay, p.gallery ?? null, p.openSeq ?? null);
     }
     if (mode === "page") {
       const resolvedPage = coordinator.resolvePageId(p.page);
@@ -619,17 +620,23 @@ export default class OpenUIDashboard extends View {
     return this.renderWindow();
   }
 
-  renderImageLightbox(rawSrc, rawAlt, overlayId, gallery = null) {
+  renderImageLightbox(rawSrc, rawAlt, overlayId, gallery = null, openSeq = null) {
     const t = theme();
     const galleryItems = Array.isArray(gallery?.images) && gallery.images.length > 0 ? gallery.images : null;
     const isGallery = Boolean(galleryItems && galleryItems.length > 1);
     if (isGallery) {
-      const galKey = galleryItems.map((i) => i?.src || "").join("|");
+      const galKey = `${openSeq ?? ""}|${Number(gallery?.index) || 0}|${galleryItems.map((i) => i?.src || "").join("|")}`;
       if (this.lbGalleryKey !== galKey) {
         this.lbGalleryKey = galKey;
         this.lbIndex = Math.max(0, Math.min(galleryItems.length - 1, Number(gallery?.index) || 0));
         this.lbScale = null;
+        this.lbDrag = null;
       }
+    } else if (this.lbGalleryKey != null) {
+      this.lbGalleryKey = null;
+      this.lbIndex = 0;
+      this.lbScale = null;
+      this.lbDrag = null;
     }
     const activeIdx = isGallery ? Math.max(0, Math.min(galleryItems.length - 1, this.lbIndex ?? 0)) : 0;
     const activeItem = isGallery ? galleryItems[activeIdx] : null;
