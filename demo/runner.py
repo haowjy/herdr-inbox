@@ -84,7 +84,7 @@ def resolve_elevenlabs_key(tts_cfg: dict) -> str:
     env_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
     if env_key:
         return env_key
-    key_file = tts_cfg.get("api_key_file", "~/.config/openui-dashboard/elevenlabs.key")
+    key_file = tts_cfg.get("api_key_file", "~/.config/elevenlabs/api_key")
     p = Path(os.path.expanduser(key_file))
     if p.is_file():
         val = p.read_text(encoding="utf-8").strip()
@@ -161,7 +161,7 @@ def prepare_audio(playbook: dict) -> tuple[bool, dict[str, dict]]:
     model_id = tts_cfg.get("model_id", "eleven_multilingual_v2")
     fallback_sec = float(tts_cfg.get("fallback_segment_sec", 5.5))
     post_pad = float(tts_cfg.get("post_pad_sec", 0.6))
-    key_file = tts_cfg.get("api_key_file", "~/.config/openui-dashboard/elevenlabs.key")
+    key_file = tts_cfg.get("api_key_file", "~/.config/elevenlabs/api_key")
 
     api_key = resolve_elevenlabs_key(tts_cfg)
     has_key = bool(api_key)

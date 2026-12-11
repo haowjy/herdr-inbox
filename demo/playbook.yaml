@@ -9,7 +9,7 @@ tts:
   provider: elevenlabs
   voice_id: "JBFqnCBsd6RMkjVDRZzb"
   model_id: "eleven_multilingual_v2"
-  api_key_file: "~/.config/openui-dashboard/elevenlabs.key"
+  api_key_file: "~/.config/elevenlabs/api_key"
   fallback_segment_sec: 5.5
   post_pad_sec: 0.6
 
