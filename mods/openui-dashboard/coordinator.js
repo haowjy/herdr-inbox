@@ -1244,13 +1244,14 @@ class DashboardCoordinator {
   }
 
   // A question's pick overwrites its staged entry: "name: value" for the agent,
-  // labeled with the question so the chip says which one it answers.
+  // labeled with the question so the composer says which one it answers.
   stageChoice(page, control, value) {
     const meta = page.analysis.choiceMeta?.get(control.key);
     const optionLabel = meta?.options.get(String(value)) ?? String(value);
     page.staged.set(control.key, {
       control,
       label: meta?.question || optionLabel,
+      pick: meta?.question ? optionLabel : "",
       message: `${meta?.name || meta?.question || "answer"}: ${value}`,
     });
     page.lastSendError = null;

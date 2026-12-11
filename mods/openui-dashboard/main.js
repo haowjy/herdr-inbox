@@ -154,8 +154,10 @@ function openImageLightbox(src, alt) {
 }
 
 // The note box and each answer's details box swap in the same composer slot,
-// so they share a size: switching chips must not move the composer.
+// so they share a size: switching between them must not move the composer.
 const COMPOSER_ROWS = { min: 2, max: 6 };
+// The open answers dock shows six rows, then scrolls.
+const DOCK_LIST_MAX_H = 6 * 29;
 
 // Floating windows this mod opens, by render mode: their window key and sizes.
 const WINDOWS = {
@@ -198,6 +200,7 @@ export default class OpenUIDashboard extends View {
     this.focusHandles = new Map(); // control id -> FocusHandle
     // What the composer writes to, per page: a staged answer's key, or absent for the general note.
     this.composerTarget = new Map();
+    this.dockOpen = new Map(); // pageId -> whether the answers dock is open
     this.pendingFocus = new Set();
     this.focusFlushScheduled = false;
     this.seenFocusIds = null;
@@ -415,7 +418,7 @@ export default class OpenUIDashboard extends View {
     const label = labelOf(coordinator.pages.get(pageId));
     const existing = this.textStates.get(key);
     // TextareaState's placeholder is fixed at creation; recreate when the
-    // control's staged option changes so the placeholder matches the chip.
+    // control's staged option changes so the placeholder matches the pick.
     if (existing && existing.label === label) return existing.state;
     const create = () => {
       if (!this.alive) return;
@@ -1457,10 +1460,9 @@ export default class OpenUIDashboard extends View {
       .child(header)
       .child(content);
 
-    // Floating bottom composer (meridian-flow inspired): no hard full-width
-    // divider bar — floats cleanly with margin + shadow, attached X / Y answered
-    // chips strip on top, auto-growing Textarea (Enter inserts newline, never
-    // auto-sends), and Clear / Copy / Send.
+    // Floating bottom composer (meridian-flow inspired): floats with margin +
+    // shadow, the answers dock tucked on top, an auto-growing Textarea (Enter
+    // inserts a newline, never sends), and Clear / Copy / Send.
     const noteText = String(page.composerNote ?? "").trim();
     const hasContent = stagedCount > 0 || noteText.length > 0;
     const canSend = !page.ended && page.isLiveAgent && page.status !== "blocked";
@@ -1475,7 +1477,7 @@ export default class OpenUIDashboard extends View {
       .bg(t.background);
 
     // The composer writes to one thing at a time: the selected answer's
-    // details, or the general note. Chips pick which; the page itself stays
+    // details, or the general note. The answers dock picks which; the page itself stays
     // what the agent wrote.
     const stagedEntries = stagedCount > 0 ? coordinator.stagedInPageOrder(page) : [];
     let target = this.composerTarget.get(page.pageId) ?? null;
@@ -1483,99 +1485,83 @@ export default class OpenUIDashboard extends View {
       this.composerTarget.delete(page.pageId);
       target = null;
     }
-    const chip = (id, label, active, { dot = false, onRemove = null, onSelect }) =>
+
+    // Answers dock: a strip tucked on top of the composer (after meridian-flow's
+    // DraftDock) naming what the box writes to; it opens into one row per
+    // answer plus the note, and picking a row points the box at it.
+    const dockOpen = this.dockOpen.get(page.pageId) ?? false;
+    const targetEntry = target ? stagedEntries.find(([k]) => k === target) : null;
+    const targetName = targetEntry ? String(targetEntry[1].label || "").split("\n")[0] : "Note";
+    const dockRow = (id, title, value, active, hasText, onSelect, onRemove) =>
       div()
         .id(id)
-        .h(22)
-        .pl(9)
-        .pr(onRemove ? 3 : 9)
-        .max_w(220)
+        .h(28)
         .flex_none()
+        .px(10)
         .flex()
         .flex_row()
         .items_center()
-        .gap(5)
-        .rounded_full()
-        .border_1()
-        .border_color(active ? t.accent : "#00000000")
-        .bg(active ? t.accent + "22" : t.raised)
-        .text_size(TYPE.xs)
-        .text_color(active ? t.foreground : t.muted)
+        .gap(8)
+        .rounded(RADIUS.md)
+        .bg(active ? t.accent + "1f" : "#00000000")
         .cursor_pointer()
-        .hover((st) => (active ? st : st.bg(t.hover).text_color(t.foreground)))
+        .hover((st) => (active ? st : st.bg(t.hover)))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(onSelect)
-        .child(div().min_w(0).truncate().child(label))
-        .when(dot, (el) => el.child(div().size(5).flex_none().rounded_full().bg(t.accent)))
+        .child(div().flex_1().min_w(0).truncate().text_size(TYPE.xs).text_color(active ? t.foreground : t.muted).child(title))
+        .child(div().flex_1().min_w(0).truncate().text_size(TYPE.xs).text_color(t.dim).child(value))
+        .when(hasText, (el) => el.child(div().size(5).flex_none().rounded_full().bg(t.accent)))
         .when(Boolean(onRemove), (el) =>
           el.child(
-            div()
-              .id(`${id}-x`)
-              .size(16)
-              .flex_none()
-              .flex()
-              .items_center()
-              .justify_center()
-              .rounded_full()
-              .text_color(t.dim)
-              .hover((st) => st.bg(t.hover).text_color(t.foreground))
-              .tooltip("Remove answer")
+            div().id(`${id}-x`).size(18).flex_none().flex().items_center().justify_center().rounded_full()
+              .text_color(t.dim).hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("Remove answer")
               .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-              .on_click((_e, cx) => {
-                cx.stop_propagation();
-                onRemove();
-              })
+              .on_click((_e, cx) => { cx.stop_propagation(); onRemove(); })
               .child(modIcon("x", 10))
           )
         );
-    const chipRow =
+    const draftDock =
       stagedCount > 0
         ? div()
-            .id(`composer-chips-${page.pageId}`)
-            .w_full()
-            .min_w(0)
+            .mb(-12)
+            .pb(12)
+            .rounded_t(12)
+            .bg(t.raised)
+            .border_1()
+            .border_color(t.border)
             .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(6)
+            .flex_col()
             .child(
-              chip(`chip-note-${page.pageId}`, "Note", target == null, {
-                dot: noteText.length > 0,
-                onSelect: () => this.targetComposer(page.pageId, null),
-              })
+              div()
+                .id(`dock-head-${page.pageId}`)
+                .h(30)
+                .px(10)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(8)
+                .cursor_pointer()
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click(() => { this.dockOpen.set(page.pageId, !dockOpen); this.cx?.notify(); })
+                .child(modIcon(dockOpen ? "chevron-down" : "chevron-right", 12, t.muted))
+                .child(div().size(6).flex_none().rounded_full().bg(t.accent))
+                .child(div().text_size(TYPE.xs).text_color(t.foreground).child(totalQuestions > 0 ? `${stagedCount} of ${totalQuestions} answered` : `${stagedCount} answered`))
+                .child(div().ml_auto().min_w(0).truncate().text_size(TYPE.xs).text_color(t.dim).child(target ? `Details for ${targetName}` : "Writing a note"))
             )
-            .children(
-              stagedEntries.map(([ctrlKey, item], idx) =>
-                chip(
-                  `chip-${page.pageId}-${idx}`,
-                  String(item.label || item.message || "").split("\n")[0],
-                  target === ctrlKey,
-                  {
-                    dot: Boolean(String(page.details.get(ctrlKey) ?? "").trim()),
-                    onSelect: () => this.targetComposer(page.pageId, ctrlKey),
-                    onRemove: () => {
-                      this.copiedAnswers = false;
-                      this.copiedAnswersSeq += 1;
-                      if (target === ctrlKey) this.composerTarget.delete(page.pageId);
-                      coordinator.unstage(page.pageId, ctrlKey);
-                    },
-                  }
-                )
-              )
-            )
-            .when(totalQuestions > 0, (el) =>
+            .when(dockOpen, (el) =>
               el.child(
-                div()
-                  .ml_auto()
-                  .flex_none()
-                  .text_size(TYPE.xs)
-                  .text_color(t.dim)
-                  .child(`${stagedCount} of ${totalQuestions} answered`)
+                div().id(`dock-list-${page.pageId}`).px(4).max_h(DOCK_LIST_MAX_H).overflow_y_scrollbar().flex().flex_col().gap(1)
+                  .children(stagedEntries.map(([ctrlKey, item], idx) => {
+                    return dockRow(`dock-row-${page.pageId}-${idx}`, String(item.label || "").split("\n")[0], item.pick ?? "", target === ctrlKey,
+                      Boolean(String(page.details.get(ctrlKey) ?? "").trim()),
+                      () => this.targetComposer(page.pageId, ctrlKey),
+                      () => { if (target === ctrlKey) this.composerTarget.delete(page.pageId); coordinator.unstage(page.pageId, ctrlKey); });
+                  }))
+                  .child(dockRow(`dock-note-${page.pageId}`, "Note", "General context or follow-up questions", target == null, noteText.length > 0, () => this.targetComposer(page.pageId, null), null))
               )
             )
         : null;
-
+    if (draftDock) composerDock.child(draftDock);
     if (longIdle && !page.ended && page.status !== "blocked") {
       composerDock.child(
         noticeBanner(
@@ -1597,7 +1583,6 @@ export default class OpenUIDashboard extends View {
       .border_color(t.border)
       .shadow_md();
 
-    if (chipRow) composerCard.child(chipRow);
     const composerState = target
       ? this.getViewDetailsState(page.pageId, target)
       : this.getViewComposerState(page.pageId);
