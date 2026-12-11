@@ -124,6 +124,39 @@ function clampStep(val, min, max, step) {
   return Number(Math.min(max, Math.max(min, snapped)).toFixed(4));
 }
 
+// Mirrors React's getRowConfiguration: splits `n` items into rows of at most
+// `maxPerRow` (1, 2, or 3) so a 3-column grid never ends with a lone card.
+function getRowConfiguration(n, maxPerRow) {
+  if (n <= 0) return [];
+  if (n === 1) return [1];
+  if (maxPerRow <= 1) return Array(n).fill(1);
+  if (maxPerRow === 2) {
+    const res = Array(Math.floor(n / 2)).fill(2);
+    if (n % 2) res.push(1);
+    return res;
+  }
+  if (n % 3 === 0) return Array(n / 3).fill(3);
+  if (n % 3 === 2) {
+    const threes = Math.floor(n / 3);
+    const res = Array(threes).fill(3);
+    res.splice(Math.ceil(res.length / 2), 0, 2);
+    return res;
+  }
+  const threes = Math.floor((n - 4) / 3);
+  return [...Array(threes).fill(3), 2, 2];
+}
+
+// Accepts either string or array defaults in both single and multiple modes.
+function normalizeSelection(raw, multi) {
+  if (multi) {
+    if (Array.isArray(raw)) return raw.map(String);
+    if (raw != null && raw !== "") return [String(raw)];
+    return [];
+  }
+  if (Array.isArray(raw)) return raw.length > 0 ? String(raw[0]) : null;
+  return raw != null && raw !== "" ? String(raw) : null;
+}
+
 function defaultCheckedMap(items) {
   const defaults = {};
   for (const it of items) {
@@ -1120,20 +1153,13 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const formKey = activeFormKey || keyId;
       const disabled = controlsDisabled || Boolean(p.disabled);
 
-      const fallback = multi
-        ? Array.isArray(p.defaultValue)
-          ? p.defaultValue
-          : []
-        : p.defaultValue ?? null;
+      const fallback = normalizeSelection(p.defaultValue, multi);
       const current = getFormField(formKey, fieldName, fallback);
 
-      const colsPerRow = compact
-        ? 1
-        : items.length <= 1
-        ? 1
-        : items.length === 2 || items.length === 4
-        ? 2
-        : 3;
+      const widthKey = `optw:${keyId}`;
+      const containerW = Number(getUiState(widthKey, 960)) || 960;
+      const maxPerRow = compact ? 1 : containerW <= 480 ? 1 : containerW <= 768 ? 2 : 3;
+      const rowConfig = getRowConfiguration(items.length, maxPerRow);
 
       const renderedCards = items.map((raw, i) => {
         const item = raw?.props ?? {};
@@ -1142,24 +1168,43 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           ? Array.isArray(current) && current.includes(val)
           : current === val;
         const itemDisabled = disabled || Boolean(item.disabled);
-        const topEl =
-          item.topContent && typeof item.topContent === "object" && item.topContent.type === "element"
-            ? renderNode(item.topContent, activeFormKey)
-            : null;
+        let topEl = null;
+        if (item.topContent && typeof item.topContent === "object" && item.topContent.type === "element") {
+          if (item.topContent.typeName === "Icon") {
+            topEl = div()
+              .w(32)
+              .h(32)
+              .flex_none()
+              .rounded(RADIUS.md)
+              .bg(t.raised)
+              .flex()
+              .items_center()
+              .justify_center()
+              .child(
+                renderLucideIcon(item.topContent, {
+                  size: 16,
+                  color: itemDisabled ? t.dim : t.foreground,
+                })
+              );
+          } else {
+            topEl = renderNode(item.topContent, activeFormKey);
+          }
+        }
 
-        let card = BaseButton.new(`${keyId}-opt-${i}`)
-          .flex_1()
-          .min_w(0)
+        const innerCard = div()
+          .w_full()
+          .h_full()
           .flex()
           .flex_col()
           .items_start()
+          .justify_start()
           .gap(compact ? 4 : 10)
-          .p(compact ? 6 : 12)
-          .rounded(RADIUS.lg)
-          .when(selected, (el) => el.bg(t.raised))
+          .p(compact ? 6 : 10)
+          .rounded(14)
+          .when(selected, (el) => el.bg(t.foreground + "0a"))
           .border_1()
-          .border_color(selected ? t.accent : t.border)
-          .disabled(itemDisabled)
+          .border_color(selected ? t.foreground : t.border)
+          .when(!itemDisabled && !selected, (el) => el.hover((s) => s.border_color(t.muted)))
           .when(Boolean(topEl), (el) => el.child(topEl))
           .child(
             div()
@@ -1184,14 +1229,26 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               )
           );
 
+        let card = BaseButton.new(`${keyId}-opt-${i}`)
+          .flex_1()
+          .min_w(0)
+          .h_full()
+          .flex()
+          .flex_col()
+          .p(2)
+          .rounded(18)
+          .border_2()
+          .border_color("#00000000")
+          .disabled(itemDisabled)
+          .child(innerCard);
+
         if (itemDisabled) {
           card = card.opacity(0.5).cursor_not_allowed();
         } else {
           card = card
             .map((el) => focusable(el, `${keyId}-opt-${i}`))
             .cursor_pointer()
-            .when(!selected, (el) => el.hover((s) => s.border_color(t.muted)))
-            .active((s) => s.bg(t.hover))
+            .active((s) => s.opacity(0.88))
             .focus((s) => s.border_color(t.accent))
             .on_click(() => {
               if (multi) {
@@ -1201,7 +1258,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                 else arr.push(val);
                 setFormField(formKey, fieldName, arr);
               } else {
-                setFormField(formKey, fieldName, val);
+                setFormField(formKey, fieldName, selected ? "" : val);
               }
               clearFieldError(formKey, fieldName);
             });
@@ -1209,8 +1266,22 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         return card;
       });
 
-      const grid = div().w_full().min_w(0).flex().flex_col().gap(compact ? 4 : 12);
-      for (let i = 0; i < renderedCards.length; i += colsPerRow) {
+      const grid = div()
+        .id(`${keyId}-opt-grid`)
+        .w_full()
+        .min_w(0)
+        .flex()
+        .flex_col()
+        .gap(compact ? 4 : 8)
+        .on_size_change((size) => {
+          if (size?.width && Math.abs(size.width - containerW) > 12) {
+            setUiState(widthKey, Math.round(size.width));
+          }
+        });
+      let cursor = 0;
+      for (const count of rowConfig) {
+        const slice = renderedCards.slice(cursor, cursor + count);
+        cursor += count;
         grid.child(
           div()
             .w_full()
@@ -1218,8 +1289,8 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .flex()
             .flex_row()
             .items_stretch()
-            .gap(compact ? 4 : 12)
-            .children(renderedCards.slice(i, i + colsPerRow))
+            .gap(compact ? 4 : 8)
+            .children(slice)
         );
       }
       return grid;
@@ -1232,13 +1303,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const formKey = activeFormKey || keyId;
       const disabled = controlsDisabled || Boolean(p.disabled);
 
-      const fallback = multi
-        ? Array.isArray(p.defaultValue)
-          ? p.defaultValue
-          : p.defaultValue != null
-          ? [String(p.defaultValue)]
-          : []
-        : p.defaultValue ?? null;
+      const fallback = normalizeSelection(p.defaultValue, multi);
       const current = getFormField(formKey, fieldName, fallback);
 
       return div()
@@ -1247,7 +1312,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .flex()
         .flex_row()
         .flex_wrap()
-        .gap(compact ? 4 : 8)
+        .gap(compact ? 4 : 4)
         .children(
           items.map((raw, i) => {
             const item = raw?.props ?? raw ?? {};
@@ -1260,34 +1325,43 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             const spec = item.icon ? extractIconSpec(item.icon) : null;
             const hasIcon = Boolean(spec && (spec.name || spec.category));
 
-            let chip = BaseButton.new(`${keyId}-chip-${i}`)
+            const innerChip = div()
               .flex()
               .flex_row()
               .items_center()
               .gap(6)
-              .px(compact ? 7 : 10)
-              .py(compact ? 3 : 5)
-              .rounded(RADIUS.md)
-              .when(selected, (el) => el.bg(t.accent + "1f"))
+              .px(compact ? 6 : 8)
+              .py(compact ? 3 : 6)
+              .rounded(RADIUS.lg)
+              .when(selected, (el) => el.bg(t.foreground + "14"))
               .border_1()
-              .border_color(selected ? t.accent : t.border)
+              .border_color(selected ? t.foreground : t.border)
               .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
-              .font_medium()
+              .font_normal()
               .text_color(itemDisabled ? t.dim : t.foreground)
-              .disabled(itemDisabled)
+              .when(!itemDisabled && !selected, (el) =>
+                el.hover((s) => s.bg(t.hover).border_color(t.muted))
+              )
               .when(hasIcon, (el) =>
                 el.child(renderLucideIcon(spec, { size: 14, color: itemDisabled ? t.dim : t.foreground }))
               )
               .child(lbl);
 
+            let chip = BaseButton.new(`${keyId}-chip-${i}`)
+              .p(2)
+              .rounded(RADIUS.lg + 4)
+              .border_2()
+              .border_color("#00000000")
+              .disabled(itemDisabled)
+              .child(innerChip);
+
             if (itemDisabled) {
-              chip = chip.opacity(0.55).cursor_not_allowed();
+              chip = chip.opacity(0.6).cursor_not_allowed();
             } else {
               chip = chip
                 .map((el) => focusable(el, `${keyId}-chip-${i}`))
                 .cursor_pointer()
-                .hover((s) => (selected ? s.opacity(0.9) : s.bg(t.hover).border_color(t.muted)))
-                .active((s) => s.bg(t.selected))
+                .active((s) => s.opacity(0.85))
                 .focus((s) => s.border_color(t.accent))
                 .on_click(() => {
                   if (multi) {
