@@ -184,7 +184,7 @@ segments:
       - hide_cursor: true
       - card:
           title: "openui-dashboard"
-          subtitle: "A live page for every agent, in herder or your browser."
+          subtitle: "A live page for every agent, in herdr or your browser."
           install: "npx skills add haowjy/openui-dashboard"
       - wait: 1.0
       - snapshot: true
