@@ -103,21 +103,24 @@ function escapeHtml(s) {
     .replace(/>/g, "&gt;");
 }
 
-export function selectableText(id, text, interactive, color = null) {
+export function selectableText(id, text, interactive, color = null, opts = null) {
   const str = String(text ?? "");
   if (!interactive || !str) return str;
   try {
     let el = TextView.markdown(id, str).selectable(true);
     if (color) el = el.text_color(color);
+    if (opts?.bold) el = el.font_semibold();
     return el;
   } catch {
     return str;
   }
 }
 
-export function selectablePlain(id, text, interactive, color = null) {
+export function selectablePlain(id, text, interactive, color = null, opts = null) {
   const str = String(text ?? "");
-  if (!interactive || !str) return str;
+  // TextView ignores parent font weights and HTML <strong> in this GPUI build,
+  // so bold labels/values render as native GPUI text to keep their weight.
+  if (!interactive || !str || opts?.bold) return str;
   try {
     let el = TextView.html(id, `<span>${escapeHtml(str)}</span>`).selectable(true);
     if (color) el = el.text_color(color);
@@ -383,7 +386,7 @@ export const LUCIDE_ICONS = new Set([
   "shield-alert", "shield-check", "sliders", "sliders-horizontal", "sliders-vertical", "sparkles",
   "square", "square-check", "square-pen", "star", "sun", "table", "tag", "tags", "target",
   "terminal", "thumbs-down", "thumbs-up", "timer", "trash", "trash-2", "trending-down",
-  "trending-up", "triangle-alert", "trophy", "undo", "undo-2", "unlock", "upload", "user",
+  "trending-up", "triangle-alert", "trophy", "type", "undo", "undo-2", "unlock", "upload", "user",
   "user-check", "users", "video", "wallet", "wifi", "wrench", "x", "x-circle", "zap",
 ]);
 
@@ -468,7 +471,6 @@ export function iconGlyph(name, category = "") {
 }
 
 export function renderIconBadge(iconProp, opts, t) {
-  const { name, category } = extractIconSpec(iconProp);
   const variant = opts?.variant ?? "neutral";
   const size = opts?.size ?? "m";
 
@@ -481,17 +483,17 @@ export function renderIconBadge(iconProp, opts, t) {
       ? 36
       : size === "xl"
       ? 42
-      : 30;
+      : 32;
   const iconPx =
     size === "xs"
-      ? 11
+      ? 12
       : size === "s" || size === "sm"
-      ? 13
+      ? 14
       : size === "l" || size === "lg"
       ? 18
       : size === "xl"
       ? 20
-      : 15;
+      : 16;
 
   let bg = t.raised;
   let fg = t.foreground;
@@ -528,14 +530,14 @@ export function renderIconBadge(iconProp, opts, t) {
     .w(boxPx)
     .h(boxPx)
     .flex_none()
-    .rounded(RADIUS.md)
+    .rounded(RADIUS.lg)
     .bg(bg)
     .border_1()
     .border_color(border)
     .flex()
     .items_center()
     .justify_center()
-    .child(renderLucideIcon({ name, category }, { size: iconPx, color: fg }));
+    .child(renderLucideIcon(iconProp, { size: iconPx, color: fg }));
 }
 
 export function variantTint(variant, t) {
@@ -555,16 +557,16 @@ export function variantTint(variant, t) {
 }
 
 export function renderTag(text, variant, size, t, iconProp = null, interactive = false, tagId = "tag") {
+  const height = size === "sm" ? 24 : size === "lg" ? 36 : 32;
   const px = size === "sm" ? 6 : size === "lg" ? 12 : 8;
-  const py = size === "sm" ? 3 : size === "lg" ? 6 : 5;
-  const radius = size === "lg" ? RADIUS.md : RADIUS.sm;
+  const radius = size === "lg" ? RADIUS.lg : RADIUS.md;
   const fontSize = size === "sm" ? COMPACT_TYPE.xs : size === "lg" ? TYPE.sm : TYPE.xs;
   const { bg, fg } = variantTint(variant, t);
   const spec = iconProp ? extractIconSpec(iconProp) : null;
   const hasIcon = Boolean(spec && (spec.name || spec.category));
-  const iconPx = size === "sm" ? 11 : size === "lg" ? 14 : 12;
 
   return div()
+    .h(height)
     .max_w_full()
     .overflow_hidden()
     .flex()
@@ -572,14 +574,30 @@ export function renderTag(text, variant, size, t, iconProp = null, interactive =
     .items_center()
     .gap(size === "sm" ? 4 : 6)
     .px(px)
-    .py(py)
     .rounded(radius)
     .bg(bg)
     .text_size(fontSize)
     .font_medium()
     .text_color(fg)
-    .when(hasIcon, (el) => el.child(renderLucideIcon(spec, { size: iconPx, color: fg })))
+    .when(hasIcon, (el) => el.child(renderLucideIcon(spec, { size: 14, color: fg })))
     .child(div().min_w(0).whitespace_nowrap().truncate().child(selectablePlain(`${tagId}-txt`, text, interactive, fg)));
+}
+
+export function galleryModalOpener(images, index = 0) {
+  const { resolveImageSrc, onImageClick } = renderHooks;
+  if (!onImageClick || !Array.isArray(images) || images.length === 0) return null;
+  const resolved = images.map((item) => {
+    const raw = typeof item?.src === "string" ? item.src.trim() : "";
+    const src = raw && resolveImageSrc ? resolveImageSrc(raw) : raw;
+    return {
+      src: src && isSafeImageSrc(src) ? src : null,
+      alt: String(item?.alt ?? "").trim(),
+      details: String(item?.details ?? "").trim(),
+    };
+  });
+  const clamped = Math.max(0, Math.min(resolved.length - 1, index));
+  const active = resolved[clamped];
+  return () => onImageClick(active?.src ?? null, active?.alt ?? "", { images: resolved, index: clamped });
 }
 
 export function renderSafeImage(src, alt, opts, t) {
@@ -602,7 +620,7 @@ export function renderSafeImage(src, alt, opts, t) {
       if (width != null) frame = frame.w(width).flex_none();
       else frame = frame.w_full();
       if (height != null) frame = frame.h(height);
-      if (onImageClick) {
+      if (onImageClick && !opts?.skipLightbox) {
         const onSelect = opts?.onClick ?? null;
         frame = frame
           .id(`${idPrefix}-img-${imageSeq++}`)

@@ -654,15 +654,39 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const sent = page.sentMap?.get(ctrlKey) ?? null;
       const staged = page.staged?.get(ctrlKey) ?? null;
       const disabled = controlsDisabled;
+      const editKey = `etedit:${ctrlKey}`;
+      const editingCell = interactive && !disabled ? getUiState(editKey, null) : null;
+
+      const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const formatShortDate = (raw) => {
+        const parsed = parseIsoDate(String(raw ?? ""));
+        if (!parsed) return String(raw ?? "");
+        return `${SHORT_MONTHS[parsed.month - 1]} ${parsed.day}, ${parsed.year}`;
+      };
+      const headerIconName = (type) => {
+        switch (type) {
+          case "url":
+            return "link";
+          case "date-single":
+            return "calendar-days";
+          case "select":
+            return "list";
+          default:
+            return "type";
+        }
+      };
+
+      const isTextLikeCol = (col) => col?.type !== "select" && col?.type !== "date-single";
 
       const getCellVal = (rIdx, cIdx, initial) => {
         const fieldKey = `cell:${rIdx}:${cIdx}`;
         const col = cols[cIdx];
-        if (interactive && !disabled && col?.type !== "select") {
+        if (interactive && !disabled && isTextLikeCol(col)) {
           const st = getTextState?.(ctrlKey, fieldKey, {
             kind: "input",
             placeholder: String(col?.header || ""),
             value: String(getFormField(ctrlKey, fieldKey, String(initial ?? ""))),
+            numeric: col?.type === "number",
           });
           if (st?.value) return String(st.value());
         }
@@ -701,9 +725,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           .bg(t.raised)
           .border_b_1()
           .border_color(t.border)
-          .px(compact ? 6 : 10)
-          .py(compact ? 4 : 8)
-          .gap(8)
           .children(
             cols.map((c, ci) =>
               applyColSize(
@@ -711,16 +732,22 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                   .flex()
                   .flex_row()
                   .items_center()
+                  .gap(6)
+                  .px(compact ? 6 : 10)
+                  .py(compact ? 5 : 8)
+                  .when(ci < cols.length - 1, (el) => el.border_r_1().border_color(t.border))
                   .when(c?.type === "number", (el) => el.justify_end())
                   .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                   .font_semibold()
                   .text_color(t.muted)
+                  .child(renderLucideIcon(headerIconName(c?.type), { size: 13, color: t.muted }))
                   .child(
                     selectablePlain(
                       `${keyId}-eth-${ci}`,
                       c?.header || c?.key || `Col ${ci + 1}`,
                       interactive && !compact,
-                      t.muted
+                      t.muted,
+                      { bold: true }
                     )
                   ),
                 c
@@ -738,30 +765,46 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             div()
               .flex()
               .flex_row()
-              .items_center()
+              .items_stretch()
               .w_full()
-              .px(compact ? 6 : 10)
-              .py(compact ? 4 : 6)
-              .gap(8)
-              .bg(rIdx % 2 === 1 ? canvasBg : t.surface)
+              .bg(t.surface)
               .when(rIdx < rows.length - 1, (el) => el.border_b_1().border_color(t.border))
               .children(
                 cols.map((col, cIdx) => {
                   const initial = vals[cIdx] ?? "";
                   const fieldKey = `cell:${rIdx}:${cIdx}`;
+                  const cellTag = `${rIdx}:${cIdx}`;
                   const curVal = getCellVal(rIdx, cIdx, initial);
+                  const isLastCol = cIdx === cols.length - 1;
+
+                  const wrapCell = (content) =>
+                    applyColSize(
+                      div()
+                        .min_h(compact ? 26 : 36)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .when(!isLastCol, (el) => el.border_r_1().border_color(t.border))
+                        .child(content),
+                      col
+                    );
 
                   if (!interactive || disabled) {
-                    return applyColSize(
+                    const displayStr = col?.type === "date-single" ? formatShortDate(curVal) : String(curVal);
+                    return wrapCell(
                       div()
+                        .w_full()
+                        .min_w(0)
+                        .px(compact ? 6 : 10)
+                        .py(compact ? 4 : 7)
                         .flex()
                         .flex_row()
                         .items_center()
                         .when(col?.type === "number", (el) => el.justify_end())
                         .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                         .text_color(t.foreground)
-                        .child(String(curVal)),
-                      col
+                        .truncate()
+                        .child(displayStr)
                     );
                   }
 
@@ -774,12 +817,11 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
 
                     const cellTrigger = BaseButton.new(`${keyId}-et-${rIdx}-${cIdx}`)
                       .w_full()
-                      .px(8)
-                      .py(4)
-                      .rounded(RADIUS.sm)
-                      .bg(t.raised)
-                      .border_1()
-                      .border_color(cellOpen ? t.accent : inputBorder)
+                      .h_full()
+                      .px(10)
+                      .py(7)
+                      .bg(cellOpen ? t.hover : t.surface)
+                      .when(cellOpen, (el) => el.border_1().border_color(t.accent))
                       .flex()
                       .flex_row()
                       .items_center()
@@ -791,10 +833,11 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                         })
                       )
                       .cursor_pointer()
-                      .hover((s) => s.bg(t.hover).border_color(t.accent))
-                      .focus((s) => s.border_color(t.accent))
+                      .hover((s) => s.bg(t.hover))
+                      .focus((s) => s.border_1().border_color(t.accent))
                       .on_click(() => {
                         if (suppressNextTriggerClick.delete(cellOpenKey)) return;
+                        setUiState(editKey, null);
                         setUiState(cellOpenKey, !cellOpen);
                       })
                       .on_key_down((e, cx) => {
@@ -805,7 +848,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                       })
                       .child(
                         div()
-                          .text_size(TYPE.xs)
+                          .text_size(TYPE.sm)
                           .text_color(t.foreground)
                           .truncate()
                           .child(String(curOpt?.label ?? curOpt?.value ?? ""))
@@ -852,13 +895,184 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                         })
                       );
 
-                    return applyColSize(
-                      div().child(
-                        Popup.new(`${keyId}-et-pop-${rIdx}-${cIdx}`, cellTrigger)
-                          .anchor("top_left")
-                          .when(cellOpen, (el) => el.content(cellMenu))
-                      ),
-                      col
+                    return wrapCell(
+                      div()
+                        .w_full()
+                        .h_full()
+                        .child(
+                          Popup.new(`${keyId}-et-pop-${rIdx}-${cIdx}`, cellTrigger)
+                            .anchor("top_left")
+                            .when(cellOpen, (el) => el.content(cellMenu))
+                        )
+                    );
+                  }
+
+                  if (col?.type === "date-single") {
+                    const cellOpenKey = `etdp:${ctrlKey}:${rIdx}:${cIdx}`;
+                    const viewKey = `etdpv:${ctrlKey}:${rIdx}:${cIdx}`;
+                    const cellOpen = Boolean(getUiState(cellOpenKey, false));
+                    const todayParsed = parseIsoDate(formatIsoDate(0));
+                    const curParsed = parseIsoDate(curVal);
+                    const anchor = curParsed || todayParsed;
+                    const viewYM = getUiState(viewKey, { year: anchor.year, month: anchor.month });
+                    const viewYear = viewYM?.year ?? anchor.year;
+                    const viewMonth = viewYM?.month ?? anchor.month;
+                    const stepMonth = (delta) => {
+                      const d = new Date(viewYear, viewMonth - 1 + delta, 1);
+                      setUiState(viewKey, { year: d.getFullYear(), month: d.getMonth() + 1 });
+                    };
+
+                    const dateTrigger = BaseButton.new(`${keyId}-et-${rIdx}-${cIdx}`)
+                      .w_full()
+                      .h_full()
+                      .px(10)
+                      .py(7)
+                      .bg(cellOpen ? t.hover : t.surface)
+                      .when(cellOpen, (el) => el.border_1().border_color(t.accent))
+                      .flex()
+                      .flex_row()
+                      .items_center()
+                      .justify_between()
+                      .gap(6)
+                      .map((el) =>
+                        focusable(el, `${keyId}-et-${rIdx}-${cIdx}`, {
+                          onMouseDown: () => noteTriggerMouseDown(cellOpenKey, cellOpen),
+                        })
+                      )
+                      .cursor_pointer()
+                      .hover((s) => s.bg(t.hover))
+                      .focus((s) => s.border_1().border_color(t.accent))
+                      .on_click(() => {
+                        if (suppressNextTriggerClick.delete(cellOpenKey)) return;
+                        setUiState(editKey, null);
+                        setUiState(cellOpenKey, !cellOpen);
+                      })
+                      .on_key_down((e, cx) => {
+                        if (e.key === "escape" && cellOpen) {
+                          setUiState(cellOpenKey, false);
+                          cx.stop_propagation();
+                        }
+                      })
+                      .child(
+                        div()
+                          .text_size(TYPE.sm)
+                          .text_color(curVal ? t.foreground : t.dim)
+                          .truncate()
+                          .child(curVal ? formatShortDate(curVal) : "—")
+                      );
+
+                    const weeks = cellOpen ? buildCalendarWeeks(viewYear, viewMonth) : [];
+                    const datePop = div()
+                      .w(248)
+                      .p(10)
+                      .rounded(RADIUS.lg)
+                      .bg(popoverBg)
+                      .border_1()
+                      .border_color(t.border)
+                      .shadow_md()
+                      .flex()
+                      .flex_col()
+                      .gap(6)
+                      .on_mouse_down_out(() => setUiState(cellOpenKey, false))
+                      .child(
+                        div()
+                          .flex()
+                          .flex_row()
+                          .items_center()
+                          .justify_between()
+                          .child(
+                            BaseButton.new(`${keyId}-etdp-p-${rIdx}-${cIdx}`)
+                              .w(24)
+                              .h(24)
+                              .rounded(RADIUS.sm)
+                              .flex()
+                              .items_center()
+                              .justify_center()
+                              .cursor_pointer()
+                              .hover((s) => s.bg(t.hover))
+                              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                              .on_click(() => stepMonth(-1))
+                              .child(renderLucideIcon("chevron-left", { size: 13, color: t.foreground }))
+                          )
+                          .child(
+                            div()
+                              .text_size(TYPE.xs)
+                              .font_semibold()
+                              .text_color(t.foreground)
+                              .child(`${MONTH_NAMES[viewMonth - 1]} ${viewYear}`)
+                          )
+                          .child(
+                            BaseButton.new(`${keyId}-etdp-n-${rIdx}-${cIdx}`)
+                              .w(24)
+                              .h(24)
+                              .rounded(RADIUS.sm)
+                              .flex()
+                              .items_center()
+                              .justify_center()
+                              .cursor_pointer()
+                              .hover((s) => s.bg(t.hover))
+                              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                              .on_click(() => stepMonth(1))
+                              .child(renderLucideIcon("chevron-right", { size: 13, color: t.foreground }))
+                          )
+                      )
+                      .child(
+                        div()
+                          .flex()
+                          .flex_row()
+                          .children(
+                            WEEKDAYS.map((wd) =>
+                              div()
+                                .flex_1()
+                                .text_center()
+                                .text_size(COMPACT_TYPE.xs)
+                                .text_color(t.muted)
+                                .child(wd)
+                            )
+                          )
+                      )
+                      .children(
+                        weeks.map((week, wi) =>
+                          div()
+                            .flex()
+                            .flex_row()
+                            .gap(2)
+                            .children(
+                              week.map((day, di) => {
+                                if (!day) return div().flex_1().h(26);
+                                const isSel = curParsed?.iso === day.iso;
+                                return BaseButton.new(`${keyId}-etd-${rIdx}-${cIdx}-${wi}-${di}`)
+                                  .flex_1()
+                                  .h(26)
+                                  .rounded(RADIUS.sm)
+                                  .flex()
+                                  .items_center()
+                                  .justify_center()
+                                  .bg(isSel ? t.accent : popoverBg)
+                                  .text_size(TYPE.xs)
+                                  .text_color(isSel ? t.solid_foreground : t.foreground)
+                                  .cursor_pointer()
+                                  .hover((s) => s.bg(isSel ? t.accent : t.hover))
+                                  .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                                  .on_click(() => {
+                                    setFormField(ctrlKey, fieldKey, day.iso);
+                                    setUiState(cellOpenKey, false);
+                                  })
+                                  .child(String(day.day));
+                              })
+                            )
+                        )
+                      );
+
+                    return wrapCell(
+                      div()
+                        .w_full()
+                        .h_full()
+                        .child(
+                          Popup.new(`${keyId}-et-dpop-${rIdx}-${cIdx}`, dateTrigger)
+                            .anchor("top_left")
+                            .when(cellOpen, (el) => el.content(datePop))
+                        )
                     );
                   }
 
@@ -866,51 +1080,116 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                     kind: "input",
                     placeholder: String(col?.header || ""),
                     value: String(curVal),
+                    numeric: col?.type === "number",
                   });
                   if (!state) {
-                    return applyColSize(
-                      div().text_size(TYPE.sm).text_color(t.foreground).child(String(curVal)),
-                      col
+                    return wrapCell(
+                      div()
+                        .w_full()
+                        .px(10)
+                        .py(7)
+                        .text_size(TYPE.sm)
+                        .text_color(t.foreground)
+                        .when(col?.type === "number", (el) => el.text_right())
+                        .child(String(curVal))
                     );
                   }
 
-                  const openLink = col?.type === "url" ? urlOpener(curVal) : null;
-                  return applyColSize(
+                  const isEditing = editingCell === cellTag;
+                  if (isEditing) {
+                    return wrapCell(
+                      div()
+                        .w_full()
+                        .h_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .px(8)
+                        .py(5)
+                        .bg(canvasBg)
+                        .border_1()
+                        .border_color(t.accent)
+                        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                        .on_mouse_down_out(() => setUiState(editKey, null))
+                        .on_key_down((e, cx) => {
+                          if (e.key === "escape" || e.key === "enter") {
+                            setUiState(editKey, null);
+                            cx.stop_propagation();
+                          }
+                        })
+                        .child(
+                          div()
+                            .flex_1()
+                            .min_w(0)
+                            .child(
+                              Input.new(state)
+                                .text_size(TYPE.sm)
+                                .text_color(t.foreground)
+                                .when(col?.type === "number", (el) => el.text_right())
+                            )
+                        )
+                    );
+                  }
+
+                  const isUrl = col?.type === "url";
+                  const openLink = isUrl ? urlOpener(curVal) : null;
+                  return wrapCell(
                     div()
+                      .id(`${keyId}-et-${rIdx}-${cIdx}`)
+                      .w_full()
+                      .h_full()
+                      .min_w(0)
+                      .px(10)
+                      .py(7)
                       .flex()
                       .flex_row()
                       .items_center()
-                      .gap(4)
-                      .px(6)
-                      .py(4)
-                      .rounded(RADIUS.sm)
-                      .bg(canvasBg)
-                      .border_1()
-                      .border_color(inputBorder)
-                      .hover((s) => s.border_color(t.muted))
-                      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                      .gap(6)
+                      .when(col?.type === "number", (el) => el.justify_end())
+                      .cursor_pointer()
+                      .hover((s) => s.bg(t.hover))
+                      .focus((s) => s.border_1().border_color(t.accent))
+                      .map((el) => focusable(el, `${keyId}-et-${rIdx}-${cIdx}`))
+                      .on_click(() => {
+                        setUiState(editKey, cellTag);
+                        state.focus();
+                      })
+                      .on_key_down((e, cx) => {
+                        if (e.key === "enter") {
+                          setUiState(editKey, cellTag);
+                          state.focus();
+                          cx.stop_propagation();
+                        }
+                      })
+                      .when(isUrl && Boolean(curVal), (el) =>
+                        el.child(renderLucideIcon("link", { size: 13, color: t.muted }))
+                      )
                       .child(
                         div()
                           .flex_1()
                           .min_w(0)
-                          .child(Input.new(state).text_size(TYPE.xs).text_color(t.foreground))
+                          .text_size(TYPE.sm)
+                          .text_color(curVal ? t.foreground : t.dim)
+                          .when(col?.type === "number", (el) => el.text_right())
+                          .truncate()
+                          .child(String(curVal || ""))
                       )
                       .when(Boolean(openLink), (el) =>
                         el.child(
                           BaseButton.new(`${keyId}-et-url-${rIdx}-${cIdx}`)
-                            .px(4)
-                            .py(2)
+                            .p(2)
                             .rounded(RADIUS.sm)
-                            .text_size(COMPACT_TYPE.xs)
-                            .text_color(t.accent)
                             .tooltip(curVal)
                             .cursor_pointer()
-                            .hover((s) => s.bg(t.hover))
-                            .on_click((_e, cx) => openLink(cx))
-                            .child("↗")
+                            .hover((s) => s.bg(t.selected))
+                            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                            .on_click((_e, cx) => {
+                              cx.stop_propagation();
+                              openLink(cx);
+                            })
+                            .child(renderLucideIcon("external-link", { size: 12, color: t.accent }))
                         )
-                      ),
-                    col
+                      )
                   );
                 })
               )
@@ -931,7 +1210,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
 
       const wrap = div().w_full().min_w(0).flex().flex_col().gap(8).child(table);
 
-      if (interactive && !activeFormKey) {
+      if (interactive && !activeFormKey && (changeCount > 0 || Boolean(staged || sent))) {
         const formatTableChanges = () => {
           const lines = [`Update ${tableName}`];
           rows.forEach((row, rIdx) => {
@@ -946,17 +1225,19 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         };
 
         const resetChanges = () => {
+          setUiState(editKey, null);
           rows.forEach((row, rIdx) => {
             const vals = Array.isArray(row?.values) ? row.values : [];
             cols.forEach((col, cIdx) => {
               const fieldKey = `cell:${rIdx}:${cIdx}`;
               const initial = String(vals[cIdx] ?? "");
               setFormField(ctrlKey, fieldKey, initial);
-              if (col?.type !== "select") {
+              if (isTextLikeCol(col)) {
                 const st = getTextState?.(ctrlKey, fieldKey, {
                   kind: "input",
                   placeholder: String(col?.header || ""),
                   value: initial,
+                  numeric: col?.type === "number",
                 });
                 st?.set_value?.(initial);
               }
@@ -979,10 +1260,8 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           .font_medium()
           .text_color(t.solid_foreground)
           .disabled(disabled)
-          .when(Boolean(staged || sent), (el) =>
-            el.child(div().text_color(staged ? t.accent : t.done).font_semibold().child("✓"))
-          )
-          .child("Save changes");
+          .child(renderLucideIcon("check", { size: 13, color: staged ? t.accent : sent ? t.done : t.solid_foreground }))
+          .child("Save Changes");
 
         if (disabled) {
           saveBtn = saveBtn.opacity(0.45).cursor_not_allowed();
@@ -993,7 +1272,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .hover((s) => s.opacity(0.88))
             .active((s) => s.opacity(0.78))
             .focus((s) => s.border_color(t.accent))
-            .on_click(() => onAction?.(ctrlKey, `Save ${tableName}`, formatTableChanges()));
+            .on_click(() => {
+              setUiState(editKey, null);
+              onAction?.(ctrlKey, `Save ${tableName}`, formatTableChanges());
+            });
         }
 
         const footerBar = div()
@@ -1003,23 +1285,24 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           .items_center()
           .justify_between()
           .gap(8)
-          .when(changeCount > 0, (el) =>
-            el
-              .px(12)
-              .py(8)
-              .rounded(RADIUS.lg)
-              .bg(t.raised)
-              .border_1()
-              .border_color(t.border)
-              .shadow_sm()
-          )
+          .px(12)
+          .py(8)
+          .rounded(RADIUS.lg)
+          .bg(t.raised)
+          .border_1()
+          .border_color(t.border)
+          .shadow_sm()
           .child(
-            changeCount > 0
-              ? div()
-                  .text_size(TYPE.sm)
-                  .text_color(t.foreground)
-                  .child(`${changeCount} ${changeCount === 1 ? "change" : "changes"}`)
-              : div()
+            div()
+              .text_size(TYPE.sm)
+              .text_color(t.foreground)
+              .child(
+                changeCount > 0
+                  ? `${changeCount} ${changeCount === 1 ? "change" : "changes"} made`
+                  : staged
+                  ? "Staged for reply"
+                  : "Changes sent"
+              )
           )
           .child(
             div()
@@ -1030,6 +1313,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               .when(changeCount > 0 && !disabled, (el) =>
                 el.child(
                   BaseButton.new(`${keyId}-et-cancel`)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(5)
                     .px(10)
                     .py(6)
                     .rounded(RADIUS.md)
@@ -1044,7 +1331,8 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                     .active((s) => s.bg(t.selected))
                     .focus((s) => s.border_color(t.accent))
                     .on_click(resetChanges)
-                    .child("Cancel")
+                    .child(renderLucideIcon("rotate-ccw", { size: 13, color: t.foreground }))
+                    .child("Reset")
                 )
               )
               .child(saveBtn)
