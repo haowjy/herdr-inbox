@@ -1,5 +1,4 @@
 import { div } from "gpui-kit";
-import { TextView } from "gpui-base";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 import {
   extractButtonAction,
@@ -8,6 +7,7 @@ import {
   renderSafeImage,
   resolveGap,
   selectablePlain,
+  selectableText,
   variantTint,
 } from "./render-shared.js";
 
@@ -593,7 +593,7 @@ function renderSingleContextCard(ip, cardId, activeFormKey, ctx, clickable = fal
         .text_color(bodyColor)
         .child(
           interactive && !clickable && !hasBgImage
-            ? TextView.markdown(`${cardId}-md`, bodyText).selectable(true)
+            ? selectableText(`${cardId}-md`, bodyText, true, bodyColor)
             : selectablePlain(`${cardId}-b`, bodyText, interactive && !compact && !clickable, bodyColor)
         );
     } catch {

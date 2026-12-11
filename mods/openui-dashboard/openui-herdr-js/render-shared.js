@@ -156,32 +156,6 @@ export function chartPalette(t) {
   ];
 }
 
-export function renderChartLegend(items, t, compact, shape = "circle", interactive = false, keyPrefix = "leg") {
-  const radius = shape === "square" ? RADIUS.sm : RADIUS.full;
-  return div()
-    .flex()
-    .flex_row()
-    .flex_wrap()
-    .gap(compact ? 6 : 10)
-    .children(
-      items.map((it, idx) => {
-        const text = it.value != null ? `${it.label}: ${it.value}` : String(it.label);
-        return div()
-          .flex()
-          .flex_row()
-          .items_center()
-          .gap(5)
-          .child(div().w(8).h(8).rounded(radius).bg(it.color))
-          .child(
-            div()
-              .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-              .text_color(t.muted)
-              .child(selectablePlain(`${keyPrefix}-${idx}`, text, interactive && !compact, t.muted))
-          );
-      })
-    );
-}
-
 const LUCIDE_GLYPHS = {
   // Status & checks
   "check": "✓",

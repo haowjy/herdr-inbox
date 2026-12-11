@@ -141,7 +141,6 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                 .cursor_pointer()
                 .hover((s) => s.text_color(t.foreground))
                 .active((s) => s.opacity(0.8))
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click(() => {
                   getFocusHandle(focusId)?.focus();
                   setUiState(stateKey, val);
@@ -155,6 +154,8 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                     cx.stop_propagation();
                     setUiState(stateKey, String(items[next].props.value));
                   });
+              } else {
+                tabBtn = tabBtn.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
               }
             }
             return tabBtn;
