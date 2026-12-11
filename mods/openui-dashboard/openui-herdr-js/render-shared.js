@@ -582,6 +582,23 @@ export function renderTag(text, variant, size, t, iconProp = null, interactive =
     .child(div().min_w(0).whitespace_nowrap().truncate().child(selectablePlain(`${tagId}-txt`, text, interactive, fg)));
 }
 
+export function galleryModalOpener(images, index = 0) {
+  const { resolveImageSrc, onImageClick } = renderHooks;
+  if (!onImageClick || !Array.isArray(images) || images.length === 0) return null;
+  const resolved = images.map((item) => {
+    const raw = typeof item?.src === "string" ? item.src.trim() : "";
+    const src = raw && resolveImageSrc ? resolveImageSrc(raw) : raw;
+    return {
+      src: src && isSafeImageSrc(src) ? src : null,
+      alt: String(item?.alt ?? "").trim(),
+      details: String(item?.details ?? "").trim(),
+    };
+  });
+  const clamped = Math.max(0, Math.min(resolved.length - 1, index));
+  const active = resolved[clamped];
+  return () => onImageClick(active?.src ?? null, active?.alt ?? "", { images: resolved, index: clamped });
+}
+
 export function renderSafeImage(src, alt, opts, t) {
   const { width = null, height = 140, radius = RADIUS.md, canvasBg = t.background, border = true } = opts ?? {};
   const cleanSrc = typeof src === "string" ? src.trim() : "";
@@ -602,7 +619,7 @@ export function renderSafeImage(src, alt, opts, t) {
       if (width != null) frame = frame.w(width).flex_none();
       else frame = frame.w_full();
       if (height != null) frame = frame.h(height);
-      if (onImageClick) {
+      if (onImageClick && !opts?.skipLightbox) {
         const onSelect = opts?.onClick ?? null;
         frame = frame
           .id(`${idPrefix}-img-${imageSeq++}`)

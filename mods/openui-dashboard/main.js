@@ -144,12 +144,12 @@ function toggleSidebarCollapse() {
 // A rendered image's click: pop it out in a floating window to fit, zoom and pan
 // (render's "image" mode). One window: opening another image replaces it in place.
 const IMAGE_WINDOW = "openui-dashboard-image";
-function openImageLightbox(src, alt) {
+function openImageLightbox(src, alt, gallery = null) {
   openOverlay({
     mod: "openui-dashboard",
     kind: "window",
     key: IMAGE_WINDOW,
-    props: { mode: "image", src, alt },
+    props: { mode: "image", src, alt, gallery },
   });
 }
 
@@ -502,7 +502,7 @@ export default class OpenUIDashboard extends View {
     if (mode === "sidebar") return this.renderSidebar();
     if (mode === "menu") return this.renderContextMenu(p.page, p.overlay);
     if (mode === "image") {
-      return this.renderImageLightbox(p.src, p.alt, p.overlay);
+      return this.renderImageLightbox(p.src, p.alt, p.overlay, p.gallery ?? null);
     }
     if (mode === "page") {
       const resolvedPage = coordinator.resolvePageId(p.page);
@@ -515,9 +515,33 @@ export default class OpenUIDashboard extends View {
     return this.renderWindow();
   }
 
-  renderImageLightbox(src, alt, overlayId) {
+  renderImageLightbox(rawSrc, rawAlt, overlayId, gallery = null) {
     const t = theme();
-    const title = String(alt ?? "").trim() || "Image preview";
+    const galleryItems = Array.isArray(gallery?.images) && gallery.images.length > 0 ? gallery.images : null;
+    const isGallery = Boolean(galleryItems && galleryItems.length > 1);
+    if (isGallery) {
+      const galKey = galleryItems.map((i) => i?.src || "").join("|");
+      if (this.lbGalleryKey !== galKey) {
+        this.lbGalleryKey = galKey;
+        this.lbIndex = Math.max(0, Math.min(galleryItems.length - 1, Number(gallery?.index) || 0));
+        this.lbScale = null;
+      }
+    }
+    const activeIdx = isGallery ? Math.max(0, Math.min(galleryItems.length - 1, this.lbIndex ?? 0)) : 0;
+    const activeItem = isGallery ? galleryItems[activeIdx] : null;
+    const src = activeItem ? activeItem.src : rawSrc;
+    const alt = activeItem ? activeItem.alt : rawAlt;
+    const title = isGallery
+      ? `All Photos${alt ? ` — ${String(alt).trim()}` : ""} (${activeIdx + 1}/${galleryItems.length})`
+      : String(alt ?? "").trim() || "Image preview";
+    const selectIdx = (nextIdx, cx) => {
+      if (!isGallery) return;
+      const clamped = (nextIdx + galleryItems.length) % galleryItems.length;
+      this.lbIndex = clamped;
+      this.lbScale = null;
+      this.lbDrag = null;
+      cx.notify();
+    };
     const dims = coordinator.getImageDimensions(src);
     const size = this.lbSize ?? null;
     const fitScale = () => {
@@ -565,9 +589,16 @@ export default class OpenUIDashboard extends View {
       .id("lightbox")
       .track_focus(this.lbFocus)
       .on_key_down((e, cx) => {
-        if (e.key !== "escape") return;
-        cx.stop_propagation();
-        close();
+        if (e.key === "escape") {
+          cx.stop_propagation();
+          close();
+        } else if (isGallery && e.key === "left") {
+          cx.stop_propagation();
+          selectIdx(activeIdx - 1, cx);
+        } else if (isGallery && e.key === "right") {
+          cx.stop_propagation();
+          selectIdx(activeIdx + 1, cx);
+        }
       })
       .bg(t.surface)
       .border_1()
@@ -693,6 +724,97 @@ export default class OpenUIDashboard extends View {
                     .h(dims.h * scale)
                 : div().size_full().p(16).flex().items_center().justify_center().child(image(src).size_full())
           )
+      )
+      .when(isGallery, (el) =>
+        el.child(
+          div()
+            .h(96)
+            .flex_none()
+            .px(12)
+            .py(10)
+            .bg(t.chrome)
+            .border_t_1()
+            .border_color(t.border)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(8)
+            .child(
+              div()
+                .id("lb-prev")
+                .w(28)
+                .h(28)
+                .flex_none()
+                .rounded(RADIUS.sm)
+                .bg(t.raised)
+                .border_1()
+                .border_color(t.border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(TYPE.md)
+                .text_color(t.foreground)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => selectIdx(activeIdx - 1, cx))
+                .child("‹")
+            )
+            .child(
+              div()
+                .id("lb-thumbs")
+                .flex_1()
+                .min_w(0)
+                .h_full()
+                .overflow_x_scroll()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(8)
+                .children(
+                  galleryItems.map((item, idx) => {
+                    const isActive = idx === activeIdx;
+                    return div()
+                      .id(`lb-thumb-${idx}`)
+                      .w(104)
+                      .h(72)
+                      .flex_none()
+                      .rounded(RADIUS.sm)
+                      .overflow_hidden()
+                      .bg(t.canvas || t.background)
+                      [isActive ? "border_2" : "border_1"]()
+                      .border_color(isActive ? t.accent : t.border)
+                      .opacity(isActive ? 1 : 0.65)
+                      .hover((s) => s.opacity(1))
+                      .cursor_pointer()
+                      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                      .on_click((_e, cx) => selectIdx(idx, cx))
+                      .child(item?.src ? image(item.src).size_full() : div().size_full());
+                  })
+                )
+            )
+            .child(
+              div()
+                .id("lb-next")
+                .w(28)
+                .h(28)
+                .flex_none()
+                .rounded(RADIUS.sm)
+                .bg(t.raised)
+                .border_1()
+                .border_color(t.border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(TYPE.md)
+                .text_color(t.foreground)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => selectIdx(activeIdx + 1, cx))
+                .child("›")
+            )
+        )
       );
     return this.frame ? windowFrame(view, this, this.frameMin) : view;
   }

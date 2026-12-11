@@ -3,6 +3,7 @@ import { TextView } from "gpui-base";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 import {
   extractButtonAction,
+  galleryModalOpener,
   renderLucideIcon,
   urlOpener,
   renderSafeImage,
@@ -197,18 +198,47 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
       return renderSafeImage(
         p.src,
         p.alt,
-        { height: compact ? 72 : 160, radius: RADIUS.md, canvasBg },
+        { height: compact ? 72 : 320, radius: RADIUS.lg, canvasBg },
         t
       );
     }
 
     case "ImageBlock": {
-      return renderSafeImage(
-        p.src,
-        p.alt,
-        { height: compact ? 84 : 200, radius: RADIUS.lg, canvasBg },
-        t
-      );
+      if (compact) {
+        return renderSafeImage(
+          p.src,
+          p.alt,
+          { height: 84, radius: RADIUS.lg, canvasBg },
+          t
+        );
+      }
+      return div()
+        .w_full()
+        .h(240)
+        .rounded(14)
+        .bg(t.raised)
+        .p(14)
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+          div()
+            .w_full()
+            .h(208)
+            .rounded(RADIUS.lg)
+            .border_2()
+            .border_color(t.border)
+            .overflow_hidden()
+            .child(
+              renderSafeImage(
+                p.src,
+                p.alt,
+                { height: 204, radius: RADIUS.md, border: false, canvasBg },
+                t
+              )
+            )
+        );
     }
 
     case "ImageGallery": {
@@ -218,12 +248,13 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
       const showAllKey = `imggal-all:${node.statementId || keyId}`;
       const selectedIdx = getUiState(stateKey, -1);
       const showAll = Boolean(getUiState(showAllKey, false));
-      const gap = compact ? 4 : 6;
-      const totalH = compact ? 116 : 240;
+      const gap = compact ? 4 : 8;
+      const totalH = compact ? 116 : images.length === 1 ? 420 : 376;
       const halfH = Math.floor((totalH - gap) / 2);
 
       const renderTile = (item, idx, h) => {
         const isSel = selectedIdx === idx;
+        const openModal = interactive ? galleryModalOpener(images, idx) : null;
         let tile = div()
           .id(`${keyId}-ig-${idx}`)
           .flex_1()
@@ -240,6 +271,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                 radius: 0,
                 border: false,
                 canvasBg,
+                skipLightbox: Boolean(openModal),
                 onClick: () => setUiState(stateKey, idx),
               },
               t
@@ -250,7 +282,10 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
             .cursor_pointer()
             .hover((s) => s.opacity(0.92))
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click(() => setUiState(stateKey, isSel ? -1 : idx));
+            .on_click(() => {
+              setUiState(stateKey, idx);
+              openModal?.();
+            });
         }
         return tile;
       };
@@ -402,11 +437,12 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
             );
         }
 
+        const openShowAll = interactive ? galleryModalOpener(images, 0) : null;
         collage = div()
           .relative()
           .w_full()
           .min_w(0)
-          .rounded(RADIUS.md)
+          .rounded(RADIUS.lg)
           .overflow_hidden()
           .child(gridBody)
           .when(count > 5 && interactive && !compact, (el) =>
@@ -416,10 +452,10 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                 .absolute()
                 .bottom(8)
                 .right(8)
-                .px(10)
-                .py(5)
+                .px(12)
+                .py(6)
                 .rounded(RADIUS.md)
-                .bg(t.solid)
+                .bg(t.accent)
                 .text_size(TYPE.xs)
                 .font_medium()
                 .text_color(t.solid_foreground)
@@ -428,7 +464,10 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                 .hover((s) => s.opacity(0.9))
                 .active((s) => s.opacity(0.8))
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click(() => setUiState(showAllKey, true))
+                .on_click(() => {
+                  if (openShowAll) openShowAll();
+                  else setUiState(showAllKey, true);
+                })
                 .child("Show All")
             )
           );
