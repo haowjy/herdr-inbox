@@ -35,13 +35,19 @@ export function renderOpenUI(page, opts = {}) {
   // owns the gesture (the slider track starts its drag from the thumb's press).
   // Don't add another stop_propagation mouse-down on the same element: it can
   // run first and swallow the focus.
-  function focusable(el, id, propagate = false) {
+  function focusable(el, id, opts = false) {
+    const propagate = typeof opts === "boolean" ? opts : Boolean(opts?.propagate);
+    const onMouseDown = typeof opts === "object" && opts ? opts.onMouseDown ?? null : null;
     const handle = interactive ? getFocusHandle?.(id) : null;
-    if (!handle) return el.tab_index(0);
+    if (!handle) {
+      el = el.tab_index(0);
+      return onMouseDown ? el.on_mouse_down("left", (e, cx) => onMouseDown(e, cx)) : el;
+    }
     return el
       .tab_index(0)
       .track_focus(handle)
-      .on_mouse_down("left", (_e, cx) => {
+      .on_mouse_down("left", (e, cx) => {
+        onMouseDown?.(e, cx);
         handle.focus();
         if (!propagate) cx.stop_propagation();
       });

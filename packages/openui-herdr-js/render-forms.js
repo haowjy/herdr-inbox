@@ -33,6 +33,17 @@ const MONTH_NAMES = [
 ];
 const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
+// When a popup trigger is clicked while its popup is open, the popup's
+// on_mouse_down_out closes it on mouse-down before the trigger's on_click
+// fires on mouse-up. Tracking openKey across that single press prevents
+// on_click from immediately re-opening the popup.
+const suppressNextTriggerClick = new Set();
+
+function noteTriggerMouseDown(openKey, isOpen) {
+  if (isOpen) suppressNextTriggerClick.add(openKey);
+  else suppressNextTriggerClick.delete(openKey);
+}
+
 function pad2(n) {
   return String(n).padStart(2, "0");
 }
@@ -704,11 +715,24 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                       .items_center()
                       .justify_between()
                       .gap(4)
-                      .map((el) => focusable(el, `${keyId}-et-${rIdx}-${cIdx}`))
+                      .map((el) =>
+                        focusable(el, `${keyId}-et-${rIdx}-${cIdx}`, {
+                          onMouseDown: () => noteTriggerMouseDown(cellOpenKey, cellOpen),
+                        })
+                      )
                       .cursor_pointer()
                       .hover((s) => s.bg(t.hover).border_color(t.accent))
                       .focus((s) => s.border_color(t.accent))
-                      .on_click(() => setUiState(cellOpenKey, !cellOpen))
+                      .on_click(() => {
+                        if (suppressNextTriggerClick.delete(cellOpenKey)) return;
+                        setUiState(cellOpenKey, !cellOpen);
+                      })
+                      .on_key_down((e, cx) => {
+                        if (e.key === "escape" && cellOpen) {
+                          setUiState(cellOpenKey, false);
+                          cx.stop_propagation();
+                        }
+                      })
                       .child(
                         div()
                           .text_size(TYPE.xs)
@@ -1614,11 +1638,18 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         trigger = trigger.opacity(0.55).cursor_not_allowed();
       } else {
         trigger = trigger
-          .map((el) => focusable(el, `${keyId}-dp-trig`))
+          .map((el) =>
+            focusable(el, `${keyId}-dp-trig`, {
+              onMouseDown: () => noteTriggerMouseDown(openKey, isOpen),
+            })
+          )
           .cursor_pointer()
           .hover((s) => s.bg(t.hover).border_color(hasError ? t.blocked : t.muted))
           .focus((s) => s.border_color(hasError ? t.blocked : t.accent))
-          .on_click(() => setUiState(openKey, !isOpen))
+          .on_click(() => {
+            if (suppressNextTriggerClick.delete(openKey)) return;
+            setUiState(openKey, !isOpen);
+          })
           .on_key_down((e, cx) => {
             if (e.key === "escape" && isOpen) {
               setUiState(openKey, false);
@@ -2030,13 +2061,24 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         trigger = trigger.opacity(0.6).cursor_not_allowed();
       } else {
         trigger = trigger
-          .map((el) => focusable(el, `${keyId}-sel-trig`))
+          .map((el) =>
+            focusable(el, `${keyId}-sel-trig`, {
+              onMouseDown: () => noteTriggerMouseDown(openKey, isOpen),
+            })
+          )
           .cursor_pointer()
           .hover((s) => s.bg(t.hover).border_color(hasError ? t.blocked : t.muted))
           .focus((s) => s.border_color(hasError ? t.blocked : t.accent))
           .on_click(() => {
-            if (!isOpen) setUiState(hlKey, selectedIdx >= 0 ? selectedIdx : 0);
-            setUiState(openKey, !isOpen);
+            if (suppressNextTriggerClick.delete(openKey)) return;
+            if (isOpen) {
+              // Enter / Space on BaseButton activates on_click while the menu
+              // is open: commit the highlighted option and close.
+              selectIdx(hlIdx);
+              return;
+            }
+            setUiState(hlKey, selectedIdx >= 0 ? selectedIdx : 0);
+            setUiState(openKey, true);
           })
           .on_key_down((e, cx) => {
             const k = e.key;
@@ -2064,9 +2106,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               cx.stop_propagation();
             } else if (k === "end" && isOpen && items.length > 0) {
               setUiState(hlKey, items.length - 1);
-              cx.stop_propagation();
-            } else if (k === "enter" && isOpen) {
-              selectIdx(hlIdx);
               cx.stop_propagation();
             }
           });
