@@ -123,10 +123,13 @@ def decode_mp3_to_pcm(mp3_path: Path) -> bytes:
     return data
 
 
+def tts_cache_key(voice_id: str, model_id: str, text: str) -> str:
+    return hashlib.sha256(f"{voice_id}\n{model_id}\n{text}".encode("utf-8")).hexdigest()[:16]
+
+
 def generate_tts_elevenlabs(text: str, voice_id: str, model_id: str, api_key: str, cache_dir: Path) -> Path:
     cache_dir.mkdir(parents=True, exist_ok=True)
-    h = hashlib.sha256(f"{voice_id}\n{model_id}\n{text}".encode("utf-8")).hexdigest()[:16]
-    mp3_path = cache_dir / f"{h}.mp3"
+    mp3_path = cache_dir / f"{tts_cache_key(voice_id, model_id, text)}.mp3"
     if mp3_path.is_file() and mp3_path.stat().st_size > 0:
         return mp3_path
 
@@ -168,7 +171,7 @@ def prepare_audio(playbook: dict) -> tuple[bool, dict[str, dict]]:
     if not has_key:
         print(
             f"[tts] No ElevenLabs API key found (set ELEVENLABS_API_KEY or write {key_file}). "
-            "Producing silent video with fallback segment timings."
+            "Using cached takes where present; other segments are silent with fallback timings."
         )
     else:
         print(f"[tts] Using ElevenLabs (voice={voice_id}, model={model_id}, cache={CACHE_DIR})")
@@ -178,7 +181,10 @@ def prepare_audio(playbook: dict) -> tuple[bool, dict[str, dict]]:
         sid = seg["id"]
         narration = (seg.get("narration") or "").strip()
         min_dur = float(seg.get("min_duration", fallback_sec))
-        if has_key and narration:
+        cached = CACHE_DIR / f"{tts_cache_key(voice_id, model_id, narration)}.mp3"
+        if narration and (has_key or (cached.is_file() and cached.stat().st_size > 0)):
+            # A cached take needs no key: lines voiced elsewhere (e.g. the ElevenLabs MCP)
+            # can be dropped into the cache under this name.
             mp3_path = generate_tts_elevenlabs(narration, voice_id, model_id, api_key, CACHE_DIR)
             pcm = decode_mp3_to_pcm(mp3_path)
             audio_sec = len(pcm) / BYTES_PER_SEC
@@ -189,7 +195,7 @@ def prepare_audio(playbook: dict) -> tuple[bool, dict[str, dict]]:
             audio_sec = 0.0
             target_sec = min_dur
         plan[sid] = {"pcm": pcm, "audio_sec": audio_sec, "target_sec": target_sec}
-    return has_key, plan
+    return any(v["pcm"] for v in plan.values()), plan
 
 
 # ---------------------------------------------------------------------------
@@ -831,9 +837,8 @@ def setup_sandbox(playbook: dict) -> tuple[Path, dict[str, str], InputClient]:
         run_sb(
             playbook,
             "do",
-            "space.switch",
-            json.dumps({"space": space_ids[focus_space]}),
-            check=False,
+            "space.select",
+            json.dumps({"id": space_ids[focus_space]}),
             capture=True,
         )
         time.sleep(0.3)

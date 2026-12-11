@@ -7,8 +7,8 @@ video:
 
 tts:
   provider: elevenlabs
-  voice_id: "JBFqnCBsd6RMkjVDRZzb"
-  model_id: "eleven_multilingual_v2"
+  voice_id: "KeU8nqWFDbaoi0QVUjD3"
+  model_id: "eleven_v4"
   api_key_file: "~/.config/elevenlabs/api_key"
   fallback_segment_sec: 5.5
   post_pad_sec: 0.6
@@ -118,7 +118,7 @@ segments:
 
   - id: 08-end-card
     title: End Card
-    narration: "openui-dashboard. A page for every agent, in herdr or your browser."
+    narration: "Open UI Dashboard. A page for every agent, in herdr or your browser."
     min_duration: 5.0
     actions:
       - hide_cursor: true
