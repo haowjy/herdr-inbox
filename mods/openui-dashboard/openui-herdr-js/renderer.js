@@ -26,7 +26,11 @@ export function renderOpenUI(page, opts = {}) {
   const onFormSubmit = (fk, lbl, msg) => callbacks.onFormSubmit?.(fk, lbl, msg);
   const onAction = (ck, lbl, msg) => callbacks.onAction?.(ck, lbl, msg);
   const getTextState = opts.getTextState ?? callbacks.getTextState ?? null;
+  const isTextFocused = opts.isTextFocused ?? callbacks.isTextFocused ?? (() => false);
   const getFocusHandle = opts.getFocusHandle ?? null;
+  const getScrollHandle = opts.getScrollHandle ?? null;
+  const pushOverlay = opts.pushOverlay ?? null;
+  let focusScopeCollector = null;
 
   // A keyboard-reachable control: a Tab stop that tracks a focus handle (keys
   // travel the focus path, so without one on_key_down never fires) and takes
@@ -36,6 +40,7 @@ export function renderOpenUI(page, opts = {}) {
   // Don't add another stop_propagation mouse-down on the same element: it can
   // run first and swallow the focus.
   function focusable(el, id, opts = false) {
+    if (focusScopeCollector && id) focusScopeCollector.push(id);
     const propagate = typeof opts === "boolean" ? opts : Boolean(opts?.propagate);
     const onMouseDown = typeof opts === "object" && opts ? opts.onMouseDown ?? null : null;
     const handle = interactive ? getFocusHandle?.(id) : null;
@@ -107,7 +112,20 @@ export function renderOpenUI(page, opts = {}) {
     onFormSubmit,
     onAction,
     getTextState,
+    isTextFocused,
     getFocusHandle: (id) => (interactive ? getFocusHandle?.(id) ?? null : null),
+    getScrollHandle: (id) => (interactive ? getScrollHandle?.(id) ?? null : null),
+    pushOverlay,
+    withFocusCollector(fn) {
+      const prev = focusScopeCollector;
+      const ids = [];
+      focusScopeCollector = ids;
+      try {
+        return { result: fn(), focusIds: ids };
+      } finally {
+        focusScopeCollector = prev;
+      }
+    },
     focusable,
   };
 
