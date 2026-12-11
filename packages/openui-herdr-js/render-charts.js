@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
-import { chartPalette, renderChartLegend } from "./render-shared.js";
+import { chartPalette, renderChartLegend, selectablePlain } from "./render-shared.js";
 
 function normalizeSeries(rawSeries, clampNonNegative = false) {
   return (Array.isArray(rawSeries) ? rawSeries : []).map((s) => {
@@ -32,8 +32,9 @@ function renderAxisCaption(xLabel, yLabel, t, compact) {
     .child(parts.join("   "));
 }
 
-export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
-  const { t, canvasBg, compact } = ctx;
+export function renderChartNode(node, keyId, _activeFormKey, ctx) {
+  const { t, canvasBg, interactive, compact } = ctx;
+  const sel = interactive && !compact;
   const p = node.props ?? {};
   const palette = chartPalette(t);
 
@@ -83,7 +84,7 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
         .gap(6)
         .child(bar)
         .when(!compact && legendItems.length > 0, (el) =>
-          el.child(renderChartLegend(legendItems, t, compact, "circle"))
+          el.child(renderChartLegend(legendItems, t, compact, "circle", interactive, `${keyId}-sleg`))
         );
     }
 
@@ -138,14 +139,14 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
                 div()
                   .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                   .text_color(t.foreground)
-                  .child(String(lbl))
+                  .child(selectablePlain(`${keyId}-pl-${i}`, lbl, sel))
               )
           )
           .child(
             div()
               .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
               .text_color(t.muted)
-              .child(`${v} (${pct}%)`)
+              .child(selectablePlain(`${keyId}-pv-${i}`, `${v} (${pct}%)`, sel, t.muted))
           );
       });
 
@@ -195,14 +196,14 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
                       .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                       .font_medium()
                       .text_color(t.foreground)
-                      .child(String(lbl))
+                      .child(selectablePlain(`${keyId}-rl-${i}`, lbl, sel))
                   )
               )
               .child(
                 div()
                   .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                   .text_color(t.muted)
-                  .child(`${v} (${pct.toFixed(0)}%)`)
+                  .child(selectablePlain(`${keyId}-rv-${i}`, `${v} (${pct.toFixed(0)}%)`, sel, t.muted))
               )
           )
           .child(
@@ -357,7 +358,9 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
             seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
             t,
             compact,
-            "square"
+            "square",
+            interactive,
+            `${keyId}-bleg`
           )
         );
       }
@@ -400,7 +403,9 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
             seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
             t,
             compact,
-            "square"
+            "square",
+            interactive,
+            `${keyId}-bleg`
           )
         );
       }
@@ -412,7 +417,7 @@ export function renderChartNode(node, _keyId, _activeFormKey, ctx) {
             .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
             .font_medium()
             .text_color(t.foreground)
-            .child(String(labels[li]))
+            .child(selectablePlain(`${keyId}-hbl-${li}`, labels[li], sel))
         );
 
         if (isStacked) {

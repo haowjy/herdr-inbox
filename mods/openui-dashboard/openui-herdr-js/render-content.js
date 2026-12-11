@@ -7,6 +7,7 @@ import {
   urlOpener,
   renderSafeImage,
   renderTag,
+  selectablePlain,
   selectableText,
   variantColor,
 } from "./render-shared.js";
@@ -58,6 +59,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
 
     case "Callout":
     case "TextCallout": {
+      const sel = interactive && !compact;
       const variant = p.variant ?? (node.typeName === "Callout" ? "info" : "neutral");
       const accentColor = variant === "neutral" ? t.foreground : variantColor(variant, t);
       return div()
@@ -77,7 +79,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
               .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
               .font_semibold()
               .text_color(accentColor)
-              .child(String(p.title))
+              .child(selectablePlain(`${keyId}-ctitle`, p.title, sel, accentColor))
           )
         )
         .when(Boolean(p.description), (el) =>
@@ -279,10 +281,10 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
               .flex_col()
               .gap(2)
               .when(Boolean(active.alt), (b) =>
-                b.child(div().text_size(TYPE.sm).font_semibold().text_color(t.foreground).child(String(active.alt)))
+                b.child(div().text_size(TYPE.sm).font_semibold().text_color(t.foreground).child(selectablePlain(`${keyId}-ig-alt`, active.alt, interactive)))
               )
               .when(Boolean(active.details), (b) =>
-                b.child(div().text_size(TYPE.xs).text_color(t.muted).child(String(active.details)))
+                b.child(div().text_size(TYPE.xs).text_color(t.muted).child(selectablePlain(`${keyId}-ig-det`, active.details, interactive, t.muted)))
               )
           )
         );
@@ -291,12 +293,13 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
     case "TagBlock": {
       const tags = Array.isArray(p.tags) ? p.tags : [];
       const sz = p.size ?? (compact ? "sm" : "md");
+      const sel = interactive && !compact;
       return div()
         .flex()
         .flex_row()
         .flex_wrap()
         .gap(compact ? 4 : 6)
-        .children(tags.map((txt) => renderTag(String(txt), "neutral", sz, t)));
+        .children(tags.map((txt, idx) => renderTag(String(txt), "neutral", sz, t, null, sel, `${keyId}-tb-${idx}`)));
     }
 
     case "Tag": {
@@ -305,7 +308,9 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
         p.variant ?? "neutral",
         p.size ?? (compact ? "sm" : "md"),
         t,
-        p.icon ?? null
+        p.icon ?? null,
+        interactive && !compact,
+        keyId
       );
     }
 
@@ -386,14 +391,14 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                         div()
                           .text_size(isSmall ? COMPACT_TYPE.sm : TYPE.md)
                           .text_color(t.foreground)
-                          .child(String(ip.title ?? ""))
+                          .child(selectablePlain(`${keyId}-li-t-${idx}`, ip.title ?? "", interactive && !compact))
                       )
                       .when(hasSub, (el) =>
                         el.child(
                           div()
                             .text_size(isSmall ? COMPACT_TYPE.xs : TYPE.sm)
                             .text_color(t.muted)
-                            .child(String(ip.subtitle))
+                            .child(selectablePlain(`${keyId}-li-s-${idx}`, ip.subtitle, interactive && !compact, t.muted))
                         )
                       )
                   )
@@ -432,17 +437,19 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
     }
 
     case "ListItem": {
+      const sel = interactive && !compact;
       return div()
         .flex()
         .flex_col()
         .gap(1)
-        .child(div().text_size(TYPE.md).font_medium().text_color(t.foreground).child(String(p.title ?? "")))
+        .child(div().text_size(TYPE.md).font_medium().text_color(t.foreground).child(selectablePlain(`${keyId}-lit`, p.title ?? "", sel)))
         .when(Boolean(p.subtitle), (el) =>
-          el.child(div().text_size(TYPE.sm).text_color(t.muted).child(String(p.subtitle)))
+          el.child(div().text_size(TYPE.sm).text_color(t.muted).child(selectablePlain(`${keyId}-lis`, p.subtitle, sel, t.muted)))
         );
     }
 
     case "EntityList": {
+      const sel = interactive && !compact;
       const rows = Array.isArray(p.rows) ? p.rows : [];
       const isSmall = p.size === "small" || compact;
       const padY = isSmall ? 5 : 9;
@@ -467,8 +474,8 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
             .py(padY)
             .border_b_1()
             .border_color(t.border)
-            .child(div().flex_1().min_w(0).text_size(textSz).text_color(t.muted).child(String(p.header.left ?? "")))
-            .child(div().flex_1().min_w(0).text_size(textSz).font_semibold().text_color(t.muted).text_right().child(String(p.header.right ?? "")))
+            .child(div().flex_1().min_w(0).text_size(textSz).text_color(t.muted).child(selectablePlain(`${keyId}-ehl`, p.header.left ?? "", sel, t.muted)))
+            .child(div().flex_1().min_w(0).text_size(textSz).font_semibold().text_color(t.muted).text_right().child(selectablePlain(`${keyId}-ehr`, p.header.right ?? "", sel, t.muted)))
         );
       }
 
@@ -493,7 +500,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                   .min_w(0)
                   .text_size(textSz)
                   .text_color(t.foreground)
-                  .child(String(r?.left ?? ""))
+                  .child(selectablePlain(`${keyId}-el-${idx}-l`, r?.left ?? "", sel))
               )
               .child(
                 div()
@@ -503,7 +510,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
                   .font_semibold()
                   .text_color(t.foreground)
                   .text_right()
-                  .child(String(r?.right ?? ""))
+                  .child(selectablePlain(`${keyId}-el-${idx}-r`, r?.right ?? "", sel))
               )
           );
         });
@@ -519,8 +526,8 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
             .justify_between()
             .gap(12)
             .py(padY)
-            .child(div().flex_1().min_w(0).text_size(TYPE.sm).text_color(t.foreground).child(String(p.footer.left ?? "")))
-            .child(div().flex_1().min_w(0).text_size(TYPE.lg).font_semibold().text_color(t.foreground).text_right().child(String(p.footer.right ?? "")))
+            .child(div().flex_1().min_w(0).text_size(TYPE.sm).text_color(t.foreground).child(selectablePlain(`${keyId}-efl`, p.footer.left ?? "", sel)))
+            .child(div().flex_1().min_w(0).text_size(TYPE.lg).font_semibold().text_color(t.foreground).text_right().child(selectablePlain(`${keyId}-efr`, p.footer.right ?? "", sel)))
         );
       }
 

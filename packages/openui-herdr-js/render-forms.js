@@ -5,6 +5,7 @@ import {
   extractButtonAction,
   extractIconSpec,
   iconGlyph,
+  selectablePlain,
   urlOpener,
 } from "./render-shared.js";
 
@@ -150,6 +151,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .border_color(t.border)
         .overflow_hidden();
 
+      const sel = interactive && !compact;
       table.child(
         div()
           .flex()
@@ -161,14 +163,14 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           .py(compact ? 5 : 9)
           .gap(10)
           .children(
-            colData.map((c) =>
+            colData.map((c, ci) =>
               div()
                 .flex_1()
                 .min_w(0)
                 .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                 .text_color(t.muted)
                 .when(c.type === "number", (el) => el.text_right())
-                .child(c.label)
+                .child(selectablePlain(`${keyId}-th-${ci}`, c.label, sel, t.muted))
             )
           )
       );
@@ -196,7 +198,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               .when(visIdx % 2 === 1, (el) => el.bg(canvasBg))
               .when(r < endRow - 1, (el) => el.border_b_1().border_color(t.border))
               .children(
-                colData.map((c) => {
+                colData.map((c, ci) => {
                   const cell = c.rows[r];
                   const content =
                     cell && typeof cell === "object" && cell.type === "element"
@@ -205,7 +207,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                           .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                           .text_color(t.foreground)
                           .when(c.type === "number", (el) => el.text_right())
-                          .child(cell == null ? "" : String(cell));
+                          .child(selectablePlain(`${keyId}-td-${r}-${ci}`, cell == null ? "" : String(cell), sel));
                   return div().flex_1().min_w(0).child(content);
                 })
               )
@@ -306,7 +308,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                 .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                 .font_semibold()
                 .text_color(t.muted)
-                .child(String(c?.header || c?.key || `Col ${ci + 1}`))
+                .child(selectablePlain(`${keyId}-eth-${ci}`, c?.header || c?.key || `Col ${ci + 1}`, interactive && !compact, t.muted))
             )
           )
       );
@@ -465,7 +467,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
         .font_medium()
         .text_color(t.foreground)
-        .child(String(p.text ?? ""));
+        .child(selectablePlain(`${keyId}-lbl`, p.text ?? "", interactive && !compact));
     }
 
     case "Form": {
@@ -505,6 +507,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
     }
 
     case "FormControl": {
+      const sel = interactive && !compact;
       const col = div().w_full().min_w(0).flex().flex_col().gap(compact ? 2 : 5);
       if (p.label) {
         col.child(
@@ -512,7 +515,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
             .font_semibold()
             .text_color(t.foreground)
-            .child(String(p.label))
+            .child(selectablePlain(`${keyId}-fcl`, p.label, sel))
         );
       }
       if (p.input) {
@@ -520,7 +523,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         if (inp) col.child(inp);
       }
       if (p.hint && !compact) {
-        col.child(div().text_size(TYPE.xs).text_color(t.muted).child(String(p.hint)));
+        col.child(div().text_size(TYPE.xs).text_color(t.muted).child(selectablePlain(`${keyId}-fch`, p.hint, sel, t.muted)));
       }
       return col;
     }
@@ -798,7 +801,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               div()
                 .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                 .text_color(t.foreground)
-                .child(p.label ? String(p.label) : "")
+                .child(p.label ? selectablePlain(`${keyId}-sl-lbl`, p.label, interactive && !compact) : "")
             )
             .child(
               div()
@@ -811,7 +814,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                 .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                 .font_medium()
                 .text_color(t.foreground)
-                .child(String(curVal))
+                .child(selectablePlain(`${keyId}-sl-val`, String(curVal), interactive && !compact))
             )
         )
         .child(

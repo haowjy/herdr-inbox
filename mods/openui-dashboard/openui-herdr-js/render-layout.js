@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
-import { applyFlexProps } from "./render-shared.js";
+import { applyFlexProps, selectablePlain } from "./render-shared.js";
 
 export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
   const { t, canvasBg, popoverBg, interactive, compact, renderNode, getUiState, setUiState } = ctx;
@@ -39,6 +39,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
     }
 
     case "CardHeader": {
+      const sel = interactive && !compact;
       const col = div().flex().flex_col().gap(compact ? 1 : 2).w_full().min_w(0);
       if (p.title) {
         col.child(
@@ -46,7 +47,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
             .text_size(compact ? COMPACT_TYPE.sm : TYPE.lg)
             .font_semibold()
             .text_color(t.foreground)
-            .child(String(p.title))
+            .child(selectablePlain(`${keyId}-title`, p.title, sel))
         );
       }
       if (p.subtitle) {
@@ -54,13 +55,14 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
           div()
             .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
             .text_color(t.muted)
-            .child(String(p.subtitle))
+            .child(selectablePlain(`${keyId}-sub`, p.subtitle, sel, t.muted))
         );
       }
       return col;
     }
 
     case "InlineHeader": {
+      const sel = interactive && !compact;
       const col = div().flex().flex_col().gap(compact ? 1 : 2).w_full().min_w(0);
       if (p.heading) {
         col.child(
@@ -68,7 +70,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
             .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
             .font_semibold()
             .text_color(t.foreground)
-            .child(String(p.heading))
+            .child(selectablePlain(`${keyId}-ih`, p.heading, sel))
         );
       }
       if (p.description) {
@@ -76,7 +78,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
           div()
             .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
             .text_color(t.muted)
-            .child(String(p.description))
+            .child(selectablePlain(`${keyId}-idesc`, p.description, sel, t.muted))
         );
       }
       return col;
@@ -217,6 +219,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
     }
 
     case "AccordionItem": {
+      const sel = interactive && !compact;
       const kids = (Array.isArray(p.content) ? p.content : [])
         .map((c) => renderNode(c, activeFormKey))
         .filter(Boolean);
@@ -227,12 +230,13 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
         .flex_col()
         .gap(4)
         .when(Boolean(p.trigger), (el) =>
-          el.child(div().text_size(TYPE.md).font_semibold().text_color(t.foreground).child(String(p.trigger)))
+          el.child(div().text_size(TYPE.md).font_semibold().text_color(t.foreground).child(selectablePlain(`${keyId}-atrig`, p.trigger, sel)))
         )
         .children(kids);
     }
 
     case "Steps": {
+      const sel = interactive && !compact;
       const items = Array.isArray(p.items) ? p.items : [];
       return div()
         .w_full()
@@ -291,14 +295,14 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                       .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
                       .font_semibold()
                       .text_color(t.foreground)
-                      .child(String(ip.title ?? ""))
+                      .child(selectablePlain(`${keyId}-st-t-${idx}`, ip.title ?? "", sel))
                   )
                   .when(Boolean(ip.details), (el) =>
                     el.child(
                       div()
                         .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                         .text_color(t.muted)
-                        .child(String(ip.details))
+                        .child(selectablePlain(`${keyId}-st-d-${idx}`, ip.details, sel, t.muted))
                     )
                   )
               );
@@ -307,12 +311,13 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
     }
 
     case "StepsItem": {
+      const sel = interactive && !compact;
       return div()
         .flex()
         .flex_col()
         .gap(2)
-        .child(div().text_size(TYPE.md).font_semibold().text_color(t.foreground).child(String(p.title ?? "")))
-        .child(div().text_size(TYPE.sm).text_color(t.muted).child(String(p.details ?? "")));
+        .child(div().text_size(TYPE.md).font_semibold().text_color(t.foreground).child(selectablePlain(`${keyId}-sti-t`, p.title ?? "", sel)))
+        .child(div().text_size(TYPE.sm).text_color(t.muted).child(selectablePlain(`${keyId}-sti-d`, p.details ?? "", sel, t.muted)));
     }
 
     case "Separator": {
@@ -477,7 +482,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                 .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
                 .font_semibold()
                 .text_color(t.foreground)
-                .child(String(p.title ?? ""))
+                .child(selectablePlain(`${keyId}-mtitle`, p.title ?? "", interactive && !compact))
             )
             .child(closeBtn)
         )

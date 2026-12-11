@@ -7,6 +7,7 @@ import {
   renderIconBadge,
   renderSafeImage,
   resolveGap,
+  selectablePlain,
   variantTint,
 } from "./render-shared.js";
 
@@ -31,7 +32,7 @@ function metricSubtextColor(subtext, subtextVariant, t) {
   return t.muted;
 }
 
-function renderTrendText(trend, t, compact) {
+function renderTrendText(trend, t, compact, sel = false, id = "tr") {
   if (!trend || typeof trend !== "object") return null;
   const up = trend.direction === "up";
   const fg = up ? (t.ansi2 || t.done) : t.blocked;
@@ -46,7 +47,7 @@ function renderTrendText(trend, t, compact) {
     .font_medium()
     .text_color(fg)
     .whitespace_nowrap()
-    .child(formatted);
+    .child(selectablePlain(id, formatted, sel, fg));
 }
 
 function attachCardBlockAction(cardEl, blockAction, itemLabel, keyId, ctx, blockNode = null) {
@@ -83,6 +84,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
   switch (node.typeName) {
     case "Text":
     case "BoldText": {
+      const sel = interactive && !compact;
       const isBold = node.typeName === "BoldText";
       const valPx = textSizePx(p.size ?? "sm", compact);
       const subPx = compact ? COMPACT_TYPE.xs : TYPE.xs;
@@ -91,7 +93,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
       let valEl = div()
         .text_size(valPx)
         .text_color(t.foreground)
-        .child(String(p.value ?? ""));
+        .child(selectablePlain(`${keyId}-tv`, p.value ?? "", sel));
       if (isBold) valEl = valEl.font_semibold();
       else if (p.variant === "number") valEl = valEl.font_medium();
 
@@ -102,13 +104,14 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
             .text_size(subPx)
             .text_color(subColor)
             .when(p.subtextVariant === "metric", (el) => el.font_medium())
-            .child(String(p.subtext))
+            .child(selectablePlain(`${keyId}-ts`, p.subtext, sel, subColor))
         );
       }
       return col;
     }
 
     case "IconText": {
+      const sel = interactive && !compact;
       const vertical = p.layout === "vertical";
       const badge = renderIconBadge(
         p.icon,
@@ -126,14 +129,14 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
             .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
             [p.bold ? "font_semibold" : "font_medium"]()
             .text_color(t.foreground)
-            .child(String(p.title ?? ""))
+            .child(selectablePlain(`${keyId}-itt`, p.title ?? "", sel))
         )
         .when(Boolean(p.subtitle), (el) =>
           el.child(
             div()
               .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
               .text_color(t.muted)
-              .child(String(p.subtitle))
+              .child(selectablePlain(`${keyId}-its`, p.subtitle, sel, t.muted))
           )
         );
 
@@ -148,6 +151,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
     }
 
     case "ImageText": {
+      const sel = interactive && !compact;
       const vertical = p.layout === "vertical";
       const imgPx = Number(p.imageSize) || (compact ? 28 : 36);
       const thumb = renderSafeImage(
@@ -167,14 +171,14 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
             .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
             [p.bold ? "font_semibold" : "font_medium"]()
             .text_color(t.foreground)
-            .child(String(p.title ?? ""))
+            .child(selectablePlain(`${keyId}-imt`, p.title ?? "", sel))
         )
         .when(Boolean(p.subtitle), (el) =>
           el.child(
             div()
               .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
               .text_color(t.muted)
-              .child(String(p.subtitle))
+              .child(selectablePlain(`${keyId}-ims`, p.subtitle, sel, t.muted))
           )
         );
 
@@ -189,6 +193,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
     }
 
     case "ImageTextLarge": {
+      const sel = interactive && !compact;
       const banner = renderSafeImage(
         p.src,
         p.alt || p.title,
@@ -212,21 +217,22 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
                 .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
                 [p.bold === false ? "font_medium" : "font_semibold"]()
                 .text_color(t.foreground)
-                .child(String(p.title ?? ""))
+                .child(selectablePlain(`${keyId}-imlt`, p.title ?? "", sel))
             )
             .when(Boolean(p.subtitle), (el) =>
               el.child(
                 div()
                   .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
                   .text_color(t.muted)
-                  .child(String(p.subtitle))
+                  .child(selectablePlain(`${keyId}-imls`, p.subtitle, sel, t.muted))
               )
             )
         );
     }
 
     case "MetricIndicatorInline": {
-      const trendEl = renderTrendText(p.trend, t, compact);
+      const sel = interactive && !compact;
+      const trendEl = renderTrendText(p.trend, t, compact, sel, `${keyId}-mi-tr`);
       return div()
         .flex()
         .flex_row()
@@ -239,7 +245,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
             .text_size(compact ? TYPE.sm : TYPE.lg)
             .font_semibold()
             .text_color(t.foreground)
-            .child(String(p.value ?? ""))
+            .child(selectablePlain(`${keyId}-mi-v`, p.value ?? "", sel))
         )
         .when(Boolean(trendEl), (el) => el.child(trendEl))
         .when(Boolean(p.subtext), (el) =>
@@ -247,13 +253,14 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
             div()
               .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
               .text_color(t.muted)
-              .child(String(p.subtext))
+              .child(selectablePlain(`${keyId}-mi-s`, p.subtext, sel, t.muted))
           )
         );
     }
 
     case "MetricIndicatorWithStrikethrough": {
-      const trendEl = renderTrendText(p.trend, t, compact);
+      const sel = interactive && !compact;
+      const trendEl = renderTrendText(p.trend, t, compact, sel, `${keyId}-mis-tr`);
       return div()
         .flex()
         .flex_col()
@@ -271,7 +278,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
                 .text_size(compact ? TYPE.sm : TYPE.lg)
                 .font_semibold()
                 .text_color(t.foreground)
-                .child(String(p.value ?? ""))
+                .child(selectablePlain(`${keyId}-mis-v`, p.value ?? "", sel))
             )
             .when(Boolean(p.previousValue), (el) =>
               el.child(
@@ -279,7 +286,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
                   .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
                   .text_color(t.muted)
                   .line_through()
-                  .child(String(p.previousValue))
+                  .child(selectablePlain(`${keyId}-mis-p`, p.previousValue, sel, t.muted))
               )
             )
             .when(Boolean(trendEl), (el) => el.child(trendEl))
@@ -289,7 +296,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
             div()
               .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
               .text_color(t.muted)
-              .child(String(p.subtext))
+              .child(selectablePlain(`${keyId}-mis-s`, p.subtext, sel, t.muted))
           )
         );
     }
@@ -478,7 +485,7 @@ function renderSingleContextCard(ip, cardId, activeFormKey, ctx, clickable = fal
       ? div()
           .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
           .text_color(titleColor)
-          .child(String(ip.title))
+          .child(selectablePlain(`${cardId}-ct`, ip.title, interactive && !compact, titleColor))
       : null;
 
   const bodyText = ip.body ? String(ip.body).replace(/\\n/g, "\n") : "";

@@ -96,12 +96,34 @@ export function urlOpener(url) {
   };
 }
 
-export function selectableText(id, text, interactive) {
-  if (!interactive) return String(text ?? "");
+function escapeHtml(s) {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+export function selectableText(id, text, interactive, color = null) {
+  const str = String(text ?? "");
+  if (!interactive || !str) return str;
   try {
-    return TextView.markdown(id, String(text ?? "")).selectable(true);
+    let el = TextView.markdown(id, str).selectable(true);
+    if (color) el = el.text_color(color);
+    return el;
   } catch {
-    return String(text ?? "");
+    return str;
+  }
+}
+
+export function selectablePlain(id, text, interactive, color = null) {
+  const str = String(text ?? "");
+  if (!interactive || !str) return str;
+  try {
+    let el = TextView.html(id, `<span>${escapeHtml(str)}</span>`).selectable(true);
+    if (color) el = el.text_color(color);
+    return el;
+  } catch {
+    return str;
   }
 }
 
@@ -134,7 +156,7 @@ export function chartPalette(t) {
   ];
 }
 
-export function renderChartLegend(items, t, compact, shape = "circle") {
+export function renderChartLegend(items, t, compact, shape = "circle", interactive = false, keyPrefix = "leg") {
   const radius = shape === "square" ? RADIUS.sm : RADIUS.full;
   return div()
     .flex()
@@ -142,8 +164,9 @@ export function renderChartLegend(items, t, compact, shape = "circle") {
     .flex_wrap()
     .gap(compact ? 6 : 10)
     .children(
-      items.map((it) =>
-        div()
+      items.map((it, idx) => {
+        const text = it.value != null ? `${it.label}: ${it.value}` : String(it.label);
+        return div()
           .flex()
           .flex_row()
           .items_center()
@@ -153,9 +176,9 @@ export function renderChartLegend(items, t, compact, shape = "circle") {
             div()
               .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
               .text_color(t.muted)
-              .child(it.value != null ? `${it.label}: ${it.value}` : String(it.label))
-          )
-      )
+              .child(selectablePlain(`${keyPrefix}-${idx}`, text, interactive && !compact, t.muted))
+          );
+      })
     );
 }
 
@@ -466,7 +489,7 @@ export function variantTint(variant, t) {
   }
 }
 
-export function renderTag(text, variant, size, t, iconProp = null) {
+export function renderTag(text, variant, size, t, iconProp = null, interactive = false, tagId = "tag") {
   const px = size === "sm" ? 6 : size === "lg" ? 12 : 8;
   const py = size === "sm" ? 2 : size === "lg" ? 6 : 4;
   const radius = size === "lg" ? RADIUS.lg : RADIUS.md;
@@ -488,7 +511,7 @@ export function renderTag(text, variant, size, t, iconProp = null) {
     .font_medium()
     .text_color(fg)
     .when(Boolean(glyph), (el) => el.child(div().text_size(fontSize).text_color(fg).child(glyph)))
-    .child(text);
+    .child(selectablePlain(`${tagId}-txt`, text, interactive, fg));
 }
 
 export function renderSafeImage(src, alt, opts, t) {
