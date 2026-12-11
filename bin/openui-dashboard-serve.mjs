@@ -345,6 +345,7 @@ const INDEX_HTML = `<!doctype html>
   .composer-dock { background: var(--bg); border-top: 1px solid var(--border); padding: 8px 16px 10px; display: flex; flex-direction: column; }
   .attached-strip { margin: 0 6px; padding: 5px 10px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--raised); border: 1px solid var(--border); border-bottom: none; display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; font-size: var(--text-sm); }
   .attached-top { display: flex; align-items: center; justify-content: space-between; }
+  #staged-rows { display: flex; flex-direction: column; gap: 4px; }
   .staged-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
   .staged-label { flex: 0 0 180px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .staged-details { flex: 1; min-width: 0; padding: 3px 8px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--surface, var(--bg)); color: inherit; font: inherit; }
@@ -1154,9 +1155,11 @@ function render() {
       row.appendChild(x);
       rowsEl.appendChild(row);
       if (focusDetailsKey === ctrlKey) input.focus();
-      else if (typing?.key === ctrlKey) {
+      else if (!focusDetailsKey && typing?.key === ctrlKey) {
         input.focus();
-        input.setSelectionRange(typing.start, typing.end);
+        if (typing.start != null && typing.end != null) {
+          input.setSelectionRange(typing.start, typing.end);
+        }
       }
     }
   }
@@ -1202,13 +1205,20 @@ document.getElementById("btn-copy").onclick = async () => {
 async function refresh() {
   const res = await fetch("/api/pages");
   data = await res.json();
-  // Prune staged answers for controls that changed or were removed on refresh
+  // Prune staged answers & details for controls that changed or were removed on refresh
   for (const p of data.pages || []) {
-    const staged = stagedByPage.get(p.pageId);
-    if (!staged || staged.size === 0) continue;
     const valid = new Set((p.controls || []).map((c) => c.key));
-    for (const k of [...staged.keys()]) {
-      if (!valid.has(k)) staged.delete(k);
+    const staged = stagedByPage.get(p.pageId);
+    if (staged && staged.size > 0) {
+      for (const k of [...staged.keys()]) {
+        if (!valid.has(k)) staged.delete(k);
+      }
+    }
+    const details = detailsByPage.get(p.pageId);
+    if (details && details.size > 0) {
+      for (const k of [...details.keys()]) {
+        if (!valid.has(k)) details.delete(k);
+      }
     }
   }
   render();
