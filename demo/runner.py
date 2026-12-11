@@ -38,6 +38,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import zlib
 
 import cairo
 import gi
@@ -937,9 +938,8 @@ class ScreenRecorder:
         self._eos_event = threading.Event()
         self._error: str | None = None
 
-        self._speedup: int = 1
-        self._speedup_label: str = ""
-        self._speedup_counter: int = 0
+        self._fit: dict | None = None
+        self._push_lock = threading.Lock()
         self._segment_max_speedup: int = 1
         self._video_pts_ns: int = 0
 
@@ -1170,14 +1170,15 @@ class ScreenRecorder:
                     snap_raw = self._snapshot_raw
                     if snap is not None:
                         self._snapshot_path = None
-                    speedup = self._speedup
-                    speedup_label = self._speedup_label
-                    keep_frame = True
-                    if speedup > 1:
-                        self._speedup_counter += 1
-                        keep_frame = (self._speedup_counter % speedup) == 0
+                    fit = self._fit
+                    keep_in_buf = False
+                    est_factor = 1
+                    if fit is not None:
+                        fit["total_in"] += 1
+                        keep_in_buf = (fit["total_in"] % fit["stride"]) == 0
+                        est_factor = max(1, round(fit["total_in"] / fit["target_frames"]))
 
-                if not keep_frame and snap is None:
+                if fit is not None and not keep_in_buf and snap is None:
                     continue
 
                 arr = bytearray(buf.extract_dup(0, size))
@@ -1189,7 +1190,7 @@ class ScreenRecorder:
                         surface.write_to_png(str(snap))
                     finally:
                         self._snapshot_event.set()
-                    if not keep_frame:
+                    if fit is not None and not keep_in_buf:
                         continue
 
                 ctx = cairo.Context(surface)
@@ -1197,9 +1198,26 @@ class ScreenRecorder:
                     self._draw_card(ctx, card, now - card_t0, None if hide_t0 is None else now - hide_t0)
                 else:
                     self._draw_cursor(ctx, ptr)
-                    if speedup > 1 and speedup_label:
-                        self._draw_speedup_badge(ctx, speedup_label)
                 surface.flush()
+
+                if fit is not None:
+                    if keep_in_buf:
+                        compressed = zlib.compress(bytes(arr), 1)
+                        with self._lock:
+                            if self._fit is fit:
+                                fit["buf"].append(compressed)
+                                if len(fit["buf"]) >= fit["max_buf"]:
+                                    fit["buf"] = fit["buf"][::2]
+                                    fit["stride"] *= 2
+                    if snap is not None and not snap_raw:
+                        try:
+                            if card is None and est_factor >= 2:
+                                self._draw_speedup_badge(ctx, f"sped up {est_factor}x")
+                                surface.flush()
+                            surface.write_to_png(str(snap))
+                        finally:
+                            self._snapshot_event.set()
+                    continue
 
                 if snap is not None and not snap_raw:
                     try:
@@ -1207,17 +1225,7 @@ class ScreenRecorder:
                     finally:
                         self._snapshot_event.set()
 
-                if not keep_frame:
-                    continue
-
-                with self._lock:
-                    pts = self._video_pts_ns
-                    self._video_pts_ns += frame_dur
-                out_buf = Gst.Buffer.new_wrapped(bytes(arr))
-                out_buf.pts = pts
-                out_buf.dts = pts
-                out_buf.duration = frame_dur
-                self.appsrc.emit("push-buffer", out_buf)
+                self._push_frame_bytes(bytes(arr), frame_dur)
         except Exception as exc:
             self._error = f"Recorder pump error: {exc}"
             self._snapshot_event.set()
@@ -1242,14 +1250,81 @@ class ScreenRecorder:
         self._pump_thread.start()
         return time.monotonic()
 
-    def set_speedup(self, factor: int, label: str | None = None) -> None:
-        factor = max(1, int(factor))
+    def _push_frame_bytes(self, frame_bytes: bytes, frame_dur: int) -> None:
+        with self._push_lock:
+            with self._lock:
+                pts = self._video_pts_ns
+                self._video_pts_ns += frame_dur
+            out_buf = Gst.Buffer.new_wrapped(frame_bytes)
+            out_buf.pts = pts
+            out_buf.dts = pts
+            out_buf.duration = frame_dur
+            self.appsrc.emit("push-buffer", out_buf)
+
+    def start_fit_speedup(self, target_sec: float) -> None:
+        """Buffer live frames and re-time on end_speedup() so the window lands near target_sec."""
+        self.end_speedup()
+        target_frames = max(1, int(round(float(target_sec) * self.fps)))
+        max_buf = max(target_frames * 3, self.fps * 6)
         with self._lock:
-            self._speedup = factor
-            self._speedup_counter = 0
-            self._speedup_label = (label or f">> sped up {factor}x") if factor > 1 else ""
-            if factor > self._segment_max_speedup:
-                self._segment_max_speedup = factor
+            self._fit = {
+                "target_frames": target_frames,
+                "max_buf": max_buf,
+                "stride": 1,
+                "total_in": 0,
+                "buf": [],
+            }
+
+    def end_speedup(self) -> int:
+        """Flush any active fit-speedup buffer at the computed factor and resume 1x capture."""
+        frame_dur = Gst.SECOND // self.fps
+        with self._push_lock:
+            with self._lock:
+                fit = self._fit
+                self._fit = None
+            if fit is None or not fit["buf"]:
+                return 1
+
+            buf = fit["buf"]
+            wall_frames = max(len(buf), fit["total_in"])
+            raw_factor = wall_frames / fit["target_frames"]
+            if raw_factor < 1.5:
+                factor = 1
+                out_frames = len(buf)
+                badge = ""
+            else:
+                factor = int(round(raw_factor))
+                out_frames = max(1, int(round(wall_frames / factor)))
+                badge = f"sped up {factor}x"
+
+            n = len(buf)
+            indices = [min(n - 1, int(i * n / out_frames)) for i in range(out_frames)]
+            for idx in indices:
+                arr = bytearray(zlib.decompress(buf[idx]))
+                if badge:
+                    surface = cairo.ImageSurface.create_for_data(
+                        arr, cairo.FORMAT_ARGB32, self.width, self.height, self.width * 4
+                    )
+                    ctx = cairo.Context(surface)
+                    self._draw_speedup_badge(ctx, badge)
+                    surface.flush()
+                with self._lock:
+                    pts = self._video_pts_ns
+                    self._video_pts_ns += frame_dur
+                out_buf = Gst.Buffer.new_wrapped(bytes(arr))
+                out_buf.pts = pts
+                out_buf.dts = pts
+                out_buf.duration = frame_dur
+                self.appsrc.emit("push-buffer", out_buf)
+
+            with self._lock:
+                if factor > self._segment_max_speedup:
+                    self._segment_max_speedup = factor
+            print(
+                f"[speedup] Flushed {out_frames} frames ({out_frames / self.fps:.2f}s video "
+                f"from {wall_frames / self.fps:.2f}s wall -> {factor}x)"
+            )
+            return factor
 
     def reset_segment_speedup(self) -> int:
         with self._lock:
@@ -1284,6 +1359,7 @@ class ScreenRecorder:
             raise RuntimeError(self._error)
 
     def stop(self) -> None:
+        self.end_speedup()
         self._running = False
         if self._pump_thread.is_alive():
             self._pump_thread.join(timeout=5.0)
@@ -1420,6 +1496,26 @@ def setup_claude_workspace(ws_dir: Path, sandbox_home: Path) -> None:
     skill_dst = ws_dir / ".claude" / "skills" / "live-dashboard"
     skill_dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(SKILL_SRC, skill_dst)
+
+    # Pin the throwaway skill's herdr reference and workspace CLAUDE.md to this
+    # sandbox home so Claude resolves the sandbox path first time instead of
+    # probing ~/.config/herdr-app.
+    herdr_ref = skill_dst / "references" / "herdr.md"
+    if herdr_ref.is_file():
+        ref_text = herdr_ref.read_text(encoding="utf-8")
+        ref_text = ref_text.replace("${HERDR_APP_HOME:-$HOME/.config/herdr-app}", str(resolved_home))
+        ref_text = ref_text.replace("~/.config/herdr-app", str(resolved_home))
+        herdr_ref.write_text(ref_text, encoding="utf-8")
+
+    (ws_dir / ".claude" / "CLAUDE.md").write_text(
+        "# Live Dashboard (Herdr sandbox)\n\n"
+        f"- `HERDR_APP_HOME`: `{resolved_home}`\n"
+        f"- `MOD_DIR`: `{resolved_home}/mods/openui-dashboard`\n"
+        f"- `PROMPT.md`: `{resolved_home}/mods/openui-dashboard/openui/PROMPT.md`\n"
+        f"- `PAGE_DIR`: `{resolved_home}/data/pages/$HC_TERMINAL_ID`\n\n"
+        f"Always use `{resolved_home}` for dashboard reads and patches; never touch `~/.config/herdr-app`.\n",
+        encoding="utf-8",
+    )
 
     # Scoped permissions (no blanket bypass): workspace reads/edits, sandbox page writes,
     # mod PROMPT.md reads, live-dashboard skill, and test runner.
@@ -1904,10 +2000,10 @@ def execute_action(
         hc_send(playbook, tid, prompt_text)
     elif "speedup" in action:
         sp = action["speedup"]
-        if isinstance(sp, dict):
-            recorder.set_speedup(int(sp.get("factor", 1)), sp.get("label"))
+        if isinstance(sp, dict) and "target_sec" in sp:
+            recorder.start_fit_speedup(float(sp["target_sec"]))
         else:
-            recorder.set_speedup(int(sp))
+            recorder.end_speedup()
     elif "wait_initial_page" in action:
         w = action["wait_initial_page"]
         role = w if isinstance(w, str) else w["agent"]
@@ -2179,11 +2275,12 @@ def cmd_record(playbook: dict, keep: bool = False, out_mp4: Path | None = None) 
                 verify_no_page_errors(root, tids)
                 if not captured[0]:
                     recorder.capture_frame(frame_out)
+                recorder.end_speedup()
 
                 while recorder.video_time_sec() - start_sec < target_sec:
                     time.sleep(0.05)
             finally:
-                recorder.set_speedup(1)
+                recorder.end_speedup()
 
             speedup = recorder.reset_segment_speedup()
             actual_sec = recorder.video_time_sec() - start_sec

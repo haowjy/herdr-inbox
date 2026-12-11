@@ -47,8 +47,9 @@ focus_space: api-service
 # (min_duration when it has no audio). Dynamic UI targets (move_target,
 # click_target) combine page.oui parsing with RapidOCR on the live frame so
 # clicks stay sturdy as Claude's generated layout varies per take.
-# A `speedup` action keeps every Nth frame and draws an on-screen
-# speed-up badge while waiting for the real agent to finish working.
+# A `speedup: { target_sec: N }` action buffers live frames and re-times them
+# on `speedup: { factor: 1 }` (or segment end) so the sped-up window lands near
+# N seconds with an on-screen badge showing the actual speed-up factor.
 segments:
   - id: 00-title
     title: Title Card
@@ -71,7 +72,7 @@ segments:
       - wait: 0.5
       - send_prompt: auth-refactor
       - wait: 0.9
-      - speedup: { factor: 6, label: "sped up 6x" }
+      - speedup: { target_sec: 11.0 }
       - wait_initial_page: { agent: auth-refactor, timeout: 150 }
       - speedup: { factor: 1 }
       - wait: 0.4
@@ -122,7 +123,9 @@ segments:
     narration: "Pick your answers, and add a note if you want."
     min_duration: 5.0
     actions:
+      - speedup: { target_sec: 3.5 }
       - answer_radios: { agent: auth-refactor }
+      - speedup: { factor: 1 }
       - click_target: { kind: composer, agent: auth-refactor }
       - wait: 0.2
       - type: { text: "keep the old store read-only", char_delay: 0.025 }
@@ -146,7 +149,7 @@ segments:
     title: Agent Implementing (Sped Up)
     min_duration: 0
     actions:
-      - speedup: { factor: 8, label: "sped up 8x" }
+      - speedup: { target_sec: 8.0 }
       - wait_agent_done:
           agent: auth-refactor
           require_page_changed: true
