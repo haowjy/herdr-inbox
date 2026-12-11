@@ -2173,6 +2173,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
     case "Input":
     case "TextArea": {
       const isArea = node.typeName === "TextArea";
+      const isPassword = !isArea && p.type === "password";
       const fieldName = String(p.name ?? keyId);
       const formKey = activeFormKey || keyId;
       const disabled = controlsDisabled || Boolean(p.disabled);
@@ -2183,12 +2184,16 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const radius = isArea
         ? RADIUS.lg
         : size === "small"
-        ? 5
-        : size === "large"
-        ? RADIUS.lg
-        : RADIUS.md;
+        ? RADIUS.md
+        : RADIUS.lg;
 
       if (!interactive || disabled) {
+        const rawVal = String(p.value ?? "");
+        const display = rawVal
+          ? isPassword
+            ? "•".repeat(rawVal.length)
+            : rawVal
+          : String(p.placeholder || "");
         return div()
           .w_full()
           .px(compact ? 8 : padX)
@@ -2200,11 +2205,12 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
           .text_color(t.dim)
           .when(disabled && interactive, (el) => el.opacity(0.65).cursor_not_allowed())
-          .child(String(p.value || p.placeholder || ""));
+          .child(display);
       }
 
       const state = getTextState?.(formKey, fieldName, {
         kind: isArea ? "textarea" : "input",
+        type: p.type ?? "text",
         placeholder: p.placeholder ?? "",
         value: p.value ?? "",
         rows: p.rows ?? 3,
@@ -2212,26 +2218,45 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       if (!state) {
         return div().text_size(TYPE.sm).text_color(t.muted).child(String(p.placeholder ?? ""));
       }
+      const isFocused = Boolean(ctx.isTextFocused?.(formKey, fieldName));
+      const ringColor = hasError
+        ? t.blocked + "33"
+        : isFocused
+        ? t.accent + "33"
+        : "#00000000";
+      const borderCol = hasError
+        ? t.blocked
+        : isFocused
+        ? t.foreground
+        : inputBorder;
       const widget = isArea
         ? Textarea.new(state).text_size(TYPE.sm).text_color(t.foreground)
         : Input.new(state).text_size(TYPE.sm).text_color(t.foreground);
       return div()
         .w_full()
         .min_w(0)
-        .px(padX)
-        .py(padY)
-        .rounded(radius)
-        .bg(canvasBg)
-        .border_1()
-        .border_color(hasError ? t.blocked : inputBorder)
-        .hover((s) => s.border_color(hasError ? t.blocked : t.muted))
-        .text_size(TYPE.sm)
-        .text_color(t.foreground)
-        .on_mouse_down("left", (_e, cx) => {
-          cx.stop_propagation();
-          clearFieldError(formKey, fieldName);
-        })
-        .child(widget);
+        .p(2)
+        .rounded(radius + 2)
+        .bg(ringColor)
+        .child(
+          div()
+            .w_full()
+            .min_w(0)
+            .px(padX)
+            .py(padY)
+            .rounded(radius)
+            .bg(canvasBg)
+            .border_1()
+            .border_color(borderCol)
+            .hover((s) => s.border_color(hasError ? t.blocked : isFocused ? t.foreground : t.muted))
+            .text_size(TYPE.sm)
+            .text_color(t.foreground)
+            .on_mouse_down("left", (_e, cx) => {
+              cx.stop_propagation();
+              clearFieldError(formKey, fieldName);
+            })
+            .child(widget)
+        );
     }
 
     case "Buttons": {

@@ -26,6 +26,7 @@ export function renderOpenUI(page, opts = {}) {
   const onFormSubmit = (fk, lbl, msg) => callbacks.onFormSubmit?.(fk, lbl, msg);
   const onAction = (ck, lbl, msg) => callbacks.onAction?.(ck, lbl, msg);
   const getTextState = opts.getTextState ?? callbacks.getTextState ?? null;
+  const isTextFocused = opts.isTextFocused ?? callbacks.isTextFocused ?? (() => false);
   const getFocusHandle = opts.getFocusHandle ?? null;
 
   // A keyboard-reachable control: a Tab stop that tracks a focus handle (keys
@@ -107,6 +108,7 @@ export function renderOpenUI(page, opts = {}) {
     onFormSubmit,
     onAction,
     getTextState,
+    isTextFocused,
     getFocusHandle: (id) => (interactive ? getFocusHandle?.(id) ?? null : null),
     focusable,
   };

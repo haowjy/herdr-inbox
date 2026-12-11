@@ -199,6 +199,7 @@ export default class OpenUIDashboard extends View {
     // View-owned GPUI text editors (both composer and Form inputs) so closing
     // another view never releases an entity this view still renders.
     this.textStates = new Map(); // key -> { state, resetSeq? }
+    this.focusedTextKeys = new Set();
     this.pendingText = new Set();
     this.focusHandles = new Map(); // control id -> FocusHandle
     // What the composer writes to, per page: a staged answer's key, or absent for the general note.
@@ -344,8 +345,20 @@ export default class OpenUIDashboard extends View {
                 placeholder: String(spec?.placeholder ?? ""),
                 value: String(initial),
               });
+        if (spec?.kind !== "textarea") {
+          if (spec?.type === "password") state.set_masked(true);
+          if (spec?.type === "number") state.set_step(1);
+        }
         state.on("change", () => {
           coordinator.setFormField(pageId, formKey, fieldName, state.value());
+        });
+        state.on("focus", (_e, evCx) => {
+          this.focusedTextKeys.add(key);
+          evCx?.notify();
+        });
+        state.on("blur", (_e, evCx) => {
+          this.focusedTextKeys.delete(key);
+          evCx?.notify();
         });
         this.textStates.set(key, { state, isComposer: false, pageId });
         taskCx.notify();
@@ -1431,6 +1444,8 @@ export default class OpenUIDashboard extends View {
         },
         getTextState: (formKey, fieldName, spec) =>
           this.getViewFieldState(page.pageId, formKey, fieldName, spec),
+        isTextFocused: (formKey, fieldName) =>
+          this.focusedTextKeys.has(`field::${page.pageId}::${formKey}::${fieldName}`),
         getFocusHandle: (id) => this.getViewFocusHandle(id),
         callbacks: {
           getUiState: (key, fallback) => coordinator.getUiState(page, key, fallback),
