@@ -193,10 +193,20 @@ export default class OpenUIDashboard extends View {
         while (this.alive) {
           ver = await coordinator.waitForChange(ver);
           if (!this.alive) break;
-          for (const [key, entry] of this.textStates) {
+          for (const [key, entry] of [...this.textStates.entries()]) {
+            const p = coordinator.pages.get(entry.pageId);
+            if (!p) {
+              this.textStates.delete(key);
+              continue;
+            }
             if (entry.isDetails) {
-              // Send and Clear empty details in the coordinator; mirror that.
-              const want = coordinator.pages.get(entry.pageId)?.details.get(entry.ctrlKey) ?? "";
+              // Evict once unstaged and cleared (e.g. after Send, Clear, or control removal).
+              if (!p.staged.has(entry.ctrlKey) && !p.details.has(entry.ctrlKey)) {
+                this.textStates.delete(key);
+                continue;
+              }
+              // Send, Clear, or another view changed details; mirror that.
+              const want = p.details.get(entry.ctrlKey) ?? "";
               try {
                 if (entry.state.value() !== want) entry.state.set_value(want);
               } catch {
@@ -205,8 +215,7 @@ export default class OpenUIDashboard extends View {
               continue;
             }
             if (!entry.isComposer) continue;
-            const p = coordinator.pages.get(entry.pageId);
-            if (p && (p.composerResetSeq ?? 0) !== entry.resetSeq) {
+            if ((p.composerResetSeq ?? 0) !== entry.resetSeq) {
               entry.resetSeq = p.composerResetSeq ?? 0;
               try {
                 entry.state.set_value(p.composerNote ?? "");
@@ -262,6 +271,7 @@ export default class OpenUIDashboard extends View {
     if (!this.pendingText.has(key) && this.cx) {
       this.pendingText.add(key);
       this.cx.spawn(async (taskCx) => {
+        await taskCx.sleep(0);
         this.pendingText.delete(key);
         if (!this.alive) return;
         this.createComposerState(pageId);
@@ -279,6 +289,7 @@ export default class OpenUIDashboard extends View {
     if (!this.pendingText.has(key) && this.cx) {
       this.pendingText.add(key);
       this.cx.spawn(async (taskCx) => {
+        await taskCx.sleep(0);
         this.pendingText.delete(key);
         if (!this.alive || this.textStates.has(key)) return;
         const page = coordinator.pages.get(pageId);
@@ -305,9 +316,9 @@ export default class OpenUIDashboard extends View {
     return null;
   }
 
-  // One details box per answered question, drawn inline under it. Created
-  // now when called from a click (so focus lands on the first pick), else on
-  // the next tick like the other text states.
+  // One details box per staged answer, shown as a row in the composer. Created
+  // now when called from a click (so focus lands on the first pick), else after
+  // render finishes so TextareaState.new never runs inside render().
   getViewDetailsState(pageId, ctrlKey, createNow = false) {
     if (!pageId || !ctrlKey || checking()) return null;
     const key = `details::${pageId}::${ctrlKey}`;
@@ -333,6 +344,7 @@ export default class OpenUIDashboard extends View {
     if (!this.pendingText.has(key) && this.cx) {
       this.pendingText.add(key);
       this.cx.spawn(async (taskCx) => {
+        await taskCx.sleep(0);
         this.pendingText.delete(key);
         create();
         taskCx.notify();
@@ -1299,11 +1311,10 @@ export default class OpenUIDashboard extends View {
           },
           onAction: (ctrlKey, label, message) => {
             coordinator.handleControlAnswer(page.pageId, ctrlKey, label, message);
-            if (page.staged.has(ctrlKey)) {
+            if (coordinator.pages.get(page.pageId)?.staged.has(ctrlKey)) {
               this.getViewDetailsState(page.pageId, ctrlKey, true)?.focus();
             }
           },
-          getDetailsState: (ctrlKey) => this.getViewDetailsState(page.pageId, ctrlKey),
         },
       })
     );

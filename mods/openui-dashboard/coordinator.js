@@ -1289,7 +1289,11 @@ class DashboardCoordinator {
   setAnswerDetails(pageId, controlKey, text) {
     const page = this.pages.get(pageId);
     if (!page) return;
-    page.details.set(controlKey, String(text ?? ""));
+    const next = String(text ?? "");
+    const cur = page.details.get(controlKey) ?? "";
+    if (next === cur) return;
+    if (next) page.details.set(controlKey, next);
+    else page.details.delete(controlKey);
     this.notifyAll();
   }
 

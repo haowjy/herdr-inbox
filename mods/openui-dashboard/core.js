@@ -456,8 +456,8 @@ export function formatAnswers(items, note = "", pageDir = "") {
     : "[openui-dashboard]";
   const parts = [header];
   if (hasItems) {
-    // Bullets, not numbers: questions on a page aren't numbered, and answers
-    // are in click order, so "2." would point at nothing.
+    // Bullets, not numbers: questions on a page aren't numbered, and a subset
+    // may be answered, so "2." would point at nothing.
     const bulleted = items.length > 1;
     const indent = bulleted ? "  " : "";
     for (const it of items) {
