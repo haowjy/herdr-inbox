@@ -1845,6 +1845,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
     case "RadarChart": {
       const labels = Array.isArray(p.labels) ? p.labels : [];
       const seriesList = normalizeSeries(p.series, true);
+      if (labels.length === 0 || seriesList.length === 0) return div();
       const stateBase = chartStateBaseKey(keyId, node, seriesList.map((s) => s.category));
       const hiddenKey = `${stateBase}-hidden`;
       const hoverKey = `${stateBase}-hover`;
@@ -1862,16 +1863,18 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
       if (maxVal <= 0) maxVal = 1;
 
       const nAxes = labels.length;
-      const size = compact ? 148 : 260;
-      const cx = size / 2;
-      const cy = size / 2;
-      const maxR = compact ? size * 0.34 : size * 0.34;
+      const graphicW = compact ? 180 : 480;
+      const graphicH = compact ? 148 : 300;
+      const cx = graphicW / 2;
+      const cy = graphicH / 2;
+      const maxR = compact ? 50 : 108;
       const axisAngle = (i) => -Math.PI / 2 + (i * Math.PI * 2) / Math.max(1, nAxes);
+      const isAreaRadar = p.variant === "area";
 
-      const graphic = div().relative().w(size).h(size).flex_none();
+      const graphic = div().relative().w(graphicW).h(graphicH).flex_none();
 
       if (canPaintPath() && nAxes >= 3) {
-        const radarSig = `radar:${compact ? 1 : 0}:${hiddenSignature(hiddenSet)}`;
+        const radarSig = `radar:${compact ? 1 : 0}:${isAreaRadar ? 1 : 0}:${hiddenSignature(hiddenSet)}`;
         const cached = getCachedPaths(node, radarSig, () => {
           const gridRings = [];
           const gridLevels = 5;
@@ -1899,7 +1902,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
             }
             return {
               origIdx: s.origIdx,
-              fillPath: PathBuilder.fill().add_polygon(pts, true).build(),
+              fillPath: isAreaRadar ? PathBuilder.fill().add_polygon(pts, true).build() : null,
               strokePath: PathBuilder.stroke(2).add_polygon(pts, true).build(),
             };
           });
@@ -1912,7 +1915,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         graphic.child(paintPathEl(cached.spokesPath, Background.solid(t.border).opacity(0.4)));
         for (const poly of cached.seriesPolys) {
           const color = palette[poly.origIdx % palette.length];
-          graphic.child(paintPathEl(poly.fillPath, Background.solid(color).opacity(0.07)));
+          if (poly.fillPath) {
+            graphic.child(paintPathEl(poly.fillPath, Background.solid(color).opacity(0.2)));
+          }
           graphic.child(paintPathEl(poly.strokePath, color));
         }
       }
@@ -1939,29 +1944,42 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         }
       }
 
-      // Axis labels positioned radially outside each vertex
-      const labelW = compact ? 52 : 76;
-      const labelR = maxR + (compact ? 14 : 22);
+      // Axis labels positioned radially outside each vertex without artificial truncation
+      const labelR = maxR + (compact ? 12 : 16);
       for (let i = 0; i < nAxes; i++) {
         const a = axisAngle(i);
-        const lx = Math.round(cx + labelR * Math.cos(a) - labelW / 2);
-        const ly = Math.round(cy + labelR * Math.sin(a) - 8);
+        const cosA = Math.cos(a);
+        const sinA = Math.sin(a);
+        const px = cx + labelR * cosA;
+        const py = cy + labelR * sinA;
         const isAxHovered = hoveredAxis === i;
-        let lblEl = div()
-          .absolute()
-          .left(lx)
-          .top(ly)
-          .w(labelW)
-          .flex()
-          .justify_center()
-          .child(
-            div()
-              .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
-              .text_color(isAxHovered ? t.foreground : t.muted)
-              .when(isAxHovered, (el) => el.font_semibold())
-              .truncate()
-              .child(String(labels[i]))
-          );
+        let lblEl = div().absolute().flex();
+        if (Math.abs(cosA) < 0.2) {
+          const w = compact ? 72 : 180;
+          lblEl = lblEl
+            .left(Math.round(px - w / 2))
+            .top(Math.round(sinA < 0 ? py - 14 : py - 2))
+            .w(w)
+            .justify_center();
+        } else if (cosA > 0) {
+          lblEl = lblEl
+            .left(Math.round(px))
+            .top(Math.round(py - 8))
+            .justify_start();
+        } else {
+          lblEl = lblEl
+            .right(Math.round(graphicW - px))
+            .top(Math.round(py - 8))
+            .justify_end();
+        }
+        lblEl = lblEl.child(
+          div()
+            .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
+            .text_color(isAxHovered ? t.foreground : t.muted)
+            .when(isAxHovered, (el) => el.font_semibold())
+            .whitespace_nowrap()
+            .child(String(labels[i]))
+        );
         if (interactive && !compact) {
           lblEl = lblEl
             .id(`${keyId}-rax-${i}`)
@@ -1969,6 +1987,23 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
             .on_hover(makeHoverSetter(hoverKey, i, getUiState, setUiState));
         }
         graphic.child(lblEl);
+      }
+
+      if (hoveredAxis >= 0 && hoveredAxis < nAxes && !compact) {
+        const a = axisAngle(hoveredAxis);
+        const vxPct = ((cx + maxR * 0.65 * Math.cos(a)) / graphicW) * 100;
+        const vyPx = Math.max(6, Math.min(graphicH - 90, Math.round(cy + maxR * 0.5 * Math.sin(a) - 24)));
+        graphic.child(
+          renderChartTooltip(
+            labels[hoveredAxis],
+            visibleSeries.map((s) => ({
+              color: s.color,
+              label: s.category,
+              value: formatCompactNum(s.values[hoveredAxis] ?? 0),
+            })),
+            { t, popoverBg, x: vxPct, top: vyPx }
+          )
+        );
       }
 
       return div()
@@ -1992,19 +2027,6 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
                 hiddenSet,
                 onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, seriesList.length, getUiState, setUiState),
               }
-            )
-          )
-        )
-        .when(hoveredAxis >= 0 && hoveredAxis < nAxes && !compact, (el) =>
-          el.child(
-            renderChartTooltip(
-              labels[hoveredAxis],
-              visibleSeries.map((s) => ({
-                color: s.color,
-                label: s.category,
-                value: formatTooltipNum(s.values[hoveredAxis] ?? 0),
-              })),
-              { t, popoverBg, alignRight: true }
             )
           )
         );
