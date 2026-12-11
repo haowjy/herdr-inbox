@@ -28,9 +28,8 @@ Lead with what needs the user's eyes or decision:
 
 ## Main page and sub-dashboards
 
-Decide what goes where by the job the user comes to do, not by how long the page gets.
-- **The main page** answers "where do things stand, and what do you need from me": status, open decisions, what changed.
-- **A sub-dashboard** holds something the user visits for a different job: a full review they read through once, a walkthrough of how a change works, one page per PR or per step, a comparison they come back to while deciding. Write it as a sibling page in `$PAGE_DIR--<name>` (the same patch flow) and link it from the main page with `@OpenUrl("dashboard://<pageId>--<name>")`, where `<pageId>` is the last folder of `$PAGE_DIR`.
+- **The main page** answers "what is happening now, and what needs you": status, open decisions, what changed.
+- **Then ask what else would help the user understand that state,** and what would let them look at one part more specifically: the findings behind a "3 issues" count, a walkthrough of how a change works, one page per PR or per step, a comparison they come back to while deciding. Each goes on a sub-dashboard, linked from the line on the main page it explains. Write it as a sibling page in `$PAGE_DIR--<name>` (the same patch flow) and link it with `@OpenUrl("dashboard://<pageId>--<name>")`, where `<pageId>` is the last folder of `$PAGE_DIR`.
 - **Small optional detail** tied to one card on the main page (command output, extra context for a decision) stays there, behind `Tabs` or `Accordion`. A whole review or walkthrough doesn't.
 - **Name what's behind the link:** a noun and a count ("Review: 14 findings", "Step 2 of 4: migrate sessions"), never "Details".
 - **One step deep:** a sub-dashboard links back to the main page and doesn't split into sub-dashboards of its own.
