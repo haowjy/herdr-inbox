@@ -26,7 +26,14 @@ export function renderOpenUI(page, opts = {}) {
   const onFormSubmit = (fk, lbl, msg) => callbacks.onFormSubmit?.(fk, lbl, msg);
   const onAction = (ck, lbl, msg) => callbacks.onAction?.(ck, lbl, msg);
   const getTextState = opts.getTextState ?? callbacks.getTextState ?? null;
+  const isTextFocused = opts.isTextFocused ?? callbacks.isTextFocused ?? (() => false);
   const getFocusHandle = opts.getFocusHandle ?? null;
+  const pushOverlay = opts.pushOverlay ?? null;
+  let focusScopeCollector = null;
+
+  function registerFocusTarget(target) {
+    if (focusScopeCollector && target) focusScopeCollector.push(target);
+  }
 
   // A keyboard-reachable control: a Tab stop that tracks a focus handle (keys
   // travel the focus path, so without one on_key_down never fires) and takes
@@ -36,6 +43,13 @@ export function renderOpenUI(page, opts = {}) {
   // Don't add another stop_propagation mouse-down on the same element: it can
   // run first and swallow the focus.
   function focusable(el, id, opts = false) {
+    if (focusScopeCollector && id) {
+      focusScopeCollector.push({
+        id,
+        isFocused: () => Boolean(getFocusHandle?.(id)?.is_focused()),
+        focus: () => getFocusHandle?.(id)?.focus(),
+      });
+    }
     const propagate = typeof opts === "boolean" ? opts : Boolean(opts?.propagate);
     const onMouseDown = typeof opts === "object" && opts ? opts.onMouseDown ?? null : null;
     const handle = interactive ? getFocusHandle?.(id) : null;
@@ -69,6 +83,7 @@ export function renderOpenUI(page, opts = {}) {
   const controlsDisabled = !interactive;
   const nowMs = Date.now();
   let seq = 0;
+  let activeStmtId = null;
 
   function isHighlighted(node) {
     if (!interactive || !node?.statementId) return false;
@@ -107,34 +122,54 @@ export function renderOpenUI(page, opts = {}) {
     onFormSubmit,
     onAction,
     getTextState,
+    isTextFocused,
     getFocusHandle: (id) => (interactive ? getFocusHandle?.(id) ?? null : null),
+    pushOverlay,
+    withFocusCollector(fn) {
+      const prev = focusScopeCollector;
+      const targets = [];
+      focusScopeCollector = targets;
+      try {
+        return { result: fn(), focusTargets: targets };
+      } finally {
+        focusScopeCollector = prev;
+      }
+    },
+    registerFocusTarget,
     focusable,
+    getActiveStmtId: () => activeStmtId,
   };
 
   function renderNode(node, activeFormKey = null) {
     if (!node || typeof node !== "object") return null;
-    const keyId = ctx.nextId();
+    const prevStmtId = activeStmtId;
+    if (node.statementId) activeStmtId = node.statementId;
+    try {
+      const keyId = ctx.nextId();
 
-    let rendered = null;
-    for (const fn of RENDERERS) {
-      rendered = fn(node, keyId, activeFormKey, ctx);
-      if (rendered != null) break;
+      let rendered = null;
+      for (const fn of RENDERERS) {
+        rendered = fn(node, keyId, activeFormKey, ctx);
+        if (rendered != null) break;
+      }
+
+      if (rendered == null) {
+        rendered = div()
+          .px(8)
+          .py(4)
+          .rounded(RADIUS.sm)
+          .bg(t.raised)
+          .border_1()
+          .border_color(t.border)
+          .text_size(TYPE.xs)
+          .text_color(t.muted)
+          .child(`[${node.typeName ?? "Unknown"}]`);
+      }
+
+      return wrapHighlight(rendered, node);
+    } finally {
+      activeStmtId = prevStmtId;
     }
-
-    if (rendered == null) {
-      rendered = div()
-        .px(8)
-        .py(4)
-        .rounded(RADIUS.sm)
-        .bg(t.raised)
-        .border_1()
-        .border_color(t.border)
-        .text_size(TYPE.xs)
-        .text_color(t.muted)
-        .child(`[${node.typeName ?? "Unknown"}]`);
-    }
-
-    return wrapHighlight(rendered, node);
   }
 
   setRenderHooks({

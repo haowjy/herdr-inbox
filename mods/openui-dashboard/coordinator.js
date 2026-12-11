@@ -35,10 +35,19 @@ const HIGHLIGHT_MS = 2500;
 const MIN_REFRESH_MS = 5000;
 const MAX_ENDED_PER_SPACE = 20;
 const IMAGE_LOAD_STALE_MS = 30 * 1000;
+const IMAGE_RETRY_BASE_MS = 2000;
+const IMAGE_RETRY_MAX_MS = 60 * 1000;
+const IMAGE_RETRY_AUTO_MAX = 5;
 const IMAGE_READ_SCRIPT =
   'n=$(wc -c < "$1") || exit 1; ' +
   'if [ "$n" -gt 6000000 ]; then echo "image too large: $n bytes" >&2; exit 3; fi; ' +
   'base64 < "$1"';
+const IMAGE_FETCH_SCRIPT =
+  'tmp=$(mktemp) || exit 1; trap \'rm -f "$tmp"\' EXIT; ' +
+  'curl -fsSLg --proto =http,https --proto-redir =http,https --max-time 15 --max-filesize 6000000 -o "$tmp" -- "$1" || exit 2; ' +
+  'n=$(wc -c < "$tmp") || exit 1; ' +
+  'if [ "$n" -eq 0 ] || [ "$n" -gt 6000000 ]; then echo "image too large or empty: $n bytes" >&2; exit 3; fi; ' +
+  'base64 < "$tmp"';
 const GIT_READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 
 // Unified local + remote file IO via Herdr's host APIs (`on: null` runs locally).
@@ -1041,7 +1050,49 @@ class DashboardCoordinator {
     const formValues = new Map();
     if (existingState?.formValues) {
       for (const [k, v] of existingState.formValues) {
-        if (sameSource || validKeys.has(k)) formValues.set(k, v);
+        if (sameSource || validKeys.has(k)) {
+          formValues.set(k, v);
+        } else if (k.startsWith("stmt:")) {
+          // Preserve standalone text drafts while their statement and field name remain.
+          const allowedFields = analysis.standaloneTextFields?.get(k);
+          if (allowedFields && v instanceof Map) {
+            const kept = new Map();
+            for (const [fn, val] of v) {
+              if (allowedFields.has(fn) && typeof val === "string") kept.set(fn, val);
+            }
+            if (kept.size > 0) formValues.set(k, kept);
+          }
+        }
+      }
+      // For a changed Form, preserve text drafts only when (statement, formName) matches
+      // uniquely across the patch; staged answers still require the exact unchanged control key.
+      if (!sameSource && existingState.analysis?.formMeta && analysis.formMeta) {
+        const indexForms = (a) => {
+          const byOwner = new Map(); // "stmt\0formName" -> control | null (ambiguous)
+          for (const c of a.controls ?? []) {
+            if (c.kind !== "form") continue;
+            const name = a.formMeta?.get(c.key)?.formName ?? "";
+            if (!name) continue;
+            const owner = `${c.statement}\0${name}`;
+            byOwner.set(owner, byOwner.has(owner) ? null : c);
+          }
+          return byOwner;
+        };
+        const prevForms = indexForms(existingState.analysis);
+        const nextForms = indexForms(analysis);
+        for (const [owner, nextCtrl] of nextForms) {
+          if (!nextCtrl || formValues.has(nextCtrl.key)) continue;
+          const prevCtrl = prevForms.get(owner);
+          if (!prevCtrl) continue;
+          const prevFields = existingState.formValues.get(prevCtrl.key);
+          const nextTextFields = analysis.formMeta.get(nextCtrl.key)?.textFields;
+          if (!prevFields || !nextTextFields) continue;
+          const kept = new Map();
+          for (const [fn, val] of prevFields) {
+            if (nextTextFields.has(fn) && typeof val === "string") kept.set(fn, val);
+          }
+          if (kept.size > 0) formValues.set(nextCtrl.key, kept);
+        }
       }
     }
     const composerNote = existingState?.composerNote ?? "";
@@ -1704,17 +1755,35 @@ class DashboardCoordinator {
     return [...groups.values()].sort((a, b) => a.order - b.order);
   }
 
-  // Resolve an image src to a path GPUI's `image()` can load: http(s) URLs pass
-  // straight through; every file path (absolute, file://, or relative to
-  // the page's folder, on the page's machine) is copied into `${appHome()}/data/image-cache/`
-  // through `exec` on the page's machine, since the mod's fs can't read outside
-  // $HOME and can't reach other machines. A copy is redone when its page
-  // changes, under a new name, because GPUI caches images by path.
+  // Resolve an image src to a path GPUI's `image()` can load: remote http(s)
+  // URLs are fetched via `curl` on the page's machine (GPUI here has no
+  // HttpClient), and every file path (absolute, file://, or relative to the
+  // page's folder, on the page's machine) is copied into
+  // `${appHome()}/data/image-cache/` through `exec`, since the mod's fs can't
+  // read outside $HOME and can't reach other machines. File copies are redone
+  // when their page changes, under a new name, because GPUI caches by path.
   resolveImageSrc(page, rawSrc, liveCx = null) {
     if (typeof rawSrc !== "string") return null;
     const trimmed = rawSrc.trim();
     if (!trimmed) return null;
-    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    const machine = page?.machine ?? null;
+    const stamp = page?.updated_at ?? 0;
+
+    if (/^https?:\/\//i.test(trimmed)) {
+      // Shared per (machine, URL): this entry owns its fetch state, failure count,
+      // and retry deadline; pages only read it and never reset its backoff.
+      const key = `url:${machine ?? "local"}:${trimmed}`;
+      const entry = this.imageCache.get(key);
+      if (entry?.rel) return entry.rel;
+      const now = Date.now();
+      const loading = Boolean(entry?.loadingSince && now - entry.loadingSince < IMAGE_LOAD_STALE_MS);
+      const inBackoff = entry?.retryAt != null && now < entry.retryAt;
+      if (!loading && !inBackoff) {
+        const runner = liveCx || this.ownerCx;
+        if (runner && !checking()) this.cacheImage(runner, key, trimmed, machine, 0, { isRemote: true });
+      }
+      return null;
+    }
 
     let path = trimmed;
     if (path.startsWith("file://")) {
@@ -1724,7 +1793,6 @@ class DashboardCoordinator {
         path = path.slice("file://".length);
       }
     }
-    const machine = page?.machine ?? null;
     // A relative path is the page's own: agents put screenshots beside the
     // page (`shots/x.png`), on whichever machine the page lives.
     if (!path.startsWith("/")) {
@@ -1735,53 +1803,98 @@ class DashboardCoordinator {
     // Per page: the copy is retaken at its own page's updated_at, so two pages showing
     // one file would otherwise retake it on every render.
     const key = `${page?.pageId ?? ""}:${machine ?? "local"}:${path}`;
-    const stamp = page?.updated_at ?? 0;
     const entry = this.imageCache.get(key);
-    const loading = entry?.loadingSince && Date.now() - entry.loadingSince < IMAGE_LOAD_STALE_MS;
-    if (entry?.stamp !== stamp && !loading) {
+    const now = Date.now();
+    const loading = entry?.loadingSince && now - entry.loadingSince < IMAGE_LOAD_STALE_MS;
+    const retryDue = !entry?.rel && entry?.retryAt != null && now >= entry.retryAt;
+    const stampChanged = entry?.stamp !== stamp && entry?.failedStamp !== stamp;
+    if (!loading && (stampChanged || retryDue)) {
       const runner = liveCx || this.ownerCx;
       if (runner && !checking()) this.cacheImage(runner, key, path, machine, stamp);
     }
     return entry?.rel ?? null;
   }
 
-  cacheImage(runner, key, path, machine, stamp) {
+  cacheImage(runner, key, source, machine, stamp, opts = {}) {
+    const isRemote = Boolean(opts.isRemote);
     const prev = this.imageCache.get(key);
-    this.imageCache.set(key, { ...prev, loadingSince: Date.now() });
+    const gen = (prev?.gen ?? 0) + 1;
+    this.imageCache.set(key, { ...prev, loadingSince: Date.now(), gen });
 
-    const ext = path.match(/\.([A-Za-z0-9]{1,5})$/)?.[1].toLowerCase() ?? "png";
+    const cleanPath = source.split(/[?#]/)[0];
+    const fallbackExt = cleanPath.match(/\.([A-Za-z0-9]{1,5})$/)?.[1].toLowerCase() ?? "png";
     const safeMachine = machine ? machine.replace(/[^A-Za-z0-9_-]/g, "_") : "local";
-    const rel = `data/image-cache/${safeMachine}-${fnv1a(key)}-${stamp.toString(36)}.${ext}`;
-    const dest = `${appHome()}/${rel}`;
 
-    runner.spawn(async () => {
-      let next = { rel: prev?.rel ?? null, stamp };
+    runner.spawn(async (taskCx) => {
+      let writtenRel = null;
+      let writtenDest = null;
+      let writtenDims = null;
       try {
         // stdout is capped at 8 MiB; refuse files whose base64 wouldn't fit.
-        const res = await exec("sh", ["-c", IMAGE_READ_SCRIPT, "sh", path], {
+        const script = isRemote ? IMAGE_FETCH_SCRIPT : IMAGE_READ_SCRIPT;
+        const res = await exec("sh", ["-c", script, "sh", source], {
           on: machine,
-          timeout: 15000,
+          timeout: 20000,
         });
         if (res.code === 0 && res.stdout) {
           const bin = atob(res.stdout.replace(/\s+/g, ""));
           const bytes = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const ext = detectImageExt(bytes, fallbackExt);
+          const rel = isRemote
+            ? `data/image-cache/${safeMachine}-${fnv1a(key)}-g${gen}.${ext}`
+            : `data/image-cache/${safeMachine}-${fnv1a(key)}-${stamp.toString(36)}-g${gen}.${ext}`;
+          const dest = `${appHome()}/${rel}`;
           // Copies are named per run (imageCache starts empty): clear the last run's first.
           this.imageCacheCleared ??= LOCAL_IO.rmDir(`${appHome()}/data/image-cache`);
           await this.imageCacheCleared;
           await fs.mkdir(`${appHome()}/data/image-cache`, { recursive: true });
           await fs.writeFile(dest, bytes);
-          const dims = parseImageDimensions(bytes);
-          if (dims) this.imageDims.set(rel, dims);
-          if (prev?.rel && prev.rel !== rel) {
-            this.imageDims.delete(prev.rel);
-            await LOCAL_IO.unlink(`${appHome()}/${prev.rel}`);
-          }
-          next = { rel, stamp };
+          writtenRel = rel;
+          writtenDest = dest;
+          writtenDims = parseImageDimensions(bytes);
         }
       } catch {}
+
+      // If a newer attempt superseded this generation, discard our own file and leave cache untouched.
+      if (this.imageCache.get(key)?.gen !== gen) {
+        if (writtenDest) await LOCAL_IO.unlink(writtenDest).catch(() => {});
+        return;
+      }
+
+      let next;
+      if (writtenRel) {
+        if (writtenDims) this.imageDims.set(writtenRel, writtenDims);
+        if (prev?.rel && prev.rel !== writtenRel) {
+          this.imageDims.delete(prev.rel);
+          await LOCAL_IO.unlink(`${appHome()}/${prev.rel}`).catch(() => {});
+        }
+        next = isRemote ? { rel: writtenRel, gen } : { rel: writtenRel, stamp, gen };
+      } else {
+        const failures = (prev?.failures ?? 0) + 1;
+        const delay = Math.min(IMAGE_RETRY_MAX_MS, IMAGE_RETRY_BASE_MS * Math.pow(2, failures - 1));
+        next = isRemote
+          ? { rel: null, failures, retryAt: Date.now() + delay, gen }
+          : {
+              rel: prev?.rel ?? null,
+              stamp: prev?.rel ? prev.stamp : null,
+              failedStamp: stamp,
+              failures,
+              retryAt: Date.now() + delay,
+              gen,
+            };
+      }
       this.imageCache.set(key, next);
       this.notifyAll();
+      if (isRemote && !next.rel && next.failures <= IMAGE_RETRY_AUTO_MAX && typeof taskCx?.sleep === "function") {
+        const scheduledRetryAt = next.retryAt;
+        const retryDelay = Math.max(0, scheduledRetryAt - Date.now());
+        await taskCx.sleep(retryDelay);
+        const cur = this.imageCache.get(key);
+        if (cur && cur.gen === gen && !cur.rel && cur.retryAt === scheduledRetryAt && !cur.loadingSince) {
+          this.notifyAll();
+        }
+      }
     });
   }
 
@@ -1824,6 +1937,22 @@ class DashboardCoordinator {
   getImageDimensions(relPath) {
     return relPath ? this.imageDims.get(relPath) ?? null : null;
   }
+}
+
+function detectImageExt(bytes, fallback = "png") {
+  if (!bytes || bytes.length < 4) return fallback;
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "png";
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpg";
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return "gif";
+  if (
+    b.length >= 12 &&
+    b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
+    b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50
+  ) {
+    return "webp";
+  }
+  return fallback;
 }
 
 function parseImageDimensions(bytes) {

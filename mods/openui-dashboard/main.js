@@ -144,12 +144,13 @@ function toggleSidebarCollapse() {
 // A rendered image's click: pop it out in a floating window to fit, zoom and pan
 // (render's "image" mode). One window: opening another image replaces it in place.
 const IMAGE_WINDOW = "openui-dashboard-image";
-function openImageLightbox(src, alt) {
+let lbOpenSeq = 0;
+function openImageLightbox(src, alt, gallery = null) {
   openOverlay({
     mod: "openui-dashboard",
     kind: "window",
     key: IMAGE_WINDOW,
-    props: { mode: "image", src, alt },
+    props: { mode: "image", src, alt, gallery, openSeq: `${Date.now()}-${++lbOpenSeq}` },
   });
 }
 
@@ -199,7 +200,9 @@ export default class OpenUIDashboard extends View {
     // View-owned GPUI text editors (both composer and Form inputs) so closing
     // another view never releases an entity this view still renders.
     this.textStates = new Map(); // key -> { state, resetSeq? }
+    this.focusedTextKeys = new Set();
     this.pendingText = new Set();
+    this.pendingFieldSpecs = new Map();
     this.focusHandles = new Map(); // control id -> FocusHandle
     // What the composer writes to, per page: a staged answer's key, or absent for the general note.
     this.composerTarget = new Map();
@@ -208,6 +211,7 @@ export default class OpenUIDashboard extends View {
     this.pendingFocus = new Set();
     this.focusFlushScheduled = false;
     this.seenFocusIds = null;
+    this.focusedModalId = null;
     coordinator.subscribe(cx);
 
     const initialProps = props() ?? {};
@@ -322,32 +326,112 @@ export default class OpenUIDashboard extends View {
   getViewFieldState(pageId, formKey, fieldName, spec) {
     if (!pageId || !formKey || !fieldName || checking()) return null;
     const key = `field::${pageId}::${formKey}::${fieldName}`;
+    const wantKind = spec?.kind === "textarea" ? "textarea" : "input";
+    const wantMasked = wantKind === "input" && spec?.type === "password";
+    const wantStep = wantKind === "input" && spec?.type === "number" ? 1 : null;
+    const wantRows = wantKind === "textarea" ? spec?.rows ?? 3 : null;
     const existing = this.textStates.get(key);
-    if (existing) return existing.state;
+    if (existing) {
+      if (existing.kind !== wantKind) {
+        this.textStates.delete(key);
+        this.focusedTextKeys.delete(key);
+        try {
+          existing.state.release?.();
+        } catch {}
+      } else {
+        existing.onChange = spec?.onChange ?? null;
+        existing.numeric = Boolean(spec?.numeric);
+        if (wantKind === "input") {
+          if (existing.masked !== wantMasked) {
+            existing.state.set_masked?.(wantMasked);
+            existing.masked = wantMasked;
+          }
+          if (existing.step !== wantStep) {
+            existing.state.set_step?.(wantStep);
+            existing.step = wantStep;
+          }
+        } else if (existing.rows !== wantRows) {
+          existing.state.set_rows?.(wantRows);
+          existing.rows = wantRows;
+        }
+        return existing.state;
+      }
+    }
+    this.pendingFieldSpecs.set(key, spec ?? {});
     if (!this.pendingText.has(key) && this.cx) {
       this.pendingText.add(key);
       this.cx.spawn(async (taskCx) => {
         await taskCx.sleep(0);
         this.pendingText.delete(key);
+        const latestSpec = this.pendingFieldSpecs.get(key) ?? spec ?? {};
+        this.pendingFieldSpecs.delete(key);
         if (!this.alive || this.textStates.has(key)) return;
+        const kind = latestSpec.kind === "textarea" ? "textarea" : "input";
+        const masked = kind === "input" && latestSpec.type === "password";
+        const step = kind === "input" && latestSpec.type === "number" ? 1 : null;
+        const rows = kind === "textarea" ? latestSpec.rows ?? 3 : null;
         const page = coordinator.pages.get(pageId);
-        const initial =
-          coordinator.getFormField(page, formKey, fieldName, spec?.value ?? "") ?? "";
+        const rawInitial = coordinator.getFormField(page, formKey, fieldName, latestSpec.value ?? "");
+        const initial = typeof rawInitial === "string" ? rawInitial : String(latestSpec.value ?? "");
         const state =
-          spec?.kind === "textarea"
+          kind === "textarea"
             ? TextareaState.new({
-                placeholder: String(spec.placeholder ?? ""),
-                value: String(initial),
-                rows: spec.rows ?? 3,
+                placeholder: String(latestSpec.placeholder ?? ""),
+                value: initial,
+                rows,
               })
             : InputState.new({
-                placeholder: String(spec?.placeholder ?? ""),
-                value: String(initial),
+                placeholder: String(latestSpec.placeholder ?? ""),
+                value: initial,
               });
+        if (kind === "input") {
+          if (masked) state.set_masked(true);
+          if (step != null) state.set_step(step);
+        }
+        const entry = {
+          state,
+          kind,
+          masked,
+          step,
+          rows,
+          isComposer: false,
+          pageId,
+          formKey,
+          fieldName,
+          onChange: latestSpec.onChange ?? null,
+          numeric: Boolean(latestSpec.numeric),
+        };
         state.on("change", () => {
-          coordinator.setFormField(pageId, formKey, fieldName, state.value());
+          let val = state.value();
+          if (entry.numeric) {
+            let clean = "";
+            let hasDot = false;
+            for (let i = 0; i < val.length; i++) {
+              const ch = val[i];
+              if (ch >= "0" && ch <= "9") clean += ch;
+              else if (ch === "-" && clean.length === 0) clean += ch;
+              else if (ch === "." && !hasDot) {
+                clean += ch;
+                hasDot = true;
+              }
+            }
+            if (clean !== val) {
+              state.set_value(clean);
+              val = clean;
+            }
+          }
+          if (entry.onChange) entry.onChange(val);
+          else this.setViewFormField(pageId, formKey, fieldName, val, { focusComposer: false });
         });
-        this.textStates.set(key, { state, isComposer: false, pageId });
+        state.on("focus", (_e, evCx) => {
+          this.focusedTextKeys.add(key);
+          evCx?.notify();
+        });
+        state.on("blur", (_e, evCx) => {
+          this.focusedTextKeys.delete(key);
+          evCx?.notify();
+        });
+        this.textStates.set(key, entry);
         taskCx.notify();
       });
     }
@@ -390,6 +474,44 @@ export default class OpenUIDashboard extends View {
     }
     for (const id of [...this.pendingFocus]) {
       if (!seenIds.has(id)) this.pendingFocus.delete(id);
+    }
+  }
+
+  // Release native text handles for removed standalone fields or patched forms so
+  // removed fields cannot reappear with stale text and old handles do not leak.
+  prunePageTextStates(page) {
+    if (!page?.pageId) return;
+    const validControls = new Set((page.analysis?.controls ?? []).map((c) => c.key));
+    const standalone = page.analysis?.standaloneTextFields;
+    for (const [key, entry] of [...this.textStates.entries()]) {
+      if (entry.isComposer || entry.isDetails || entry.pageId !== page.pageId) continue;
+      const fk = entry.formKey ?? "";
+      let keep = true;
+      if (fk.startsWith("stmt:")) {
+        keep = Boolean(standalone?.get(fk)?.has(entry.fieldName));
+      } else if (fk.includes("#") && fk.includes("@")) {
+        keep = validControls.has(fk);
+      }
+      if (!keep) {
+        this.textStates.delete(key);
+        this.focusedTextKeys.delete(key);
+        try {
+          entry.state.release?.();
+        } catch {}
+      }
+    }
+  }
+
+  // Single view-owned edit path for both native text fields and renderer
+  // callbacks: stages the field/form and points the composer at its details.
+  // A question's pick also gives the details box the keyboard; a form field or
+  // native text edit keeps keyboard focus where the person is typing.
+  setViewFormField(pageId, formKey, fieldName, value, { focusComposer = true } = {}) {
+    coordinator.setFormField(pageId, formKey, fieldName, value);
+    const cur = coordinator.pages.get(pageId);
+    if (cur?.staged.has(formKey)) {
+      const question = focusComposer && Boolean(cur.analysis.choiceMeta?.has(formKey));
+      this.targetComposer(pageId, formKey, { focus: question });
     }
   }
 
@@ -484,7 +606,7 @@ export default class OpenUIDashboard extends View {
     if (mode === "sidebar") return this.renderSidebar();
     if (mode === "menu") return this.renderContextMenu(p.page, p.overlay);
     if (mode === "image") {
-      return this.renderImageLightbox(p.src, p.alt, p.overlay);
+      return this.renderImageLightbox(p.src, p.alt, p.overlay, p.gallery ?? null, p.openSeq ?? null);
     }
     if (mode === "page") {
       const resolvedPage = coordinator.resolvePageId(p.page);
@@ -497,9 +619,39 @@ export default class OpenUIDashboard extends View {
     return this.renderWindow();
   }
 
-  renderImageLightbox(src, alt, overlayId) {
+  renderImageLightbox(rawSrc, rawAlt, overlayId, gallery = null, openSeq = null) {
     const t = theme();
-    const title = String(alt ?? "").trim() || "Image preview";
+    const galleryItems = Array.isArray(gallery?.images) && gallery.images.length > 0 ? gallery.images : null;
+    const isGallery = Boolean(galleryItems && galleryItems.length > 1);
+    if (isGallery) {
+      const galKey = `${openSeq ?? ""}|${Number(gallery?.index) || 0}|${galleryItems.map((i) => i?.src || "").join("|")}`;
+      if (this.lbGalleryKey !== galKey) {
+        this.lbGalleryKey = galKey;
+        this.lbIndex = Math.max(0, Math.min(galleryItems.length - 1, Number(gallery?.index) || 0));
+        this.lbScale = null;
+        this.lbDrag = null;
+      }
+    } else if (this.lbGalleryKey != null) {
+      this.lbGalleryKey = null;
+      this.lbIndex = 0;
+      this.lbScale = null;
+      this.lbDrag = null;
+    }
+    const activeIdx = isGallery ? Math.max(0, Math.min(galleryItems.length - 1, this.lbIndex ?? 0)) : 0;
+    const activeItem = isGallery ? galleryItems[activeIdx] : null;
+    const src = activeItem ? activeItem.src : rawSrc;
+    const alt = activeItem ? activeItem.alt : rawAlt;
+    const title = isGallery
+      ? `All Photos${alt ? ` — ${String(alt).trim()}` : ""} (${activeIdx + 1}/${galleryItems.length})`
+      : String(alt ?? "").trim() || "Image preview";
+    const selectIdx = (nextIdx, cx) => {
+      if (!isGallery) return;
+      const clamped = (nextIdx + galleryItems.length) % galleryItems.length;
+      this.lbIndex = clamped;
+      this.lbScale = null;
+      this.lbDrag = null;
+      cx.notify();
+    };
     const dims = coordinator.getImageDimensions(src);
     const size = this.lbSize ?? null;
     const fitScale = () => {
@@ -547,9 +699,16 @@ export default class OpenUIDashboard extends View {
       .id("lightbox")
       .track_focus(this.lbFocus)
       .on_key_down((e, cx) => {
-        if (e.key !== "escape") return;
-        cx.stop_propagation();
-        close();
+        if (e.key === "escape") {
+          cx.stop_propagation();
+          close();
+        } else if (isGallery && e.key === "left") {
+          cx.stop_propagation();
+          selectIdx(activeIdx - 1, cx);
+        } else if (isGallery && e.key === "right") {
+          cx.stop_propagation();
+          selectIdx(activeIdx + 1, cx);
+        }
       })
       .bg(t.surface)
       .border_1()
@@ -675,6 +834,97 @@ export default class OpenUIDashboard extends View {
                     .h(dims.h * scale)
                 : div().size_full().p(16).flex().items_center().justify_center().child(image(src).size_full())
           )
+      )
+      .when(isGallery, (el) =>
+        el.child(
+          div()
+            .h(96)
+            .flex_none()
+            .px(12)
+            .py(10)
+            .bg(t.chrome)
+            .border_t_1()
+            .border_color(t.border)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(8)
+            .child(
+              div()
+                .id("lb-prev")
+                .w(28)
+                .h(28)
+                .flex_none()
+                .rounded(RADIUS.sm)
+                .bg(t.raised)
+                .border_1()
+                .border_color(t.border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(TYPE.md)
+                .text_color(t.foreground)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => selectIdx(activeIdx - 1, cx))
+                .child("‹")
+            )
+            .child(
+              div()
+                .id("lb-thumbs")
+                .flex_1()
+                .min_w(0)
+                .h_full()
+                .overflow_x_scroll()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(8)
+                .children(
+                  galleryItems.map((item, idx) => {
+                    const isActive = idx === activeIdx;
+                    return div()
+                      .id(`lb-thumb-${idx}`)
+                      .w(104)
+                      .h(72)
+                      .flex_none()
+                      .rounded(RADIUS.sm)
+                      .overflow_hidden()
+                      .bg(t.canvas || t.background)
+                      [isActive ? "border_2" : "border_1"]()
+                      .border_color(isActive ? t.accent : t.border)
+                      .opacity(isActive ? 1 : 0.65)
+                      .hover((s) => s.opacity(1))
+                      .cursor_pointer()
+                      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                      .on_click((_e, cx) => selectIdx(idx, cx))
+                      .child(item?.src ? image(item.src).size_full() : div().size_full());
+                  })
+                )
+            )
+            .child(
+              div()
+                .id("lb-next")
+                .w(28)
+                .h(28)
+                .flex_none()
+                .rounded(RADIUS.sm)
+                .bg(t.raised)
+                .border_1()
+                .border_color(t.border)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(TYPE.md)
+                .text_color(t.foreground)
+                .cursor_pointer()
+                .hover((s) => s.bg(t.hover))
+                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+                .on_click((_e, cx) => selectIdx(activeIdx + 1, cx))
+                .child("›")
+            )
+        )
       );
     return this.frame ? windowFrame(view, this, this.frameMin) : view;
   }
@@ -1370,6 +1620,7 @@ export default class OpenUIDashboard extends View {
       .flex()
       .flex_col()
       .flex_1()
+      .min_w(0)
       .overflow_y_scroll()
       .p(16)
       .gap(12);
@@ -1403,6 +1654,7 @@ export default class OpenUIDashboard extends View {
 
     // Rendered OpenUI page via decoupled openui-herdr-js
     const seenFocusIds = new Set();
+    const pageOverlays = [];
     this.seenFocusIds = seenFocusIds;
     let renderedPage;
     try {
@@ -1431,23 +1683,17 @@ export default class OpenUIDashboard extends View {
         },
         getTextState: (formKey, fieldName, spec) =>
           this.getViewFieldState(page.pageId, formKey, fieldName, spec),
+        isTextFocused: (formKey, fieldName) =>
+          this.focusedTextKeys.has(`field::${page.pageId}::${formKey}::${fieldName}`),
         getFocusHandle: (id) => this.getViewFocusHandle(id),
+        pushOverlay: (el, focusId) => pageOverlays.push({ el, focusId }),
         callbacks: {
           getUiState: (key, fallback) => coordinator.getUiState(page, key, fallback),
           setUiState: (key, value) => coordinator.setUiState(page.pageId, key, value),
           getFormField: (formKey, fieldName, fallback) =>
             coordinator.getFormField(page, formKey, fieldName, fallback),
           setFormField: (formKey, fieldName, value) => {
-            coordinator.setFormField(page.pageId, formKey, fieldName, value);
-            // An edit stages its question or form: show its details in the
-            // composer. A question's pick also gives the details box the
-            // keyboard (arrow keys hand focus back to the next radio); a form
-            // field keeps it, since the person is still typing there.
-            const cur = coordinator.pages.get(page.pageId);
-            if (cur?.staged.has(formKey)) {
-              const question = Boolean(cur.analysis.choiceMeta?.has(formKey));
-              this.targetComposer(page.pageId, formKey, { focus: question });
-            }
+            this.setViewFormField(page.pageId, formKey, fieldName, value);
           },
           onFormSubmit: (formKey, label, message) => {
             coordinator.stageForm(page.pageId, formKey, label, message);
@@ -1464,6 +1710,7 @@ export default class OpenUIDashboard extends View {
     } finally {
       this.seenFocusIds = null;
       this.pruneFocusHandles(seenFocusIds);
+      this.prunePageTextStates(page);
     }
     content.child(renderedPage);
 
@@ -1762,6 +2009,24 @@ export default class OpenUIDashboard extends View {
     composerDock.child(composerCard);
     root.child(composerDock);
 
+    if (pageOverlays.length > 0) {
+      for (const ov of pageOverlays) {
+        root.child(ov.el);
+      }
+      const topFocusId = pageOverlays[pageOverlays.length - 1].focusId;
+      if (topFocusId && this.focusedModalId !== topFocusId && this.cx && !checking()) {
+        this.focusedModalId = topFocusId;
+        this.cx.spawn(async (taskCx) => {
+          await taskCx.sleep(20);
+          if (!this.alive || this.focusedModalId !== topFocusId) return;
+          this.focusHandles.get(topFocusId)?.focus();
+          taskCx.notify();
+        });
+      }
+    } else if (this.focusedModalId) {
+      this.focusedModalId = null;
+    }
+
     return root;
   }
 
@@ -1900,7 +2165,9 @@ export default class OpenUIDashboard extends View {
           .child(
             div()
               .flex_1()
+              .min_w(0)
               .h_full()
+              .overflow_hidden()
               .child(this.renderPageView(this.selectedPageId, { inWindow: true, overlay: p.overlay ?? null }))
           )
       );

@@ -35,6 +35,12 @@ A Herdr mod that renders live, agent-designed OpenUI Lang dashboards inside Herd
 - Child terminals spawned without a pane (such as sub-agents) are omitted from `agents()`; derive live agents and spaces from `terminals()` by walking each terminal's `parent` ID until reaching a terminal with a `space`, and prefer `agents()` seen-aware status when available. Remote `<machine>/<tid>` addresses are synced over `herdr.exec(..., { on: machine })`.
 - `lang-core`'s `runtime.render()` returns `{ tree, view }` (read `out.tree.root`, not `out.root`), and dangling references appear in `meta.unresolved`, not `meta.errors`.
 - Cleanup of pages for deleted spaces must wait until `machines()` reports the local machine's layout `"ready"`, so a transient layout reload never deletes live pages.
+- GPUI elements are single-use: add every child before an element joins its parent. A child added afterwards breaks the view. This is why a chart's tooltip goes into the plot column before the column joins the chart.
+- `overflow_y_scrollbar` wraps its content, so a `max_h` never limits the part that scrolls. Give a scroll area an exact height, as the answers dock does (`DOCK_ROWS` in `main.js`).
+- A flex child's min-content width propagates up through every ancestor that lacks `min_w(0)`. A Carousel strip of fixed-width slides once pushed the page header and the composer's Send button off screen. Page content and the floating window's right pane set `min_w(0)`; a new container that holds page content needs it too.
+- `TextView.html`, which `selectablePlain` uses to make text selectable, ignores its parent's font weight and `<strong>`. Bold text is drawn as plain GPUI text instead, so it can't be selected.
+- A checked `Radio` fires no `on_change` when clicked again. `render-forms.js` adds an `on_mouse_up` so that clicking an already-checked option still stages the answer.
+- GPUI in herdr has no HTTP client, so `image()` can't load `http(s)` URLs. The coordinator downloads them with `curl` first ([mods/openui-dashboard/.context/images-and-drafts.md](mods/openui-dashboard/.context/images-and-drafts.md)).
 
 ## Done when
 
