@@ -4,6 +4,28 @@ import { chartPalette, selectablePlain } from "./render-shared.js";
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 
+// Immutable GPUI `Path` geometry cached per AST node so hover/tooltip
+// re-renders reuse built paths instead of rebuilding PathBuilders every frame.
+const chartPathCache = new WeakMap();
+
+function getCachedPaths(node, sig, buildFn) {
+  let bySig = chartPathCache.get(node);
+  if (bySig?.has(sig)) return bySig.get(sig);
+  const built = buildFn();
+  if (!bySig) {
+    bySig = new Map();
+    chartPathCache.set(node, bySig);
+  } else if (bySig.size >= 4) {
+    bySig.clear();
+  }
+  bySig.set(sig, built);
+  return built;
+}
+
+function hiddenSignature(hiddenSet) {
+  return hiddenSet.size === 0 ? "" : Array.from(hiddenSet).sort((a, b) => a - b).join(",");
+}
+
 function canPaintPath() {
   return typeof window !== "undefined" && typeof window.paint_path === "function";
 }
@@ -685,46 +707,57 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
       const graphic = div().relative().w(svgW).h(svgH).flex_none();
 
       if (canPaintPath() && total > 0) {
-        let curAngle = startAngleBase;
-        for (const entry of visibleEntries) {
-          const share = entry.value / total;
-          const rawSweep = share * totalSweep;
-          const a0 = curAngle + padAngle / 2;
-          const a1 = curAngle + Math.max(0.01, rawSweep - padAngle / 2);
-          curAngle += rawSweep;
+        const pieSig = `pie:${compact ? 1 : 0}:${isDonut ? 1 : 0}:${isSemi ? 1 : 0}:${hiddenSignature(hiddenSet)}`;
+        const sectors = getCachedPaths(node, pieSig, () => {
+          const out = [];
+          let curAngle = startAngleBase;
+          for (const entry of visibleEntries) {
+            const share = entry.value / total;
+            const rawSweep = share * totalSweep;
+            const a0 = curAngle + padAngle / 2;
+            const a1 = curAngle + Math.max(0.01, rawSweep - padAngle / 2);
+            curAngle += rawSweep;
+            out.push({
+              origIdx: entry.origIdx,
+              a0,
+              a1,
+              trackPath: isDonut ? buildArcSectorPath(cx, cy, holeR, bandInnerR - 1, a0, a1, false) : null,
+              bandPath: isDonut ? buildArcSectorPath(cx, cy, bandInnerR, outerR, a0, a1, false) : null,
+              wedgePath: !isDonut ? buildArcSectorPath(cx, cy, 0, outerR, a0, a1, false) : null,
+            });
+          }
+          return out;
+        });
 
-          const isDimmed = hoveredIdx >= 0 && hoveredIdx !== entry.origIdx;
+        for (const sec of sectors) {
+          const color = palette[sec.origIdx % palette.length];
+          const isDimmed = hoveredIdx >= 0 && hoveredIdx !== sec.origIdx;
           if (isDonut) {
-            const trackPath = buildArcSectorPath(cx, cy, holeR, bandInnerR - 1, a0, a1, false);
-            if (trackPath) {
+            if (sec.trackPath) {
               graphic.child(
-                paintPathEl(trackPath, Background.solid(t.raised).opacity(isDimmed ? 0.35 : 0.92))
+                paintPathEl(sec.trackPath, Background.solid(t.raised).opacity(isDimmed ? 0.35 : 0.92))
               );
             }
-            const bandPath = buildArcSectorPath(cx, cy, bandInnerR, outerR, a0, a1, false);
-            if (bandPath) {
+            if (sec.bandPath) {
               graphic.child(
-                paintPathEl(bandPath, Background.solid(entry.color).opacity(isDimmed ? 0.3 : 1))
+                paintPathEl(sec.bandPath, Background.solid(color).opacity(isDimmed ? 0.3 : 1))
               );
             }
-          } else {
-            const wedgePath = buildArcSectorPath(cx, cy, 0, outerR, a0, a1, false);
-            if (wedgePath) {
-              graphic.child(
-                paintPathEl(wedgePath, Background.solid(entry.color).opacity(isDimmed ? 0.3 : 1))
-              );
-            }
+          } else if (sec.wedgePath) {
+            graphic.child(
+              paintPathEl(sec.wedgePath, Background.solid(color).opacity(isDimmed ? 0.3 : 1))
+            );
           }
 
           if (interactive && !compact) {
-            const midA = (a0 + a1) / 2;
+            const midA = (sec.a0 + sec.a1) / 2;
             const hitR = isDonut ? (holeR + outerR) / 2 : outerR * 0.62;
-            const hitSize = Math.max(18, Math.min(34, Math.round(outerR * Math.sin(Math.min(Math.PI / 2, (a1 - a0) / 2)))));
+            const hitSize = Math.max(18, Math.min(34, Math.round(outerR * Math.sin(Math.min(Math.PI / 2, (sec.a1 - sec.a0) / 2)))));
             const hx = Math.round(cx + hitR * Math.cos(midA) - hitSize / 2);
             const hy = Math.round(cy + hitR * Math.sin(midA) - hitSize / 2);
             graphic.child(
               div()
-                .id(`${keyId}-phit-${entry.origIdx}`)
+                .id(`${keyId}-phit-${sec.origIdx}`)
                 .absolute()
                 .left(hx)
                 .top(hy)
@@ -732,7 +765,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
                 .h(hitSize)
                 .rounded(RADIUS.full)
                 .cursor_pointer()
-                .on_hover(makeHoverSetter(hoverKey, entry.origIdx, getUiState, setUiState))
+                .on_hover(makeHoverSetter(hoverKey, sec.origIdx, getUiState, setUiState))
             );
           }
         }
@@ -817,29 +850,32 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
       const graphic = div().relative().w(size).h(size).flex_none();
 
       if (canPaintPath() && visibleEntries.length > 0) {
-        visibleEntries.forEach((entry, idx) => {
-          const ringIdx = n - 1 - idx;
-          const innerR = minR + ringIdx * bandStep + barGap / 2;
-          const outerR = minR + (ringIdx + 1) * bandStep - barGap / 2;
-          const isDimmed = hoveredIdx >= 0 && hoveredIdx !== entry.origIdx;
-
-          // Subtle background track ring
-          const bgRing = buildArcSectorPath(cx, cy, innerR, outerR, -Math.PI / 2, Math.PI * 1.5 - 0.001, false);
-          if (bgRing) {
-            graphic.child(paintPathEl(bgRing, Background.solid(t.raised).opacity(0.4)));
+        const radSig = `rad:${compact ? 1 : 0}:${hiddenSignature(hiddenSet)}`;
+        const rings = getCachedPaths(node, radSig, () =>
+          visibleEntries.map((entry, idx) => {
+            const ringIdx = n - 1 - idx;
+            const innerR = minR + ringIdx * bandStep + barGap / 2;
+            const outerR = minR + (ringIdx + 1) * bandStep - barGap / 2;
+            const bgRing = buildArcSectorPath(cx, cy, innerR, outerR, -Math.PI / 2, Math.PI * 1.5 - 0.001, false);
+            const maxSweep = n > 1 ? Math.PI * 2 * 0.88 : Math.PI * 2;
+            const sweep = (entry.value / maxVal) * maxSweep;
+            const arcPath =
+              sweep > 0.01
+                ? buildArcSectorPath(cx, cy, innerR, outerR, -Math.PI / 2, -Math.PI / 2 + sweep, true)
+                : null;
+            return { origIdx: entry.origIdx, bgRing, arcPath };
+          })
+        );
+        for (const ring of rings) {
+          const color = palette[ring.origIdx % palette.length];
+          const isDimmed = hoveredIdx >= 0 && hoveredIdx !== ring.origIdx;
+          if (ring.bgRing) {
+            graphic.child(paintPathEl(ring.bgRing, Background.solid(t.raised).opacity(0.4)));
           }
-
-          const maxSweep = n > 1 ? Math.PI * 2 * 0.88 : Math.PI * 2;
-          const sweep = (entry.value / maxVal) * maxSweep;
-          if (sweep > 0.01) {
-            const arcPath = buildArcSectorPath(cx, cy, innerR, outerR, -Math.PI / 2, -Math.PI / 2 + sweep, true);
-            if (arcPath) {
-              graphic.child(
-                paintPathEl(arcPath, Background.solid(entry.color).opacity(isDimmed ? 0.3 : 1))
-              );
-            }
+          if (ring.arcPath) {
+            graphic.child(paintPathEl(ring.arcPath, Background.solid(color).opacity(isDimmed ? 0.3 : 1)));
           }
-        });
+        }
       } else {
         graphic.child(div().w_full().h_full().rounded(RADIUS.full).bg(t.raised));
       }
@@ -1490,37 +1526,50 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         .border_color(t.border);
 
       if (canPaintPath()) {
-        plotArea.child(buildDashedHGrid(gridYPcts, t.border));
-
-        if (nPts > 0) {
-          visibleSeries.forEach((s, si) => {
-            const topVals = isArea ? stackedUpper[si] : s.values;
-            const botVals = isArea ? stackedLower[si] : null;
-            const topPts = [];
-            const botPts = [];
-            for (let i = 0; i < nPts; i++) {
-              const x = toXPct(i);
-              topPts.push({ x, y: toYPct(topVals[i] ?? 0) });
-              if (botVals) botPts.push({ x, y: toYPct(botVals[i] ?? 0) });
-            }
-
-            if (isArea && topPts.length >= 2) {
-              const fillBuilder = PathBuilder.fill();
-              fillBuilder.move_to(pctStr(topPts[0].x), pctStr(topPts[0].y));
-              appendSeriesCurve(fillBuilder, topPts, variant, false);
-              fillBuilder.line_to(pctStr(botPts[botPts.length - 1].x), pctStr(botPts[botPts.length - 1].y));
-              appendSeriesCurve(fillBuilder, botPts, variant, true);
-              fillBuilder.close();
-              plotArea.child(paintPathEl(fillBuilder.build(), hexGradientFill(s.color, "88", "08")));
-            }
-
-            if (topPts.length >= 2) {
+        const lineSig = `la:${isArea ? 1 : 0}:${compact ? 1 : 0}:${variant}:${hiddenSignature(hiddenSet)}`;
+        const cached = getCachedPaths(node, lineSig, () => {
+          const gridBuilder = PathBuilder.stroke(1).dash_array([3, 3]);
+          for (const yp of gridYPcts) {
+            gridBuilder.move_to("0%", pctStr(yp)).line_to("100%", pctStr(yp));
+          }
+          const seriesPaths = [];
+          if (nPts >= 2) {
+            visibleSeries.forEach((s, si) => {
+              const topVals = isArea ? stackedUpper[si] : s.values;
+              const botVals = isArea ? stackedLower[si] : null;
+              const topPts = [];
+              const botPts = [];
+              for (let i = 0; i < nPts; i++) {
+                const x = toXPct(i);
+                topPts.push({ x, y: toYPct(topVals[i] ?? 0) });
+                if (botVals) botPts.push({ x, y: toYPct(botVals[i] ?? 0) });
+              }
+              let fillPath = null;
+              if (isArea) {
+                const fillBuilder = PathBuilder.fill();
+                fillBuilder.move_to(pctStr(topPts[0].x), pctStr(topPts[0].y));
+                appendSeriesCurve(fillBuilder, topPts, variant, false);
+                fillBuilder.line_to(pctStr(botPts[botPts.length - 1].x), pctStr(botPts[botPts.length - 1].y));
+                appendSeriesCurve(fillBuilder, botPts, variant, true);
+                fillBuilder.close();
+                fillPath = fillBuilder.build();
+              }
               const strokeBuilder = PathBuilder.stroke(2);
               strokeBuilder.move_to(pctStr(topPts[0].x), pctStr(topPts[0].y));
               appendSeriesCurve(strokeBuilder, topPts, variant, false);
-              plotArea.child(paintPathEl(strokeBuilder.build(), s.color));
-            }
-          });
+              seriesPaths.push({ origIdx: s.origIdx, fillPath, strokePath: strokeBuilder.build() });
+            });
+          }
+          return { gridPath: gridBuilder.build(), seriesPaths };
+        });
+
+        plotArea.child(paintPathEl(cached.gridPath, Background.solid(t.border).opacity(0.45)));
+        for (const sp of cached.seriesPaths) {
+          const color = palette[sp.origIdx % palette.length];
+          if (sp.fillPath) {
+            plotArea.child(paintPathEl(sp.fillPath, hexGradientFill(color, "88", "08")));
+          }
+          plotArea.child(paintPathEl(sp.strokePath, color));
         }
 
         // Hover crosshair vertical dashed line
@@ -1711,39 +1760,49 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
       const graphic = div().relative().w(size).h(size).flex_none();
 
       if (canPaintPath() && nAxes >= 3) {
-        // 5 concentric grid polygons + radial spokes
-        const gridLevels = 5;
-        for (let lv = 1; lv <= gridLevels; lv++) {
-          const r = (lv / gridLevels) * maxR;
-          const pts = [];
+        const radarSig = `radar:${compact ? 1 : 0}:${hiddenSignature(hiddenSet)}`;
+        const cached = getCachedPaths(node, radarSig, () => {
+          const gridRings = [];
+          const gridLevels = 5;
+          for (let lv = 1; lv <= gridLevels; lv++) {
+            const r = (lv / gridLevels) * maxR;
+            const pts = [];
+            for (let i = 0; i < nAxes; i++) {
+              const a = axisAngle(i);
+              pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+            }
+            gridRings.push(PathBuilder.stroke(1).add_polygon(pts, true).build());
+          }
+          const spokes = PathBuilder.stroke(1);
           for (let i = 0; i < nAxes; i++) {
             const a = axisAngle(i);
-            pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+            spokes.move_to(cx, cy).line_to(cx + maxR * Math.cos(a), cy + maxR * Math.sin(a));
           }
-          const ringPath = PathBuilder.stroke(1).add_polygon(pts, true).build();
+          const seriesPolys = visibleSeries.map((s) => {
+            const pts = [];
+            for (let i = 0; i < nAxes; i++) {
+              const v = s.values[i] ?? 0;
+              const r = (v / maxVal) * maxR;
+              const a = axisAngle(i);
+              pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+            }
+            return {
+              origIdx: s.origIdx,
+              fillPath: PathBuilder.fill().add_polygon(pts, true).build(),
+              strokePath: PathBuilder.stroke(2).add_polygon(pts, true).build(),
+            };
+          });
+          return { gridRings, spokesPath: spokes.build(), seriesPolys };
+        });
+
+        for (const ringPath of cached.gridRings) {
           graphic.child(paintPathEl(ringPath, Background.solid(t.border).opacity(0.45)));
         }
-
-        const spokes = PathBuilder.stroke(1);
-        for (let i = 0; i < nAxes; i++) {
-          const a = axisAngle(i);
-          spokes.move_to(cx, cy).line_to(cx + maxR * Math.cos(a), cy + maxR * Math.sin(a));
-        }
-        graphic.child(paintPathEl(spokes.build(), Background.solid(t.border).opacity(0.4)));
-
-        // Data series polygons
-        for (const s of visibleSeries) {
-          const pts = [];
-          for (let i = 0; i < nAxes; i++) {
-            const v = s.values[i] ?? 0;
-            const r = (v / maxVal) * maxR;
-            const a = axisAngle(i);
-            pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
-          }
-          const fillPath = PathBuilder.fill().add_polygon(pts, true).build();
-          graphic.child(paintPathEl(fillPath, Background.solid(s.color).opacity(0.07)));
-          const strokePath = PathBuilder.stroke(2).add_polygon(pts, true).build();
-          graphic.child(paintPathEl(strokePath, s.color));
+        graphic.child(paintPathEl(cached.spokesPath, Background.solid(t.border).opacity(0.4)));
+        for (const poly of cached.seriesPolys) {
+          const color = palette[poly.origIdx % palette.length];
+          graphic.child(paintPathEl(poly.fillPath, Background.solid(color).opacity(0.07)));
+          graphic.child(paintPathEl(poly.strokePath, color));
         }
       }
 
