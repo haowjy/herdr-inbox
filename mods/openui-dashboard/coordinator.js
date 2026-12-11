@@ -1774,6 +1774,22 @@ class DashboardCoordinator {
     run("pane.focus", { pane: pane.pane });
   }
 
+  getPagePaneActions(paneId, page) {
+    if (!paneId || !page || this.pagePanes.get(paneId) !== page.pageId) {
+      return { canAttach: false, canMoveToTab: false };
+    }
+    const allPanes = panes() ?? [];
+    const own = allPanes.find((p) => p.pane === paneId && p.mod === "openui-dashboard");
+    if (!own) return { canAttach: false, canMoveToTab: false };
+    const sharesTab = allPanes.some((p) => p.tab === own.tab && p.pane !== paneId);
+    const agent =
+      !page.ended && page.ownPane ? allPanes.find((p) => p.pane === page.ownPane) : null;
+    return {
+      canAttach: Boolean(agent && own.tab !== agent.tab),
+      canMoveToTab: sharesTab,
+    };
+  }
+
   // Don't match by title or location: another dashboard may share the tab.
   attachBesideAgent(pageId, sourcePaneId) {
     const page = this.pages.get(pageId);
@@ -1888,7 +1904,7 @@ class DashboardCoordinator {
       pane: page.ownPane,
       direction: "right",
       mod: "openui-dashboard",
-      props: { mode: "page", page: dirName, split: true },
+      props: { mode: "page", page: dirName },
     });
   }
 

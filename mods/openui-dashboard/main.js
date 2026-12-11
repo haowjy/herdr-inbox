@@ -623,11 +623,7 @@ export default class OpenUIDashboard extends View {
       if (!p.overlay && !checking() && resolvedPage && !this.ownPaneId) {
         this.ownPaneId = coordinator.adoptPagePane(this, resolvedPage);
       }
-      return this.renderPageView(resolvedPage, {
-        split: Boolean(p.split),
-        overlay: p.overlay ?? null,
-        inWindow: false,
-      });
+      return this.renderPageView(resolvedPage, { inWindow: false });
     }
     return this.renderWindow();
   }
@@ -1379,12 +1375,10 @@ export default class OpenUIDashboard extends View {
     return card;
   }
 
-  renderPageView(pageId, viewOpts = {}) {
+  renderPageView(pageId, { inWindow = false } = {}) {
     this.shownPage = pageId ?? null;
     const t = theme();
     const page = pageId ? coordinator.pages.get(pageId) : null;
-    const isSplit = Boolean(viewOpts.split);
-    const inWindow = Boolean(viewOpts.inWindow);
 
     if (!page) {
       const promptPath = `${appHome()}/mods/openui-dashboard/openui/PROMPT.md`;
@@ -1449,6 +1443,10 @@ export default class OpenUIDashboard extends View {
     const idleMs = coordinator.getIdleMs(page);
     const longIdle = coordinator.isLongIdle(page);
     const stagedCount = page.staged?.size ?? 0;
+
+    const { canAttach, canMoveToTab } = inWindow
+      ? { canAttach: false, canMoveToTab: false }
+      : coordinator.getPagePaneActions(this.ownPaneId, page);
 
     // Slim native-style header bar (~28px, matching herdr's pane header)
     const parentId = parentPageId(page.pageId);
@@ -1598,7 +1596,7 @@ export default class OpenUIDashboard extends View {
                   : statusLabel(page)
               )
           )
-          .when(!inWindow && this.ownPaneId && !isSplit && !page.ended && Boolean(page.ownPane), (el) =>
+          .when(canAttach, (el) =>
             el.child(
               iconBtn(
                 `attach-agent-${page.pageId}`,
@@ -1609,7 +1607,7 @@ export default class OpenUIDashboard extends View {
               )
             )
           )
-          .when(!inWindow && this.ownPaneId && isSplit, (el) =>
+          .when(canMoveToTab, (el) =>
             el.child(
               iconBtn(
                 `move-tab-${page.pageId}`,
@@ -2238,7 +2236,7 @@ export default class OpenUIDashboard extends View {
               .min_w(0)
               .h_full()
               .overflow_hidden()
-              .child(this.renderPageView(this.selectedPageId, { inWindow: true, overlay: p.overlay ?? null }))
+              .child(this.renderPageView(this.selectedPageId, { inWindow: true }))
           )
       );
     return this.frame ? windowFrame(view, this, this.frameMin) : view;
