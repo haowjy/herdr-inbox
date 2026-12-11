@@ -501,6 +501,8 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
       const items = Array.isArray(p.items) ? p.items : [];
       const isSmall = p.size === "small" || compact;
       const isImage = p.variant === "image";
+      const listHasSub = items.some((it) => Boolean(it?.props?.subtitle));
+      const boxPx = listHasSub ? (isSmall ? 34 : 40) : (isSmall ? 20 : 24);
       return div()
         .w_full()
         .min_w(0)
@@ -513,20 +515,19 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
             const hasSub = Boolean(ip.subtitle);
             const hasAct = Boolean(ip.actionLabel);
             const clickableRow = Boolean(interactive && ip.action);
-            const boxPx = hasSub ? (isSmall ? 34 : 40) : (isSmall ? 20 : 24);
             const leading =
               isImage && ip.image?.src
                 ? renderSafeImage(
                     ip.image.src,
                     ip.image.alt,
-                    { width: boxPx, height: boxPx, radius: RADIUS.md, border: false, canvasBg },
+                    { width: boxPx, height: boxPx, radius: RADIUS.lg, border: false, canvasBg },
                     t
                   )
                 : div()
                     .w(boxPx)
                     .h(boxPx)
                     .flex_none()
-                    .rounded(hasSub ? RADIUS.md : RADIUS.sm)
+                    .rounded(listHasSub ? RADIUS.lg : RADIUS.md)
                     .bg(t.raised)
                     .flex()
                     .items_center()

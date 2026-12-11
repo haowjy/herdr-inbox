@@ -66,23 +66,62 @@ function attachCardBlockAction(cardEl, blockAction, itemLabel, keyId, ctx, block
     });
 }
 
-function renderCardGrid(cards, p, compact) {
+function getRowConfiguration(n, maxPerRow) {
+  if (n <= 0) return [];
+  if (n === 1) return [1];
+  if (maxPerRow === 2) {
+    const fullRows = Math.floor(n / 2);
+    const remainder = n % 2;
+    const result = Array(fullRows).fill(2);
+    if (remainder) result.push(1);
+    return result;
+  }
+  if (n % 3 === 0) return Array(n / 3).fill(3);
+  if (n % 3 === 2) {
+    const threes = Math.floor(n / 3);
+    const result = Array(threes).fill(3);
+    result.splice(Math.ceil(result.length / 2), 0, 2);
+    return result;
+  }
+  const threes = Math.floor((n - 4) / 3);
+  const result = Array(threes).fill(3);
+  return [...result, 2, 2];
+}
+
+function renderCardGrid(cards, p, compact, maxPerRow = 2) {
   const gap = compact ? 6 : resolveGap(p.gap, 10);
+  const rows = getRowConfiguration(cards.length, compact ? 2 : maxPerRow);
+  const rowEls = [];
+  let offset = 0;
+  for (const count of rows) {
+    const slice = cards.slice(offset, offset + count);
+    offset += count;
+    rowEls.push(
+      div()
+        .w_full()
+        .min_w(0)
+        .flex()
+        .flex_row()
+        .items_stretch()
+        .gap(gap)
+        .children(slice)
+    );
+  }
   return div()
     .w_full()
     .min_w(0)
     .flex()
-    .flex_row()
-    .flex_wrap()
+    .flex_col()
     .gap(gap)
-    .children(cards);
+    .children(rowEls);
 }
 
-function renderCardContainer(cards, p, keyId, node, ctx, visibleCount = 2) {
+function renderCardContainer(cards, p, keyId, node, ctx, maxPerRow = 2) {
   const { t, interactive, compact, getUiState, setUiState } = ctx;
-  if (p.layout !== "carousel" || compact || cards.length <= visibleCount) {
-    return renderCardGrid(cards, p, compact);
+  if (p.layout !== "carousel" || compact || cards.length <= maxPerRow) {
+    return renderCardGrid(cards, p, compact, maxPerRow);
   }
+  const visibleCount = maxPerRow;
   const gap = resolveGap(p.gap, 10);
   const stateKey = `cardcar:${node.statementId || keyId}`;
   const maxStart = Math.max(0, cards.length - visibleCount);
@@ -233,11 +272,11 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
     case "ImageText": {
       const sel = interactive && !compact;
       const vertical = p.layout === "vertical";
-      const imgPx = Number(p.imageSize) || (compact ? 28 : 36);
+      const imgPx = Number(p.imageSize) || (compact ? 28 : 40);
       const thumb = renderSafeImage(
         p.src,
         p.alt || p.title,
-        { width: imgPx, height: imgPx, radius: RADIUS.md, canvasBg },
+        { width: imgPx, height: imgPx, radius: RADIUS.lg, canvasBg },
         t
       );
       const textCol = div()
@@ -277,7 +316,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
       const banner = renderSafeImage(
         p.src,
         p.alt || p.title,
-        { height: compact ? 64 : 156, radius: RADIUS.md, border: false, canvasBg },
+        { height: compact ? 64 : 180, radius: RADIUS.lg, border: false, canvasBg },
         t
       );
       return div()
@@ -412,7 +451,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
         const label = String(ip.lhs?.props?.title ?? ip.id ?? `Item ${idx + 1}`);
         const card = div()
           .id(`${keyId}-sb-${idx}`)
-          .min_w(compact ? 140 : 200)
+          .min_w(0)
           .flex_1()
           .flex()
           .flex_row()
@@ -420,19 +459,16 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
           .justify_between()
           .gap(10)
           .p(compact ? 8 : 10)
-          .rounded(RADIUS.lg)
+          .rounded(compact ? RADIUS.lg : 14)
           .bg(clickable ? t.surface : canvasBg)
           .border_1()
           .border_color(t.border)
           .when(clickable, (el) => el.shadow_sm())
           .when(Boolean(lhs), (el) => el.child(div().flex_1().min_w(0).child(lhs)))
-          .when(Boolean(rhs), (el) => el.child(div().flex_none().text_right().child(rhs)))
-          .when(clickable, (el) =>
-            el.child(div().flex_none().text_size(TYPE.sm).text_color(t.muted).child("›"))
-          );
+          .when(Boolean(rhs), (el) => el.child(div().flex_none().text_right().child(rhs)));
         return attachCardBlockAction(card, p.action, label, `${keyId}-sb-${idx}`, ctx, node);
       });
-      return renderCardGrid(cards, p, compact);
+      return renderCardGrid(cards, p, compact, 2);
     }
 
     case "OverviewCardItem": {
@@ -543,7 +579,7 @@ export function renderCardNode(node, keyId, activeFormKey, ctx) {
         const card = renderSingleVisualCard(ip, `${keyId}-vcb-${idx}`, activeFormKey, ctx, clickable);
         return attachCardBlockAction(card, p.action, label, `${keyId}-vcb-${idx}`, ctx, node);
       });
-      return renderCardContainer(cards, p, keyId, node, ctx, 2);
+      return renderCardContainer(cards, p, keyId, node, ctx, 3);
     }
 
     default:
@@ -610,13 +646,13 @@ function renderSingleContextCard(ip, cardId, activeFormKey, ctx, clickable = fal
   return div()
     .id(cardId)
     .relative()
-    .min_w(compact ? 150 : 196)
+    .min_w(0)
     .when(hasBgImage, (el) => el.min_h(compact ? 90 : 140))
     .flex_1()
     .flex()
     .flex_col()
-    .justify_between()
-    .gap(compact ? 6 : 14)
+    [hasBgImage ? "justify_between" : "justify_start"]()
+    .gap(compact ? 6 : 18)
     .p(compact ? 8 : 12)
     .rounded(RADIUS.lg)
     .bg(bg)
@@ -723,12 +759,12 @@ function renderSingleVisualCard(ip, cardId, activeFormKey, ctx, clickable = fals
       : renderNode(ip.tag, activeFormKey)
     : null;
   const bodyEl = ip.body ? renderNode(ip.body, activeFormKey) : null;
-  const cardH = compact ? 110 : 240;
+  const cardH = compact ? 110 : 280;
 
   return div()
     .id(cardId)
     .relative()
-    .min_w(compact ? 150 : 200)
+    .min_w(0)
     .h(cardH)
     .flex_1()
     .flex()
