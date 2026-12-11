@@ -1041,6 +1041,9 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         if (el) box.child(el);
       }
 
+      // A form holding only questions isn't an answer of its own (each
+      // question stages itself), so its buttons have nothing to send.
+      const questionsOnly = Boolean(page.analysis?.controls) && !page.analysis.nodeToControlKey?.has(node);
       if (p.buttons) {
         const btnEl = renderFormButtons(p.buttons, `${keyId}-btns`, {
           focusable,
@@ -1051,7 +1054,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           ctrlKey,
           sent,
           staged,
-          controlsDisabled,
+          controlsDisabled: controlsDisabled || questionsOnly,
           interactive,
           compact,
         });
@@ -1876,9 +1879,13 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
     case "RadioGroup": {
       const fieldName = String(p.name ?? keyId);
       const items = Array.isArray(p.items) ? p.items : [];
-      const formKey = activeFormKey || keyId;
+      // On a live page each RadioGroup is a question of its own: it shows only
+      // the pick staged in the composer, never the agent's default, so what
+      // looks chosen is what will be sent.
+      const questionKey = page?.analysis?.nodeToControlKey?.get(node) ?? null;
+      const formKey = questionKey || activeFormKey || keyId;
       const disabled = controlsDisabled || Boolean(p.disabled);
-      const current = getFormField(formKey, fieldName, p.value ?? p.defaultValue ?? null);
+      const current = getFormField(formKey, fieldName, questionKey ? null : (p.value ?? p.defaultValue ?? null));
       return renderChoiceRows(items, {
         focusable,
         getFocusHandle: ctx.getFocusHandle,

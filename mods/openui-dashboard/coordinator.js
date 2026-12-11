@@ -1236,9 +1236,25 @@ class DashboardCoordinator {
     const control = page.analysis?.controls?.find((c) => c.key === formKey);
     if (control?.kind === "form") {
       this.stageForm(pageId, formKey);
+    } else if (control?.kind === "choice") {
+      this.stageChoice(page, control, value);
     } else {
       this.notifyAll();
     }
+  }
+
+  // A question's pick overwrites its staged entry: "name: value" for the agent,
+  // labeled with the question so the chip says which one it answers.
+  stageChoice(page, control, value) {
+    const meta = page.analysis.choiceMeta?.get(control.key);
+    const optionLabel = meta?.options.get(String(value)) ?? String(value);
+    page.staged.set(control.key, {
+      control,
+      label: meta?.question || optionLabel,
+      message: `${meta?.name || meta?.question || "answer"}: ${value}`,
+    });
+    page.lastSendError = null;
+    this.notifyAll();
   }
 
   // Forms always overwrite their staged entry (never toggle off): field edits
@@ -1310,12 +1326,19 @@ class DashboardCoordinator {
     const page = this.pages.get(pageId);
     if (!page || !page.staged.has(controlKey)) return;
     page.staged.delete(controlKey);
+    // A question shows only what's staged, so removing its answer clears the pick.
+    if (page.analysis.choiceMeta?.has(controlKey)) {
+      page.formValues.delete(controlKey);
+    }
     this.notifyAll();
   }
 
   clearComposerAndStaged(pageId) {
     const page = this.pages.get(pageId);
     if (!page) return;
+    for (const key of page.staged.keys()) {
+      if (page.analysis.choiceMeta?.has(key)) page.formValues.delete(key);
+    }
     page.staged.clear();
     page.details.clear();
     page.composerNote = "";

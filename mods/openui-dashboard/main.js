@@ -1419,10 +1419,14 @@ export default class OpenUIDashboard extends View {
             coordinator.getFormField(page, formKey, fieldName, fallback),
           setFormField: (formKey, fieldName, value) => {
             coordinator.setFormField(page.pageId, formKey, fieldName, value);
-            // An edit stages its form: show that form's details in the composer,
-            // but leave the keyboard on the field being edited.
-            if (coordinator.pages.get(page.pageId)?.staged.has(formKey)) {
-              this.targetComposer(page.pageId, formKey, { focus: false });
+            // An edit stages its question or form: show its details in the
+            // composer. A question's pick also gives the details box the
+            // keyboard (arrow keys hand focus back to the next radio); a form
+            // field keeps it, since the person is still typing there.
+            const cur = coordinator.pages.get(page.pageId);
+            if (cur?.staged.has(formKey)) {
+              const question = Boolean(cur.analysis.choiceMeta?.has(formKey));
+              this.targetComposer(page.pageId, formKey, { focus: question });
             }
           },
           onFormSubmit: (formKey, label, message) => {

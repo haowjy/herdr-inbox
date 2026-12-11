@@ -427,7 +427,7 @@ export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []
       rules: rulesSchema,
       value: z.string().optional(),
     }),
-    description: "Single-choice radio button group.",
+    description: "Single-choice question, in a Form or not: each RadioGroup is its own answer (sent as `name: value`, labeled by its FormControl label) with its own details. defaultValue is not preselected on the dashboard; mark your pick in the option label, e.g. \"(recommended)\". For a list of questions, use one RadioGroup per question.",
   });
 
   const CheckBoxItem = defineComponent({
@@ -470,7 +470,7 @@ export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []
       fields: z.array(FormControl.ref),
     }),
     description:
-      "Interactive form (counts as one control). Positional args: Form(name, buttons, fields). Submitting sends the button message followed by one `field: value` line per filled field.",
+      "Interactive form: one answer made of several fields (inputs, selects, dates). Positional args: Form(name, buttons, fields). Submitting sends the button message followed by one `field: value` line per filled field. RadioGroups inside are separate questions and not part of it; a Form of only RadioGroups sends nothing itself.",
   });
 
   // ── Additional Layout & Content (Full OpenUI Parity) ──

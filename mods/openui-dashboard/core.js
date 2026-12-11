@@ -136,6 +136,21 @@ function transitiveStmtHash(rootStmt, stmtSources, fallback) {
   return fnv1a(parts.join("\n"));
 }
 
+const FORM_FIELD_TYPES = new Set([
+  "Input", "TextArea", "Select", "Chips", "OptionCards", "CheckBoxGroup",
+  "SwitchGroup", "Slider", "DatePicker",
+]);
+
+// Whether a Form holds a field besides its RadioGroup questions.
+function hasFormField(node) {
+  if (!node || typeof node !== "object") return false;
+  if (FORM_FIELD_TYPES.has(node.typeName)) return true;
+  for (const val of Object.values(node.props ?? {})) {
+    if (Array.isArray(val) ? val.some(hasFormField) : val?.type === "element" && hasFormField(val)) return true;
+  }
+  return false;
+}
+
 // Walk the parsed AST to assign deterministic control keys (`stmt#place@hash`)
 // and collect Form metadata + default field values.
 export function analyzeControls(root, sourceText, { annotate = false } = {}) {
@@ -147,6 +162,10 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
   const controls = [];
   const nodeToControlKey = new WeakMap();
   const formMeta = new Map(); // formKey -> { label, message, defaults: Map }
+  // A RadioGroup is one question wherever it sits (alone, in a Form, in an
+  // Accordion): its own control, chip and details. questionKey -> { name,
+  // question, options: Map(value -> label) }.
+  const choiceMeta = new Map();
   const perStmtCount = new Map();
 
   function nextKey(stmtId) {
@@ -165,6 +184,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
   function collectDefaults(node, defaults) {
     if (!node || typeof node !== "object") return;
     const p = node.props ?? {};
+    if (node.typeName === "RadioGroup") return; // its own question, not a form field
     if (node.typeName === "Input" || node.typeName === "TextArea") {
       const fieldName = String(p.name ?? "");
       if (fieldName && p.value != null && String(p.value).trim()) {
@@ -175,13 +195,10 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     if (
       node.typeName === "OptionCards" ||
       node.typeName === "Chips" ||
-      node.typeName === "RadioGroup" ||
       node.typeName === "Select"
     ) {
       const fieldName = String(p.name ?? "");
-      const defVal = node.typeName === "RadioGroup"
-        ? (p.value ?? p.defaultValue)
-        : (p.defaultValue ?? p.value);
+      const defVal = p.defaultValue ?? p.value;
       if (fieldName && defVal != null && defVal !== "") {
         defaults.set(fieldName, defVal);
       }
@@ -250,9 +267,29 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
   }
 
-  function walk(node, enclosingStmt, insideButtons) {
+  function walk(node, enclosingStmt, insideButtons, question = "") {
     if (!node || typeof node !== "object") return;
     const stmt = node.statementId || enclosingStmt;
+
+    if (node.typeName === "RadioGroup") {
+      const ctrl = { ...nextKey(stmt), kind: "choice" };
+      controls.push(ctrl);
+      nodeToControlKey.set(node, ctrl.key);
+      if (annotate) node._ctrlKey = ctrl.key;
+      const options = new Map();
+      for (const it of Array.isArray(node.props?.items) ? node.props.items : []) {
+        const ip = it?.props ?? {};
+        if (ip.value != null) options.set(String(ip.value), String(ip.label ?? ip.value));
+      }
+      const name = String(node.props?.name ?? "");
+      choiceMeta.set(ctrl.key, { name, question: question || name, options });
+      return;
+    }
+
+    if (node.typeName === "FormControl") {
+      walk(node.props?.input, stmt, insideButtons, String(node.props?.label ?? ""));
+      return;
+    }
 
     if (node.typeName === "Buttons") {
       const btns = Array.isArray(node.props?.buttons) ? node.props.buttons : [];
@@ -289,11 +326,16 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
 
     if (node.typeName === "Form") {
+      // The form's questions are controls of their own; the form itself is one
+      // only when it has other fields (a name, a date) to send together.
+      const fields = Array.isArray(node.props?.fields) ? node.props.fields : [];
+      for (const f of fields) walk(f, stmt, insideButtons);
+      const defaults = new Map();
+      if (!hasFormField(node)) return;
       const ctrl = { ...nextKey(stmt), kind: "form" };
       controls.push(ctrl);
       nodeToControlKey.set(node, ctrl.key);
       if (annotate) node._ctrlKey = ctrl.key;
-      const defaults = new Map();
       collectDefaults(node, defaults);
       const firstBtn = Array.isArray(node.props?.buttons?.props?.buttons)
         ? node.props.buttons.props.buttons[0]
@@ -333,7 +375,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
   }
 
   if (root) walk(root, "root", false);
-  return { controls, nodeToControlKey, stmtHashes, formMeta };
+  return { controls, nodeToControlKey, stmtHashes, formMeta, choiceMeta };
 }
 
 export function serializeFormMeta(formMeta) {
