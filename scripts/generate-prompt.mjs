@@ -126,7 +126,7 @@ const extraReferences =
             "",
             ...(agentCommands
               ? [
-                  "Your command runs again every interval while the page is open, even after you end, and the page header names it. Keep it read-only and quick: no installs, writes, network loops or anything that needs input.",
+                  "Your command runs again every interval while your page is open, until you end or patch the Query away (without an interval it runs once). The page header names it. Keep it read-only and quick: no installs, writes, network loops or anything that needs input.",
                   "",
                 ]
               : []),
