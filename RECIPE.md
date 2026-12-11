@@ -20,7 +20,7 @@ A Herdr mod that renders live, agent-designed OpenUI Lang dashboards inside Herd
 
 ## Built from
 
-- **Mod folder:** `mods/openui-dashboard/` (`mod.json`, `main.js` holding the `OpenUIDashboard` view class, `coordinator.js` holding the shared `coordinator` singleton, `core.js`, `openui-herdr-js/*.js`, `lang-core.js`, `mermaid-render.cjs`, `pages.mjs` (the page index agents run with node), `config.json`, `openui/PROMPT.md`, `openui/reference/*.md`, `icons/*.svg`). Ships no layout of its own.
+- **Mod folder:** `mods/openui-dashboard/` (`mod.json`, `package.json`, `main.js` holding the `OpenUIDashboard` view class, `coordinator.js` holding the shared `coordinator` singleton, `core.js`, `openui-herdr-js/*.js`, `lang-core.js`, `mermaid-render.cjs`, `pages.mjs` (the page index agents run with node), `config.json`, `openui/PROMPT.md`, `openui/reference/*.md`, `icons/*.svg`). Ships no layout of its own.
 - **Installable agent skill:** `skills/live-dashboard/SKILL.md` + `references/{herdr,standalone}.md` (discoverable via `npx skills add` or `mars add`).
 - **Props roles:** `{ mode: "sidebar" }`, `{ mode: "page", page: "<pageId>", split?: true }`, `{ mode: "menu", page: "<pageId>" }`, `{ mode: "image", src, alt }` (a floating, draggable and resizable pan/zoom image window; relative image paths resolve against the page folder), or `{ mode: "window", page?: "<pageId>" }` (default floating window overlay).
 - **Bundled runtime:** `@openuidev/lang-core@1.3.0` + `zod@4.4.3` bundled to `lang-core.js`. Because `lang-core` expects standard `setInterval`/`clearInterval`, a page that contains a `Query` gets a per-page runtime whose timer adapter is bound to Herdr's `cx.timer.every`.
