@@ -444,7 +444,6 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       const maxStart = Math.max(0, slides.length - visibleFit);
       const rawIdx = Number(getUiState(stateKey, 0)) || 0;
       const startIdx = Math.min(maxStart, Math.max(0, rawIdx));
-      const scrollHandle = getScrollHandle?.(`${keyId}-car-scroll`) ?? null;
 
       const slideEls = slides.map((rawSlide) => {
         const currentSlide = Array.isArray(rawSlide) ? rawSlide : [rawSlide];
@@ -463,57 +462,37 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
           .children(slideKids);
       });
 
-      let track = div()
-        .id(`${keyId}-car-track`)
-        .w_full()
-        .min_w(0)
-        .overflow_x_scroll()
+      const strip = div()
         .flex()
         .flex_row()
         .items_stretch()
         .gap(slideGap)
+        .when(startIdx > 0, (el) => el.ml(-startIdx * slideStride))
+        .children(slideEls);
+
+      const track = div()
+        .id(`${keyId}-car-track`)
+        .w_full()
+        .min_w(0)
+        .overflow_hidden()
         .on_size_change((sz) => {
           if (sz?.width && Math.abs(sz.width - viewW) > 4) {
             setUiState(widthKey, Math.round(sz.width));
           }
         })
-        .children(slideEls);
-
-      if (scrollHandle) {
-        track = track.track_scroll(scrollHandle);
-      }
+        .child(strip);
 
       if (compact || slides.length <= 1) return track;
 
-      let canPrev = startIdx > 0;
-      let canNext = totalW > viewW + 2 && startIdx < maxStart;
-      if (scrollHandle) {
-        try {
-          const vpW = scrollHandle.viewport_size()?.width ?? 0;
-          const contentW = scrollHandle.content_size()?.width ?? 0;
-          const offX = scrollHandle.offset()?.x ?? 0;
-          if (vpW > 0 && contentW > 0) {
-            canPrev = offX > 2 || startIdx > 0;
-            canNext = offX + vpW < contentW - 2;
-          }
-        } catch {}
-      }
+      const canPrev = startIdx > 0;
+      const canNext = totalW > viewW + 2 && startIdx < maxStart;
 
-      const goTo = (nextIdx, dir) => {
+      const goTo = (nextIdx) => {
         const clamped = Math.min(maxStart, Math.max(0, nextIdx));
         setUiState(stateKey, clamped);
-        if (scrollHandle) {
-          const revealIdx =
-            dir === "next"
-              ? Math.min(slides.length - 1, clamped + visibleFit - 1)
-              : clamped;
-          try {
-            scrollHandle.scroll_to_item(revealIdx);
-          } catch {}
-        }
       };
 
-      const makeArrow = (btnId, iconName, tip, dir, targetIdx) =>
+      const makeArrow = (btnId, iconName, tip, targetIdx) =>
         BaseButton.new(btnId)
           .size(32)
           .flex_none()
@@ -531,13 +510,13 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
           .hover((st) => st.bg(t.hover).border_color(t.muted))
           .active((st) => st.bg(t.selected))
           .focus((st) => st.border_color(t.accent))
-          .on_click(() => goTo(targetIdx, dir))
+          .on_click(() => goTo(targetIdx))
           .on_key_down((e, cx) => {
             if (e.key === "left" && canPrev) {
-              goTo(startIdx - 1, "prev");
+              goTo(startIdx - 1);
               cx.stop_propagation();
             } else if (e.key === "right" && canNext) {
-              goTo(startIdx + 1, "next");
+              goTo(startIdx + 1);
               cx.stop_propagation();
             }
           })
@@ -564,7 +543,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
               .left(8)
               .flex()
               .items_center()
-              .child(makeArrow(`${keyId}-prev`, "chevron-left", "Previous", "prev", startIdx - 1))
+              .child(makeArrow(`${keyId}-prev`, "chevron-left", "Previous", startIdx - 1))
           )
         )
         .when(interactive && canNext, (el) =>
@@ -576,7 +555,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
               .right(8)
               .flex()
               .items_center()
-              .child(makeArrow(`${keyId}-next`, "chevron-right", "Next", "next", startIdx + 1))
+              .child(makeArrow(`${keyId}-next`, "chevron-right", "Next", startIdx + 1))
           )
         );
     }

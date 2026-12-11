@@ -2659,43 +2659,39 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       }
       const isFocused = Boolean(ctx.isTextFocused?.(formKey, fieldName));
       const ringColor = hasError
-        ? t.blocked + "33"
+        ? t.blocked + "40"
         : isFocused
-        ? t.accent + "33"
+        ? t.accent + "40"
         : "#00000000";
       const borderCol = hasError
         ? t.blocked
         : isFocused
-        ? t.foreground
+        ? t.accent
         : inputBorder;
-      const widget = isArea
-        ? Textarea.new(state).text_size(TYPE.sm).text_color(t.foreground)
-        : Input.new(state).text_size(TYPE.sm).text_color(t.foreground);
+      const widget = (isArea ? Textarea.new(state) : Input.new(state))
+        .w_full()
+        .min_w(0)
+        .px(padX)
+        .py(padY)
+        .rounded(radius)
+        .bg(canvasBg)
+        .border_1()
+        .border_color(borderCol)
+        .hover((s) => s.border_color(hasError ? t.blocked : isFocused ? t.accent : t.muted))
+        .focus((s) => s.border_color(hasError ? t.blocked : t.accent))
+        .text_size(TYPE.sm)
+        .text_color(t.foreground);
       return div()
         .w_full()
         .min_w(0)
         .p(2)
         .rounded(radius + 2)
         .bg(ringColor)
-        .child(
-          div()
-            .w_full()
-            .min_w(0)
-            .px(padX)
-            .py(padY)
-            .rounded(radius)
-            .bg(canvasBg)
-            .border_1()
-            .border_color(borderCol)
-            .hover((s) => s.border_color(hasError ? t.blocked : isFocused ? t.foreground : t.muted))
-            .text_size(TYPE.sm)
-            .text_color(t.foreground)
-            .on_mouse_down("left", (_e, cx) => {
-              cx.stop_propagation();
-              clearFieldError(formKey, fieldName);
-            })
-            .child(widget)
-        );
+        .on_mouse_down("left", (_e, cx) => {
+          cx.stop_propagation();
+          clearFieldError(formKey, fieldName);
+        })
+        .child(widget);
     }
 
     case "Buttons": {

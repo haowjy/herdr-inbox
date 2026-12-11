@@ -310,10 +310,7 @@ export default class OpenUIDashboard extends View {
     if (!pageId || checking()) return null;
     const key = `composer::${pageId}`;
     const existing = this.textStates.get(key);
-    if (existing) {
-      existing.onChange = spec?.onChange ?? null;
-      return existing.state;
-    }
+    if (existing) return existing.state;
     if (!this.pendingText.has(key) && this.cx) {
       this.pendingText.add(key);
       this.cx.spawn(async (taskCx) => {
