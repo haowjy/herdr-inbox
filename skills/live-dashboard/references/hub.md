@@ -19,7 +19,7 @@ A question about one agent's work can sit on that agent's page, where the answer
 A page id is the agent's terminal id in Herdr, or the slug it chose in the browser backend. List the pages with their titles, waiting counts, sub-dashboards and links:
 
 - Herdr: `node "$MOD_DIR/pages.mjs"` (your space; `--all` for every space, `--json` to parse).
-- Browser: `npx -y github:haowjy/openui-dashboard --pages`.
+- Browser: `npx -y github:haowjy/openui-dashboard --pages` (`--json` to parse).
 
 When you start an agent, give it your page id so its page can link back to the hub: `Button("Hub", @OpenUrl("dashboard://<your pageId>"), "tertiary")`.
 
