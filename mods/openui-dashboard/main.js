@@ -171,6 +171,9 @@ export default class OpenUIDashboard extends View {
     this.textStates = new Map(); // key -> { state, resetSeq? }
     this.pendingText = new Set();
     this.focusHandles = new Map(); // control id -> FocusHandle
+    this.pendingFocus = new Set();
+    this.focusFlushScheduled = false;
+    this.seenFocusIds = null;
     coordinator.subscribe(cx);
 
     const initialProps = props() ?? {};
@@ -318,22 +321,42 @@ export default class OpenUIDashboard extends View {
   }
 
   // Keyboard focus for an OpenUI control. Keys only reach an element that
-  // tracks a FocusHandle, and cx.focus_handle() throws inside render(), so the
-  // handle is created after this render finishes and the control picks it up
-  // on the next one.
+  // tracks a FocusHandle, and cx.focus_handle() throws inside render(), so
+  // missing handles are batched and created once after render finishes.
   getViewFocusHandle(id) {
+    if (!id || checking()) return null;
+    this.seenFocusIds?.add(id);
     const existing = this.focusHandles.get(id);
     if (existing) return existing;
-    if (this.cx && !this.focusHandles.has(id)) {
-      this.focusHandles.set(id, null);
-      this.cx.spawn(async (taskCx) => {
-        await taskCx.sleep(0);
-        if (!this.alive) return;
-        this.focusHandles.set(id, taskCx.focus_handle());
-        taskCx.notify();
-      });
+    if (this.cx && !this.pendingFocus.has(id)) {
+      this.pendingFocus.add(id);
+      if (!this.focusFlushScheduled) {
+        this.focusFlushScheduled = true;
+        this.cx.spawn(async (taskCx) => {
+          await taskCx.sleep(0);
+          this.focusFlushScheduled = false;
+          if (!this.alive) return;
+          if (this.pendingFocus.size === 0) return;
+          for (const pendingId of this.pendingFocus) {
+            if (!this.focusHandles.has(pendingId)) {
+              this.focusHandles.set(pendingId, taskCx.focus_handle());
+            }
+          }
+          this.pendingFocus.clear();
+          taskCx.notify();
+        });
+      }
     }
     return null;
+  }
+
+  pruneFocusHandles(seenIds) {
+    for (const id of [...this.focusHandles.keys()]) {
+      if (!seenIds.has(id)) this.focusHandles.delete(id);
+    }
+    for (const id of [...this.pendingFocus]) {
+      if (!seenIds.has(id)) this.pendingFocus.delete(id);
+    }
   }
 
   // One details box per staged answer, shown as a row in the composer. Created
@@ -376,6 +399,8 @@ export default class OpenUIDashboard extends View {
   async close() {
     this.alive = false;
     this.textStates.clear();
+    this.focusHandles.clear();
+    this.pendingFocus.clear();
     coordinator.unsubscribe(this.cx);
   }
 
@@ -1292,8 +1317,11 @@ export default class OpenUIDashboard extends View {
     }
 
     // Rendered OpenUI page via decoupled openui-herdr-js
-    content.child(
-      renderOpenUI(page, {
+    const seenFocusIds = new Set();
+    this.seenFocusIds = seenFocusIds;
+    let renderedPage;
+    try {
+      renderedPage = renderOpenUI(page, {
         interactive: true,
         compact: false,
         idPrefix: `full-${page.pageId}`,
@@ -1337,8 +1365,12 @@ export default class OpenUIDashboard extends View {
             }
           },
         },
-      })
-    );
+      });
+    } finally {
+      this.seenFocusIds = null;
+      this.pruneFocusHandles(seenFocusIds);
+    }
+    content.child(renderedPage);
 
     const root = div()
       .relative()
