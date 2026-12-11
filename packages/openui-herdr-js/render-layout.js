@@ -283,6 +283,17 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
               .hover((s) => s.opacity(0.8))
               .active((s) => s.opacity(0.65))
               .focus((s) => s.bg(t.hover))
+              .on_key_down((e, cx) => {
+                const k = e.key;
+                let next = null;
+                if (k === "down") next = (idx + 1) % items.length;
+                else if (k === "up") next = (idx - 1 + items.length) % items.length;
+                else if (k === "home") next = 0;
+                else if (k === "end") next = items.length - 1;
+                if (next == null) return;
+                cx.stop_propagation();
+                getFocusHandle(`${keyId}-acc-${next}`)?.focus();
+              })
               // GPUI turns Enter and Space on a focused element into a click.
               .on_click(toggle);
           }

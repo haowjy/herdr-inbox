@@ -394,8 +394,7 @@ function renderChoiceRows(items, opts) {
         // first enabled one when none is) takes it, and arrows move within.
         .when(kind === "radio" && i !== radioTabIdx, (el) => el.tab_stop(false))
         .cursor_pointer()
-        .hover((s) => s.bg(t.hover))
-        .active((s) => s.bg(t.selected))
+        .when(kind !== "checkbox", (el) => el.hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
         .focus((s) => s.border_color(t.accent));
 
       if (kind === "radio" || kind === "checkbox") {
@@ -2362,7 +2361,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         compact,
         getItemKey: (item, i) => String(item.name ?? item.label ?? i),
         isSelected: (itemName) => Boolean(current && current[itemName]),
-        renderIndicator: (checked) =>
+        renderIndicator: (checked, itemDisabled) =>
           div()
             .w(16)
             .h(16)
@@ -2375,6 +2374,9 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .border_1()
             .border_color(checked ? t.accent : t.muted)
             .bg(checked ? t.accent : t.surface)
+            .when(!checked && !itemDisabled, (el) =>
+              el.hover((s) => s.bg(t.hover).border_color(t.foreground))
+            )
             .when(checked, (el) =>
               el.child(renderLucideIcon("check", { size: 11, color: t.accent_foreground }))
             ),
