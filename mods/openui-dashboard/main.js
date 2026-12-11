@@ -387,11 +387,16 @@ export default class OpenUIDashboard extends View {
   }
 
   // Points the composer at a staged answer's details (or the general note when
-  // ctrlKey is null) and gives it the keyboard. Called from clicks, so the
+  // ctrlKey is null) and, unless `focus` is false, gives it the keyboard. Called from clicks, so the
   // details box can be created on the spot.
-  targetComposer(pageId, ctrlKey) {
+  targetComposer(pageId, ctrlKey, { focus = true } = {}) {
     if (ctrlKey) this.composerTarget.set(pageId, ctrlKey);
     else this.composerTarget.delete(pageId);
+    if (!focus) {
+      this.getViewDetailsState(pageId, ctrlKey, true);
+      this.cx?.notify();
+      return;
+    }
     const state = ctrlKey
       ? this.getViewDetailsState(pageId, ctrlKey, true)
       : this.textStates.get(`composer::${pageId}`)?.state;
@@ -1412,8 +1417,14 @@ export default class OpenUIDashboard extends View {
           setUiState: (key, value) => coordinator.setUiState(page.pageId, key, value),
           getFormField: (formKey, fieldName, fallback) =>
             coordinator.getFormField(page, formKey, fieldName, fallback),
-          setFormField: (formKey, fieldName, value) =>
-            coordinator.setFormField(page.pageId, formKey, fieldName, value),
+          setFormField: (formKey, fieldName, value) => {
+            coordinator.setFormField(page.pageId, formKey, fieldName, value);
+            // An edit stages its form: show that form's details in the composer,
+            // but leave the keyboard on the field being edited.
+            if (coordinator.pages.get(page.pageId)?.staged.has(formKey)) {
+              this.targetComposer(page.pageId, formKey, { focus: false });
+            }
+          },
           onFormSubmit: (formKey, label, message) => {
             coordinator.stageForm(page.pageId, formKey, label, message);
             this.targetComposer(page.pageId, formKey);

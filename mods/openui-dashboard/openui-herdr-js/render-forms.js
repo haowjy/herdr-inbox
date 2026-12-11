@@ -333,6 +333,10 @@ function renderChoiceRows(items, opts) {
 
       if (kind === "radio" || kind === "checkbox") {
         row = row.on_change(() => onSelect(itemKey, active));
+        // A checked Radio reports no change when clicked again, so clicking a
+        // preselected (recommended) option would do nothing. Treat that click
+        // as choosing it, so it stages like any other pick.
+        if (kind === "radio" && active) row = row.on_mouse_up("left", () => onSelect(itemKey, active));
       } else {
         row = row.on_click(() => onSelect(itemKey, active));
       }
