@@ -22,7 +22,6 @@ spaces:
         tab: auth-refactor
         mode: claude
         model: haiku
-        initial_timeout: 150
         prompt: >-
           Move session verification from legacy Postgres to Redis. Use
           /live-dashboard to keep me posted, put the plan and diagram on its
@@ -43,11 +42,12 @@ spaces:
 # Space shown when recording starts.
 focus_space: api-service
 
+# Narration spells herdr "Herder" so the voice says it right (the text is also the TTS cache key).
 # Each segment runs its actions, then holds until its narration ends
 # (min_duration when it has no audio). Dynamic UI targets (move_target,
 # click_target) combine page.oui parsing with RapidOCR on the live frame so
 # clicks stay sturdy as Claude's generated layout varies per take.
-# A segment with `speedup: N` keeps every Nth frame and draws an on-screen
+# A `speedup` action keeps every Nth frame and draws an on-screen
 # speed-up badge while waiting for the real agent to finish working.
 segments:
   - id: 00-title
@@ -65,14 +65,14 @@ segments:
 
   - id: 01-sidebar
     title: Prompt & Sidebar Dashboards
-    narration: "herdr is a desktop app for terminals and coding agents. With Open UI Dashboard, each agent keeps a live page: its status, its questions, its results. When one needs you, its card shows it's waiting."
+    narration: "Herder is a desktop app for terminals and coding agents. With Open UI Dashboard, each agent keeps a live page: its status, its questions, its results. When one needs you, its card shows it's waiting."
     min_duration: 12.0
     actions:
       - wait: 0.5
       - send_prompt: auth-refactor
       - wait: 0.9
       - speedup: { factor: 6, label: "sped up 6x" }
-      - wait_initial_page: { agent: auth-refactor, timeout: 150, require_subpage: true }
+      - wait_initial_page: { agent: auth-refactor, timeout: 150 }
       - speedup: { factor: 1 }
       - wait: 0.4
       - move_target: { kind: sidebar_card, agent: auth-refactor }
@@ -144,10 +144,9 @@ segments:
 
   - id: 06b-agent-working
     title: Agent Implementing (Sped Up)
-    speedup: 8
-    speedup_label: "sped up 8x"
     min_duration: 0
     actions:
+      - speedup: { factor: 8, label: "sped up 8x" }
       - wait_agent_done:
           agent: auth-refactor
           require_page_changed: true
@@ -179,13 +178,13 @@ segments:
 
   - id: 08-end-card
     title: End Card
-    narration: "Open UI Dashboard. A page for every agent, in herdr or your browser."
+    narration: "Open UI Dashboard. A page for every agent, in herder or your browser."
     min_duration: 5.0
     actions:
       - hide_cursor: true
       - card:
           title: "openui-dashboard"
-          subtitle: "A live page for every agent, in herdr or your browser."
+          subtitle: "A live page for every agent, in herder or your browser."
           install: "npx skills add haowjy/openui-dashboard"
       - wait: 1.0
       - snapshot: true

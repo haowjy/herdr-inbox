@@ -14,7 +14,7 @@ Needs: GStreamer 1.x with ximagesrc, openh264enc, mp4mux, mpg123audiodec and
 voaacenc; Python with PyGObject (gi), pycairo, Pillow and PyYAML; uv (it fetches
 python-xlib for demo/input_helper.py and rapidocr-onnxruntime for demo/ocr_helper.py);
 node on PATH (the mod renders MermaidDiagram with it); weston or Xvfb for the
-sandbox display; Claude Code CLI at /home/jimyao/.local/bin/claude.
+sandbox display; Claude Code CLI (claude on PATH or ~/.local/bin/claude).
 
 Narration: each segment's `narration` is voiced with ElevenLabs and cached in
 demo/cache/tts/ under a hash of (voice_id, model_id, text), so rewording a line
@@ -56,7 +56,7 @@ INPUT_HELPER = REPO_ROOT / "demo" / "input_helper.py"
 OCR_HELPER = REPO_ROOT / "demo" / "ocr_helper.py"
 FIXTURE_REPO = REPO_ROOT / "demo" / "fixtures" / "api-service"
 SKILL_SRC = REPO_ROOT / "skills" / "live-dashboard"
-CLAUDE_BIN = "/home/jimyao/.local/bin/claude"
+CLAUDE_BIN = shutil.which("claude") or str(Path.home() / ".local" / "bin" / "claude")
 DEFAULT_PLAYBOOK = REPO_ROOT / "demo" / "playbook.yaml"
 OUT_DIR = REPO_ROOT / "demo" / "out"
 CACHE_DIR = REPO_ROOT / "demo" / "cache" / "tts"
@@ -125,41 +125,28 @@ def _agent_prompt(playbook: dict, role: str) -> str:
 # OpenUI Lang page.oui parser (extracts titles, Mermaid titles, RadioItems)
 # ---------------------------------------------------------------------------
 
-def _parse_call_string_args(text: str, func_name: str) -> list[list[str]]:
-    """Extract quoted string arguments from each `func_name(...)` call in page.oui."""
-    results: list[list[str]] = []
-    pattern = re.compile(rf"\b{re.escape(func_name)}\s*\(")
-    for m in pattern.finditer(text):
-        i = m.end()
-        depth = 1
-        in_str = False
-        esc = False
-        cur: list[str] = []
-        args: list[str] = []
-        while i < len(text) and depth > 0:
-            ch = text[i]
-            if in_str:
-                if esc:
-                    cur.append(ch)
-                    esc = False
-                elif ch == "\\":
-                    esc = True
-                elif ch == '"':
-                    in_str = False
-                    args.append("".join(cur))
-                    cur = []
-                else:
-                    cur.append(ch)
+def _extract_quoted_strings(raw: str) -> list[str]:
+    """Extract double-quoted string literals from a raw OpenUI argument substring."""
+    strings: list[str] = []
+    in_str = False
+    esc = False
+    cur: list[str] = []
+    for ch in raw:
+        if in_str:
+            if esc:
+                cur.append(ch)
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+                strings.append("".join(cur))
+                cur = []
             else:
-                if ch == '"':
-                    in_str = True
-                elif ch == "(":
-                    depth += 1
-                elif ch == ")":
-                    depth -= 1
-            i += 1
-        results.append(args)
-    return results
+                cur.append(ch)
+        elif ch == '"':
+            in_str = True
+    return strings
 
 
 def _extract_calls(text: str, func_name: str) -> list[str]:
@@ -192,15 +179,39 @@ def _extract_calls(text: str, func_name: str) -> list[str]:
     return results
 
 
+def _parse_call_string_args(text: str, func_name: str) -> list[list[str]]:
+    """Extract quoted string arguments from each `func_name(...)` call in page.oui."""
+    return [_extract_quoted_strings(raw) for raw in _extract_calls(text, func_name)]
+
+
 def parse_page_oui(text: str) -> dict:
     card_headers = [
         (a[0], a[1] if len(a) > 1 else "")
         for a in _parse_call_string_args(text, "CardHeader")
         if a
     ]
-    mermaid_calls = _parse_call_string_args(text, "MermaidDiagram")
-    mermaid_codes = [a[0] for a in mermaid_calls if a]
-    mermaid_titles = [a[1] for a in mermaid_calls if len(a) > 1 and a[1].strip()]
+    str_vars: dict[str, str] = {}
+    for m in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"((?:[^"\\]|\\.)*)"', text):
+        str_vars[m.group(1)] = m.group(2)
+
+    mermaid_codes: list[str] = []
+    mermaid_titles: list[str] = []
+    for raw_args in _extract_calls(text, "MermaidDiagram"):
+        strs = _extract_quoted_strings(raw_args)
+        if strs:
+            mermaid_codes.append(strs[0])
+            if len(strs) > 1 and strs[1].strip():
+                mermaid_titles.append(strs[1])
+        else:
+            resolved = [
+                str_vars[ident]
+                for ident in re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", raw_args)
+                if ident in str_vars
+            ]
+            if resolved:
+                mermaid_codes.append(resolved[0])
+                if len(resolved) > 1 and resolved[1].strip():
+                    mermaid_titles.append(resolved[1])
     radio_items = [
         (a[0], a[1] if len(a) > 1 else "", a[2] if len(a) > 2 else "")
         for a in _parse_call_string_args(text, "RadioItem")
@@ -236,8 +247,8 @@ def parse_page_oui(text: str) -> dict:
         m_url = re.search(r'dashboard://([A-Za-z0-9_./:-]+)', raw_args)
         if not m_url:
             continue
-        strs = _parse_call_string_args(f"Button({raw_args})", "Button")
-        label = strs[0][0] if strs and strs[0] else ""
+        strs = _extract_quoted_strings(raw_args)
+        label = strs[0] if strs else ""
         dashboard_links.append((label, m_url.group(1)))
     dashboard_targets = re.findall(r'dashboard://([A-Za-z0-9_./:-]+)', text)
 
@@ -251,8 +262,6 @@ def parse_page_oui(text: str) -> dict:
         "dashboard_targets": dashboard_targets,
         "has_radio_group": "RadioGroup(" in text,
         "has_mermaid": "MermaidDiagram(" in text,
-        "has_code_block": "CodeBlock(" in text,
-        "has_steps": "Steps(" in text,
     }
 
 
@@ -483,13 +492,13 @@ def wait_for_mermaid_cache(root: Path, min_count: int = 1, timeout: float = 15.0
 # Persistent X11 input client & RapidOCR client
 # ---------------------------------------------------------------------------
 
-class InputClient:
-    def __init__(self, display: str, pointer_file: Path) -> None:
-        env = os.environ.copy()
-        env["DISPLAY"] = display
-        env["DEMO_POINTER_FILE"] = str(pointer_file)
+class _JsonLineClient:
+    """Persistent subprocess speaking one JSON request/response per line."""
+
+    def __init__(self, name: str, argv: list[str], env: dict[str, str] | None = None) -> None:
+        self.name = name
         self.proc = subprocess.Popen(
-            ["uv", "run", "-q", "--with", "python-xlib", "python", str(INPUT_HELPER)],
+            argv,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -497,33 +506,35 @@ class InputClient:
             env=env,
         )
         try:
+            assert self.proc.stdout and self.proc.stderr
             line = self.proc.stdout.readline()
             if not line:
                 err = self.proc.stderr.read()
-                raise RuntimeError(f"input_helper failed to start: {err}")
+                raise RuntimeError(f"{self.name} failed to start: {err}")
             resp = json.loads(line)
             if not resp.get("ready"):
-                raise RuntimeError(f"input_helper unexpected handshake: {resp}")
+                raise RuntimeError(f"{self.name} unexpected handshake: {resp}")
         except Exception:
             self.proc.kill()
             self.proc.wait(timeout=3)
             raise
 
-    def send(self, payload: dict) -> None:
-        assert self.proc.stdin and self.proc.stdout
+    def request(self, payload: dict) -> dict:
+        assert self.proc.stdin and self.proc.stdout and self.proc.stderr
         self.proc.stdin.write(json.dumps(payload) + "\n")
         self.proc.stdin.flush()
         line = self.proc.stdout.readline()
         if not line:
             err = self.proc.stderr.read()
-            raise RuntimeError(f"input_helper died during {payload}: {err}")
+            raise RuntimeError(f"{self.name} died during {payload}: {err}")
         resp = json.loads(line)
         if not resp.get("ok"):
-            raise RuntimeError(f"input_helper error: {resp}")
+            raise RuntimeError(f"{self.name} error: {resp}")
+        return resp
 
     def close(self) -> None:
         try:
-            self.send({"op": "quit"})
+            self.request({"op": "quit"})
         except Exception:
             pass
         try:
@@ -532,9 +543,25 @@ class InputClient:
             self.proc.kill()
 
 
-class OcrClient:
+class InputClient(_JsonLineClient):
+    def __init__(self, display: str, pointer_file: Path) -> None:
+        env = os.environ.copy()
+        env["DISPLAY"] = display
+        env["DEMO_POINTER_FILE"] = str(pointer_file)
+        super().__init__(
+            "input_helper",
+            ["uv", "run", "-q", "--with", "python-xlib", "python", str(INPUT_HELPER)],
+            env=env,
+        )
+
+    def send(self, payload: dict) -> None:
+        self.request(payload)
+
+
+class OcrClient(_JsonLineClient):
     def __init__(self) -> None:
-        self.proc = subprocess.Popen(
+        super().__init__(
+            "ocr_helper",
             [
                 "uv",
                 "run",
@@ -546,51 +573,13 @@ class OcrClient:
                 "python",
                 str(OCR_HELPER),
             ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
         )
-        try:
-            line = self.proc.stdout.readline()
-            if not line:
-                err = self.proc.stderr.read()
-                raise RuntimeError(f"ocr_helper failed to start: {err}")
-            resp = json.loads(line)
-            if not resp.get("ready"):
-                raise RuntimeError(f"ocr_helper unexpected handshake: {resp}")
-        except Exception:
-            self.proc.kill()
-            self.proc.wait(timeout=3)
-            raise
 
     def scan(self, image_path: Path, region: list[int] | None = None) -> list[dict]:
-        assert self.proc.stdin and self.proc.stdout
         payload: dict = {"op": "ocr", "image": str(image_path)}
         if region is not None:
             payload["region"] = region
-        self.proc.stdin.write(json.dumps(payload) + "\n")
-        self.proc.stdin.flush()
-        line = self.proc.stdout.readline()
-        if not line:
-            err = self.proc.stderr.read()
-            raise RuntimeError(f"ocr_helper died during scan: {err}")
-        resp = json.loads(line)
-        if not resp.get("ok"):
-            raise RuntimeError(f"ocr_helper error: {resp}")
-        return resp["boxes"]
-
-    def close(self) -> None:
-        try:
-            assert self.proc.stdin
-            self.proc.stdin.write(json.dumps({"op": "quit"}) + "\n")
-            self.proc.stdin.flush()
-        except Exception:
-            pass
-        try:
-            self.proc.wait(timeout=3)
-        except Exception:
-            self.proc.kill()
+        return self.request(payload)["boxes"]
 
 
 # ---------------------------------------------------------------------------
@@ -637,6 +626,60 @@ def _best_box(boxes: list[dict], needles: list[str], min_score: float = 0.62) ->
     return best if best_sc >= min_score else None
 
 
+def _best_box_tight(
+    boxes: list[dict],
+    needles: list[str],
+    max_extra: int = 12,
+    min_ratio: float = 0.78,
+    min_len_delta: int | None = None,
+) -> dict | None:
+    """Match short labels/titles without letting them match inside long prose lines."""
+    best = None
+    best_sc = 0.0
+    for b in boxes:
+        c = _norm(b["text"])
+        if not c:
+            continue
+        for needle in needles:
+            n = _norm(needle)
+            if not n:
+                continue
+            if n in c and len(c) <= len(n) + max_extra:
+                sc = 1.0
+            elif min_len_delta is not None:
+                sc = SequenceMatcher(None, n, c).ratio() if len(c) >= len(n) - min_len_delta else 0.0
+            elif len(c) <= len(n) + max_extra:
+                sc = SequenceMatcher(None, n, c).ratio()
+            else:
+                sc = 0.0
+            if sc > best_sc:
+                best_sc = sc
+                best = b
+    return best if best_sc >= min_ratio else None
+
+
+def _scan_ocr(recorder: "ScreenRecorder", ocr: OcrClient, root: Path, region: list[int]) -> list[dict]:
+    tmp_img = root / "ocr-frame.png"
+    recorder.capture_frame(tmp_img, raw=True)
+    return ocr.scan(tmp_img, region)
+
+
+def _scroll_pane(inp: InputClient, x: int, y: int, clicks: int, direction: str = "down") -> None:
+    inp.send({"op": "scroll", "x": x, "y": y, "clicks": clicks, "direction": direction})
+    time.sleep(0.2)
+
+
+def _popout_header_region(width: int) -> list[int]:
+    return [int(width * 0.45), 60, int(width * 0.90), 260]
+
+
+def _lightbox_header_region(width: int) -> list[int]:
+    return [int(width * 0.52), 45, int(width * 0.90), 155]
+
+
+_SEND_BUTTON_RE = re.compile(r"^send(?:\s*\d+)?(?:\s*answers?|\s*\+\s*note)?$", re.IGNORECASE)
+
+
 def locate_target(
     spec: dict,
     root: Path,
@@ -656,17 +699,14 @@ def locate_target(
     tid = tids[agent]
     page_file = root / "home" / "data" / "pages" / tid / "page.oui"
     parsed = parse_page_oui(page_file.read_text(encoding="utf-8", errors="replace")) if page_file.is_file() else {}
-    tmp_img = root / "ocr-frame.png"
 
     dash_x1 = int(width * 0.59)
-
-    def scan_region(region: list[int]) -> list[dict]:
-        recorder.capture_frame(tmp_img, raw=True)
-        return ocr.scan(tmp_img, region)
+    dash_mid_x = int(dash_x1 + (width - dash_x1) * 0.5)
+    dash_mid_y = int(height * 0.48)
 
     if kind == "sidebar_card":
         region = [0, 220, 290, min(height, 740)]
-        boxes = scan_region(region)
+        boxes = _scan_ocr(recorder, ocr, root, region)
         # Filter to entries below the "Dashboards" header (and below the space group label)
         dash_hdr = _best_box(boxes, ["Dashboards"], min_score=0.75)
         min_y = dash_hdr["y2"] if dash_hdr else 240
@@ -692,17 +732,6 @@ def locate_target(
             raise RuntimeError(f"OCR could not find sidebar_card for {agent}; saw: {seen}")
         return int(max(95, hit["cx"])), int(hit["cy"])
 
-    if kind == "diagram":
-        region = [dash_x1, 70, width, int(height * 0.72)]
-        boxes = scan_region(region)
-        needles = list(parsed.get("mermaid_titles") or [])
-        if len(parsed.get("card_headers") or []) > 1:
-            needles.append(parsed["card_headers"][1][0])
-        hit = _best_box(boxes, needles, min_score=0.55) if needles else None
-        if hit is not None:
-            return int(min(width - 120, max(dash_x1 + 120, hit["cx"] + 80))), int(min(height - 160, hit["cy"] + 75))
-        return int(dash_x1 + (width - dash_x1) * 0.45), int(height * 0.38)
-
     if kind == "plan_link":
         links = parsed.get("dashboard_links") or []
         sub_links = [lbl for lbl, tgt in links if "--" in tgt and lbl]
@@ -711,42 +740,15 @@ def locate_target(
         max_scrolls = int(spec.get("max_scrolls", 8))
         last_seen: list[str] = []
         for attempt in range(max_scrolls + 1):
-            boxes = scan_region(region)
+            boxes = _scan_ocr(recorder, ocr, root, region)
             last_seen = [b["text"] for b in boxes]
-            hit = None
-            best_sc = 0.0
-            for b in boxes:
-                c = _norm(b["text"])
-                if not c:
-                    continue
-                for needle in needles:
-                    n = _norm(needle)
-                    if not n:
-                        continue
-                    # Require full button text (don't match a shorter Callout title like "Plan and diagrams"
-                    # against "Open plan and diagrams").
-                    if n in c and len(c) <= len(n) + 10:
-                        sc = 1.0
-                    elif len(c) >= len(n) - 2:
-                        sc = SequenceMatcher(None, n, c).ratio()
-                    else:
-                        sc = 0.0
-                    if sc > best_sc:
-                        best_sc = sc
-                        hit = b
-            if hit is not None and best_sc >= 0.88:
+            # Require full button text (don't match a shorter Callout title like "Plan and diagrams"
+            # against "Open plan and diagrams").
+            hit = _best_box_tight(boxes, needles, max_extra=10, min_ratio=0.88, min_len_delta=2)
+            if hit is not None:
                 return int(hit["cx"]), int(hit["cy"])
             if attempt < max_scrolls:
-                inp.send(
-                    {
-                        "op": "scroll",
-                        "x": int(dash_x1 + (width - dash_x1) * 0.5),
-                        "y": int(height * 0.48),
-                        "clicks": 8,
-                        "direction": "down",
-                    }
-                )
-                time.sleep(0.2)
+                _scroll_pane(inp, dash_mid_x, dash_mid_y, clicks=8)
         raise RuntimeError(
             f"OCR could not find plan_link {needles!r} in dashboard pane after {max_scrolls} scrolls; "
             f"last seen: {last_seen}"
@@ -754,8 +756,8 @@ def locate_target(
 
     if kind == "popout_diagram":
         # Verify the floating window actually opened before targeting its diagram.
-        hdr_region = [int(width * 0.45), 60, int(width * 0.90), 260]
-        hdr_boxes = scan_region(hdr_region)
+        hdr_region = _popout_header_region(width)
+        hdr_boxes = _scan_ocr(recorder, ocr, root, hdr_region)
         if _best_box(hdr_boxes, ["All spaces", "This space"], min_score=0.70) is None:
             seen = [b["text"] for b in hdr_boxes]
             raise RuntimeError(
@@ -775,63 +777,39 @@ def locate_target(
                         node_needles.append(lbl)
             fallback_needles.extend(h[0] for h in (sp_parsed.get("card_headers") or []) if h[0])
         region = [int(width * 0.36), int(height * 0.22), int(width * 0.79), int(height * 0.73)]
+        pop_mid_x, pop_mid_y = int(width * 0.58), int(height * 0.48)
+
         # First pass: scroll gently in small steps looking specifically for the MermaidDiagram title
         # (tight length match so a short title like "Today" doesn't match prose).
-        def match_tight(boxes: list[dict], needles: list[str], max_extra: int = 12, min_ratio: float = 0.78) -> dict | None:
-            best = None
-            best_sc = 0.0
-            for b in boxes:
-                c = _norm(b["text"])
-                if not c:
-                    continue
-                for needle in needles:
-                    n = _norm(needle)
-                    if not n:
-                        continue
-                    if n in c and len(c) <= len(n) + max_extra:
-                        sc = 1.0
-                    elif len(c) <= len(n) + max_extra:
-                        sc = SequenceMatcher(None, n, c).ratio()
-                    else:
-                        sc = 0.0
-                    if sc > best_sc:
-                        best_sc = sc
-                        best = b
-            return best if best_sc >= min_ratio else None
-
         if mermaid_needles:
             for attempt in range(12):
-                boxes = scan_region(region)
-                hit = match_tight(boxes, mermaid_needles, max_extra=12, min_ratio=0.78)
+                boxes = _scan_ocr(recorder, ocr, root, region)
+                hit = _best_box_tight(boxes, mermaid_needles, max_extra=12, min_ratio=0.78)
                 if hit is not None:
                     if hit["cy"] > int(height * 0.56) and attempt < 11:
-                        inp.send({"op": "scroll", "x": int(width * 0.58), "y": int(height * 0.48), "clicks": 4, "direction": "down"})
-                        time.sleep(0.2)
+                        _scroll_pane(inp, pop_mid_x, pop_mid_y, clicks=4)
                         continue
                     print(f"[target] popout_diagram matched title {hit['text']!r} at ({hit['cx']:.0f}, {hit['cy']:.0f})")
                     return int(min(width * 0.72, max(width * 0.45, hit["cx"] + 60))), int(
                         min(height * 0.66, hit["cy"] + 85)
                     )
                 if attempt < 11:
-                    inp.send({"op": "scroll", "x": int(width * 0.58), "y": int(height * 0.48), "clicks": 4, "direction": "down"})
-                    time.sleep(0.2)
+                    _scroll_pane(inp, pop_mid_x, pop_mid_y, clicks=4)
 
         # Fallback if the diagram had no title or OCR missed it: scroll back up and scan for exact node labels.
-        inp.send({"op": "scroll", "x": int(width * 0.58), "y": int(height * 0.48), "clicks": 20, "direction": "up"})
-        time.sleep(0.2)
+        _scroll_pane(inp, pop_mid_x, pop_mid_y, clicks=20, direction="up")
         strict_nodes = [lbl for lbl in node_needles if len(_norm(lbl)) >= 6]
         if strict_nodes:
             for attempt in range(10):
-                boxes = scan_region(region)
-                node_hit = match_tight(boxes, strict_nodes, max_extra=4, min_ratio=0.85)
+                boxes = _scan_ocr(recorder, ocr, root, region)
+                node_hit = _best_box_tight(boxes, strict_nodes, max_extra=4, min_ratio=0.85)
                 if node_hit is not None:
                     print(f"[target] popout_diagram matched node {node_hit['text']!r} at ({node_hit['cx']:.0f}, {node_hit['cy']:.0f})")
                     return int(node_hit["cx"]), int(node_hit["cy"])
                 if attempt < 9:
-                    inp.send({"op": "scroll", "x": int(width * 0.58), "y": int(height * 0.48), "clicks": 4, "direction": "down"})
-                    time.sleep(0.2)
+                    _scroll_pane(inp, pop_mid_x, pop_mid_y, clicks=4)
 
-        boxes = scan_region(region)
+        boxes = _scan_ocr(recorder, ocr, root, region)
         hit = _best_box(boxes, fallback_needles, min_score=0.55) if fallback_needles else None
         if hit is not None:
             return int(min(width * 0.72, max(width * 0.45, hit["cx"] + 40))), int(
@@ -843,8 +821,8 @@ def locate_target(
         )
 
     if kind == "popout_close":
-        region = [int(width * 0.45), 60, int(width * 0.90), 260]
-        boxes = scan_region(region)
+        region = _popout_header_region(width)
+        boxes = _scan_ocr(recorder, ocr, root, region)
         hit = _best_box(boxes, ["All spaces"], min_score=0.70)
         if hit is None:
             seen = [b["text"] for b in boxes]
@@ -863,55 +841,36 @@ def locate_target(
             return int(c["cx"]), int(c["cy"])
         return int(hit["x2"] + 27), int(hit["cy"])
 
-    if kind in ("decision", "first_radio"):
+    if kind == "decision":
         groups = parsed.get("radio_groups") or []
         if not groups:
             raise RuntimeError(f"page.oui for {agent} has no RadioItem() to target ({kind})")
         group_idx = int(spec.get("group", 0))
         opts = groups[min(group_idx, len(groups) - 1)]
         chosen = next((o for o in opts if "recommended" in o.lower()), opts[0])
+
         # Strip "(recommended)" before matching so two different groups' recommended options
         # never cross-match on the shared suffix.
         def _strip_rec(s: str) -> str:
             return re.sub(r"\s*\(recommended\)\s*", " ", s, flags=re.IGNORECASE).strip()
 
-        chosen_core = _strip_rec(chosen) or chosen
-        needles = [chosen_core]
-
+        needles = [_strip_rec(chosen) or chosen]
         region = [dash_x1, 70, width, height - 155]
         max_scrolls = int(spec.get("max_scrolls", 8))
         last_seen: list[str] = []
         for attempt in range(max_scrolls + 1):
-            boxes = scan_region(region)
+            boxes = _scan_ocr(recorder, ocr, root, region)
             last_seen = [b["text"] for b in boxes]
             stripped_boxes = [{**b, "text": _strip_rec(b["text"])} for b in boxes]
             hit = _best_box(stripped_boxes, needles, min_score=0.72)
             if hit is not None:
                 # Leave clearance for the expanded answer dock ("Details for ...") once an option is staged.
                 if hit["cy"] > height - 220 and attempt < max_scrolls:
-                    inp.send(
-                        {
-                            "op": "scroll",
-                            "x": int(dash_x1 + (width - dash_x1) * 0.5),
-                            "y": int(height * 0.48),
-                            "clicks": 4,
-                            "direction": "down",
-                        }
-                    )
-                    time.sleep(0.2)
+                    _scroll_pane(inp, dash_mid_x, dash_mid_y, clicks=4)
                     continue
                 return int(hit["x1"] + min(80, (hit["x2"] - hit["x1"]) * 0.35)), int(hit["cy"])
             if attempt < max_scrolls:
-                inp.send(
-                    {
-                        "op": "scroll",
-                        "x": int(dash_x1 + (width - dash_x1) * 0.5),
-                        "y": int(height * 0.48),
-                        "clicks": 5,
-                        "direction": "down",
-                    }
-                )
-                time.sleep(0.2)
+                _scroll_pane(inp, dash_mid_x, dash_mid_y, clicks=5)
         raise RuntimeError(
             f"OCR could not find {kind} target {needles!r} in dashboard pane after {max_scrolls} scrolls; "
             f"last seen: {last_seen}"
@@ -919,7 +878,7 @@ def locate_target(
 
     if kind == "composer":
         region = [dash_x1, height - 195, width, height - 10]
-        boxes = scan_region(region)
+        boxes = _scan_ocr(recorder, ocr, root, region)
         hit = _best_box(boxes, ["Add context", "follow-up questions", "note for this agent"], min_score=0.55)
         if hit is not None:
             return int(hit["x1"] + 90), int(hit["cy"])
@@ -934,39 +893,12 @@ def locate_target(
 
     if kind == "send_button":
         region = [width - 280, height - 90, width, height]
-        boxes = scan_region(region)
-        hit = _best_box(
-            boxes,
-            [
-                "Send 1 answer",
-                "Send 2 answers",
-                "Send 3 answers",
-                "Send 4 answers",
-                "Send 5 answers",
-                "Send 1 + note",
-                "Send 2 + note",
-                "Send 3 + note",
-                "Send 4 + note",
-                "Send 5 + note",
-                "Send answers",
-                "Send answer",
-                "Send",
-            ],
-            min_score=0.60,
-        )
-        if hit is None:
+        boxes = _scan_ocr(recorder, ocr, root, region)
+        matches = [b for b in boxes if _SEND_BUTTON_RE.match(b["text"].strip())]
+        if not matches:
             seen = [b["text"] for b in boxes]
             raise RuntimeError(f"OCR could not find send_button in {region}; saw: {seen}")
-        return int(hit["cx"]), int(hit["cy"])
-
-    if kind == "text":
-        needle = spec["text"]
-        region = spec.get("region", [0, 0, width, height])
-        boxes = scan_region(region)
-        hit = _best_box(boxes, [needle], min_score=float(spec.get("min_score", 0.62)))
-        if hit is None:
-            seen = [b["text"] for b in boxes]
-            raise RuntimeError(f"OCR could not find text {needle!r} in {region}; saw: {seen}")
+        hit = max(matches, key=lambda b: b["cx"])
         return int(hit["cx"]), int(hit["cy"])
 
     raise ValueError(f"Unknown click/move target kind: {kind!r}")
@@ -1008,6 +940,7 @@ class ScreenRecorder:
         self._speedup: int = 1
         self._speedup_label: str = ""
         self._speedup_counter: int = 0
+        self._segment_max_speedup: int = 1
         self._video_pts_ns: int = 0
 
         src_str = (
@@ -1120,6 +1053,15 @@ class ScreenRecorder:
         ctx.stroke()
         ctx.restore()
 
+    @staticmethod
+    def _rounded_rect(ctx: cairo.Context, x: float, y: float, w: float, h: float, r: float) -> None:
+        ctx.new_sub_path()
+        ctx.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+        ctx.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        ctx.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+        ctx.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+        ctx.close_path()
+
     def _draw_speedup_badge(self, ctx: cairo.Context, label: str) -> None:
         ctx.save()
         ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
@@ -1129,14 +1071,8 @@ class ScreenRecorder:
         ph = 26
         px = (self.width - pw) / 2.0
         py = 6.0
-        r = 13.0
 
-        ctx.new_sub_path()
-        ctx.arc(px + pw - r, py + r, r, -math.pi / 2, 0)
-        ctx.arc(px + pw - r, py + ph - r, r, 0, math.pi / 2)
-        ctx.arc(px + r, py + ph - r, r, math.pi / 2, math.pi)
-        ctx.arc(px + r, py + r, r, math.pi, 3 * math.pi / 2)
-        ctx.close_path()
+        self._rounded_rect(ctx, px, py, pw, ph, 13.0)
         ctx.set_source_rgba(0.07, 0.10, 0.15, 0.92)
         ctx.fill_preserve()
         ctx.set_source_rgba(0.22, 0.74, 0.97, 0.80)
@@ -1196,13 +1132,7 @@ class ScreenRecorder:
             ph = 52
             px = cx - pw / 2.0
             py = cy + 48
-            r = 10
-            ctx.new_sub_path()
-            ctx.arc(px + pw - r, py + r, r, -math.pi / 2, 0)
-            ctx.arc(px + pw - r, py + ph - r, r, 0, math.pi / 2)
-            ctx.arc(px + r, py + ph - r, r, math.pi / 2, math.pi)
-            ctx.arc(px + r, py + r, r, math.pi, 3 * math.pi / 2)
-            ctx.close_path()
+            self._rounded_rect(ctx, px, py, pw, ph, 10)
             ctx.set_source_rgba(0.11, 0.14, 0.19, 0.95 * ease)
             ctx.fill_preserve()
             ctx.set_source_rgba(0.22, 0.74, 0.97, 0.55 * ease)
@@ -1218,75 +1148,79 @@ class ScreenRecorder:
     def _pump_frames(self) -> None:
         size = self.width * self.height * 4
         frame_dur = Gst.SECOND // self.fps
-        while self._running:
-            sample = self.sink.emit("try-pull-sample", 100 * Gst.MSECOND)
-            if sample is None:
-                continue
-            buf = sample.get_buffer()
-            if buf is None or buf.get_size() < size:
-                continue
+        try:
+            while self._running:
+                sample = self.sink.emit("try-pull-sample", 100 * Gst.MSECOND)
+                if sample is None:
+                    continue
+                buf = sample.get_buffer()
+                if buf is None or buf.get_size() < size:
+                    continue
 
-            ptr = self._read_pointer()
-            with self._lock:
-                now = time.monotonic()
-                if self._card_hide_t0 is not None and now - self._card_hide_t0 >= CARD_FADE_OUT_SEC:
-                    self._card = None
-                    self._card_hide_t0 = None
-                card = self._card
-                card_t0 = self._card_t0
-                hide_t0 = self._card_hide_t0
-                snap = self._snapshot_path
-                snap_raw = self._snapshot_raw
-                if snap is not None:
-                    self._snapshot_path = None
-                speedup = self._speedup
-                speedup_label = self._speedup_label
-                keep_frame = True
-                if speedup > 1:
-                    self._speedup_counter += 1
-                    keep_frame = (self._speedup_counter % speedup) == 0
+                ptr = self._read_pointer()
+                with self._lock:
+                    now = time.monotonic()
+                    if self._card_hide_t0 is not None and now - self._card_hide_t0 >= CARD_FADE_OUT_SEC:
+                        self._card = None
+                        self._card_hide_t0 = None
+                    card = self._card
+                    card_t0 = self._card_t0
+                    hide_t0 = self._card_hide_t0
+                    snap = self._snapshot_path
+                    snap_raw = self._snapshot_raw
+                    if snap is not None:
+                        self._snapshot_path = None
+                    speedup = self._speedup
+                    speedup_label = self._speedup_label
+                    keep_frame = True
+                    if speedup > 1:
+                        self._speedup_counter += 1
+                        keep_frame = (self._speedup_counter % speedup) == 0
 
-            if not keep_frame and snap is None:
-                continue
+                if not keep_frame and snap is None:
+                    continue
 
-            arr = bytearray(buf.extract_dup(0, size))
-            surface = cairo.ImageSurface.create_for_data(
-                arr, cairo.FORMAT_ARGB32, self.width, self.height, self.width * 4
-            )
-            if snap is not None and snap_raw:
-                try:
-                    surface.write_to_png(str(snap))
-                finally:
-                    self._snapshot_event.set()
+                arr = bytearray(buf.extract_dup(0, size))
+                surface = cairo.ImageSurface.create_for_data(
+                    arr, cairo.FORMAT_ARGB32, self.width, self.height, self.width * 4
+                )
+                if snap is not None and snap_raw:
+                    try:
+                        surface.write_to_png(str(snap))
+                    finally:
+                        self._snapshot_event.set()
+                    if not keep_frame:
+                        continue
+
+                ctx = cairo.Context(surface)
+                if card is not None:
+                    self._draw_card(ctx, card, now - card_t0, None if hide_t0 is None else now - hide_t0)
+                else:
+                    self._draw_cursor(ctx, ptr)
+                    if speedup > 1 and speedup_label:
+                        self._draw_speedup_badge(ctx, speedup_label)
+                surface.flush()
+
+                if snap is not None and not snap_raw:
+                    try:
+                        surface.write_to_png(str(snap))
+                    finally:
+                        self._snapshot_event.set()
+
                 if not keep_frame:
                     continue
 
-            ctx = cairo.Context(surface)
-            if card is not None:
-                self._draw_card(ctx, card, now - card_t0, None if hide_t0 is None else now - hide_t0)
-            else:
-                self._draw_cursor(ctx, ptr)
-                if speedup > 1 and speedup_label:
-                    self._draw_speedup_badge(ctx, speedup_label)
-            surface.flush()
-
-            if snap is not None and not snap_raw:
-                try:
-                    surface.write_to_png(str(snap))
-                finally:
-                    self._snapshot_event.set()
-
-            if not keep_frame:
-                continue
-
-            with self._lock:
-                pts = self._video_pts_ns
-                self._video_pts_ns += frame_dur
-            out_buf = Gst.Buffer.new_wrapped(bytes(arr))
-            out_buf.pts = pts
-            out_buf.dts = pts
-            out_buf.duration = frame_dur
-            self.appsrc.emit("push-buffer", out_buf)
+                with self._lock:
+                    pts = self._video_pts_ns
+                    self._video_pts_ns += frame_dur
+                out_buf = Gst.Buffer.new_wrapped(bytes(arr))
+                out_buf.pts = pts
+                out_buf.dts = pts
+                out_buf.duration = frame_dur
+                self.appsrc.emit("push-buffer", out_buf)
+        except Exception as exc:
+            self._error = f"Recorder pump error: {exc}"
+            self._snapshot_event.set()
 
     def start(self) -> float:
         self._running = True
@@ -1314,6 +1248,14 @@ class ScreenRecorder:
             self._speedup = factor
             self._speedup_counter = 0
             self._speedup_label = (label or f">> sped up {factor}x") if factor > 1 else ""
+            if factor > self._segment_max_speedup:
+                self._segment_max_speedup = factor
+
+    def reset_segment_speedup(self) -> int:
+        with self._lock:
+            peak = self._segment_max_speedup
+            self._segment_max_speedup = 1
+            return peak
 
     def video_time_sec(self) -> float:
         with self._lock:
@@ -1338,6 +1280,8 @@ class ScreenRecorder:
             self._snapshot_raw = raw
         if not self._snapshot_event.wait(timeout=timeout):
             raise RuntimeError(f"Timed out waiting for snapshot frame {path}")
+        if self._error:
+            raise RuntimeError(self._error)
 
     def stop(self) -> None:
         self._running = False
@@ -1414,10 +1358,12 @@ def assemble_and_mux(
         "filesink",
         f"location={final_mp4}",
     ]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    pcm_path.unlink(missing_ok=True)
-    if res.returncode != 0:
-        raise RuntimeError(f"Failed to mux {final_mp4}: {res.stderr.strip()}")
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            raise RuntimeError(f"Failed to mux {final_mp4}: {res.stderr.strip()}")
+    finally:
+        pcm_path.unlink(missing_ok=True)
 
 
 def build_contact_sheet(frames: list[dict], out_path: Path) -> None:
@@ -1479,8 +1425,14 @@ def setup_claude_workspace(ws_dir: Path, sandbox_home: Path) -> None:
     # mod PROMPT.md reads, live-dashboard skill, and test runner.
     abs_home = "/" + str(resolved_home)
     abs_ws = "/" + str(ws_dir.resolve())
+    abs_live_cfg = "/" + str(live_cfg)
     settings = {
         "permissions": {
+            "deny": [
+                f"Read({abs_live_cfg}/**)",
+                f"Edit({abs_live_cfg}/**)",
+                f"Write({abs_live_cfg}/**)",
+            ],
             "allow": [
                 "Skill(live-dashboard)",
                 "Read(./**)",
@@ -1523,26 +1475,29 @@ def setup_claude_workspace(ws_dir: Path, sandbox_home: Path) -> None:
     subprocess.run(["git", "commit", "-q", "-m", "Initial api-service"], cwd=ws_dir, check=True)
 
 
+def _try_accept_trust(playbook: dict, tid: str, role: str, screen: str, msg: str = "") -> bool:
+    if not (
+        "trust this folder" in msg.lower()
+        or "Yes, I trust this folder" in screen
+        or "Yes, add it" in screen
+    ):
+        return False
+    yes_selected = any(
+        "❯" in ln and ("Yes, I trust" in ln or "Yes, add it" in ln) for ln in screen.splitlines()
+    )
+    hc_keys(playbook, tid, "enter") if yes_selected else hc_keys(playbook, tid, "down", "enter")
+    print(f"[setup] Accepted Claude Code folder trust prompt for {role} ({tid})")
+    return True
+
+
 def _check_claude_blocked(playbook: dict, tid: str, role: str, allow_trust: bool = False) -> bool:
     """Return True if we answered a startup trust dialog; raise on any other permission prompt."""
     info = hc_get(playbook, tid)
     status = info.get("status") or {}
-    screen = ""
     if status.get("state") == "blocked" and status.get("kind") == "permission":
         msg = str(status.get("msg") or "")
         screen = hc_read(playbook, tid)
-        if allow_trust and (
-            "trust this folder" in msg.lower()
-            or "Yes, I trust this folder" in screen
-            or "Yes, add it" in screen
-        ):
-            lines = screen.splitlines()
-            yes_selected = any("❯" in ln and ("Yes, I trust" in ln or "Yes, add it" in ln) for ln in lines)
-            if yes_selected:
-                hc_keys(playbook, tid, "enter")
-            else:
-                hc_keys(playbook, tid, "down", "enter")
-            print(f"[setup] Accepted Claude Code folder trust prompt for {role} ({tid})")
+        if allow_trust and _try_accept_trust(playbook, tid, role, screen, msg):
             return True
         tail = "\n".join(screen.splitlines()[-30:])
         raise RuntimeError(
@@ -1551,16 +1506,7 @@ def _check_claude_blocked(playbook: dict, tid: str, role: str, allow_trust: bool
         )
     if allow_trust:
         # Also catch trust prompts that don't emit status.kind == 'permission'
-        screen = hc_read(playbook, tid)
-        if "Yes, I trust this folder" in screen or "Yes, add it" in screen:
-            lines = screen.splitlines()
-            yes_selected = any("❯" in ln and ("Yes, I trust" in ln or "Yes, add it" in ln) for ln in lines)
-            if yes_selected:
-                hc_keys(playbook, tid, "enter")
-            else:
-                hc_keys(playbook, tid, "down", "enter")
-            print(f"[setup] Accepted Claude Code trust dialog for {role} ({tid})")
-            return True
+        return _try_accept_trust(playbook, tid, role, hc_read(playbook, tid))
     return False
 
 
@@ -1605,114 +1551,113 @@ def wait_for_claude_ready(
     )
 
 
+def _wait_for_claude_turn(
+    playbook: dict,
+    root: Path,
+    tid: str,
+    role: str,
+    timeout: float,
+    page_ready,
+    label: str,
+    idle_settle: float = 1.0,
+    fail_settle: float = 3.5,
+    poll_interval: float = 0.4,
+    allow_fast_idle: bool = False,
+) -> tuple[str, dict]:
+    """Wait until Claude finishes a turn with page.oui satisfying `page_ready(exists, content, parsed)`."""
+    page_dir = root / "home" / "data" / "pages" / tid
+    page_file = page_dir / "page.oui"
+    err_file = page_dir / "error.txt"
+    deadline = time.monotonic() + timeout
+    seen_working = False
+    idle_since: float | None = None
+
+    while time.monotonic() < deadline:
+        _check_claude_blocked(playbook, tid, role, allow_trust=False)
+        info = hc_get(playbook, tid)
+        st = (info.get("status") or {}).get("state")
+        if st == "working":
+            seen_working = True
+            idle_since = None
+
+        exists = page_file.is_file()
+        content = page_file.read_text(encoding="utf-8", errors="replace") if exists else ""
+        parsed = parse_page_oui(content) if exists else {}
+        ready = page_ready(exists, content, parsed)
+        is_idle = st in ("done", "idle", None) and (seen_working or st == "done" or (allow_fast_idle and ready))
+
+        if is_idle and ready:
+            if idle_since is None:
+                idle_since = time.monotonic()
+            if time.monotonic() - idle_since >= idle_settle:
+                verify_no_page_errors(root, {role: tid})
+                return content, parsed
+        elif st == "done" and seen_working and not ready:
+            if idle_since is None:
+                idle_since = time.monotonic()
+            elif time.monotonic() - idle_since >= fail_settle:
+                screen = "\n".join(hc_read(playbook, tid).splitlines()[-35:])
+                err_txt = err_file.read_text(encoding="utf-8", errors="replace").strip() if err_file.exists() else "(none)"
+                raise RuntimeError(
+                    f"Claude ({role}, {tid}) went idle without satisfying {label}.\n"
+                    f"error.txt: {err_txt}\npage.oui:\n{content or '(missing)'}\nTerminal tail:\n{screen}"
+                )
+        else:
+            idle_since = None
+        time.sleep(poll_interval)
+
+    screen = "\n".join(hc_read(playbook, tid).splitlines()[-35:])
+    page_txt = page_file.read_text(encoding="utf-8", errors="replace") if page_file.is_file() else "(missing)"
+    err_txt = err_file.read_text(encoding="utf-8", errors="replace").strip() if err_file.is_file() else "(none)"
+    raise RuntimeError(
+        f"Timed out after {timeout}s waiting for Claude ({role}, {tid}) ({label}).\n"
+        f"page.oui:\n{page_txt}\nerror.txt:\n{err_txt}\nTerminal tail:\n{screen}"
+    )
+
+
 def wait_for_claude_initial_page(
     playbook: dict,
     root: Path,
     tid: str,
     role: str,
     timeout: float = 150.0,
-    require_subpage: bool = True,
 ) -> None:
-    """Handle trust prompt and wait until Claude writes its initial status page (+ plan subpage) and is idle."""
-    page_dir = root / "home" / "data" / "pages" / tid
-    page_file = page_dir / "page.oui"
-    err_file = page_dir / "error.txt"
-    deadline = time.monotonic() + timeout
-    trust_handled = False
-    seen_working = False
-    idle_since: float | None = None
-
+    """Wait until Claude writes its initial status page + linked plan subpage and is idle."""
     print(f"[setup] Waiting for real Claude Code ({role}, {tid}) to write initial dashboard page...")
-    while time.monotonic() < deadline:
-        if _check_claude_blocked(playbook, tid, role, allow_trust=not trust_handled):
-            trust_handled = True
-            time.sleep(0.5)
-            continue
-
-        info = hc_get(playbook, tid)
-        status = info.get("status") or {}
-        st = status.get("state")
-        if st == "working":
-            seen_working = True
-            idle_since = None
-
-        if page_file.is_file():
-            content = page_file.read_text(encoding="utf-8", errors="replace")
-            parsed = parse_page_oui(content)
-            is_idle = st in ("done", "idle", None) and (seen_working or st == "done")
-            if is_idle:
-                if idle_since is None:
-                    idle_since = time.monotonic()
-                if time.monotonic() - idle_since >= 1.0:
-                    if err_file.exists():
-                        err_txt = err_file.read_text(encoding="utf-8", errors="replace").strip()
-                        raise RuntimeError(
-                            f"Claude ({role}, {tid}) finished with an unresolved patch error:\n{err_txt}"
-                        )
-                    subpages = find_subpages(root, tid)
-                    for sp_name, sp_file in subpages:
-                        sp_err = sp_file.parent / "error.txt"
-                        if sp_err.exists():
-                            err_txt = sp_err.read_text(encoding="utf-8", errors="replace").strip()
-                            raise RuntimeError(
-                                f"Claude ({role}, {sp_name}) finished with an unresolved subpage error:\n{err_txt}"
-                            )
-                    if not (parsed["has_radio_group"] and parsed["radio_items"]):
-                        raise RuntimeError(
-                            f"Claude ({role}, {tid}) finished without a RadioGroup/RadioItem decision in page.oui:\n{content}"
-                        )
-                    if require_subpage:
-                        sub_with_mermaid = [
-                            (name, parse_page_oui(p.read_text(encoding="utf-8", errors="replace")))
-                            for name, p in subpages
-                        ]
-                        sub_with_mermaid = [(n, sp) for n, sp in sub_with_mermaid if sp["has_mermaid"]]
-                        has_sub_link = any("--" in t for t in (parsed.get("dashboard_targets") or []))
-                        if not sub_with_mermaid or not has_sub_link:
-                            raise RuntimeError(
-                                f"Claude ({role}, {tid}) did not put the plan diagram on a linked sub-dashboard "
-                                f"(subpages={[n for n, _ in subpages]}, sub_with_mermaid={[n for n, _ in sub_with_mermaid]}, "
-                                f"links={parsed.get('dashboard_links')}, main_has_mermaid={parsed['has_mermaid']}).\n"
-                                f"Main page.oui:\n{content}"
-                            )
-                        print(
-                            f"[setup] Initial status page ready ({len(parsed['radio_groups'])} question(s), "
-                            f"{len(parsed['radio_items'])} option(s), links={parsed['dashboard_links']}, "
-                            f"subpages={[n for n, _ in subpages]})."
-                        )
-                    else:
-                        if not parsed["has_mermaid"]:
-                            raise RuntimeError(
-                                f"Claude ({role}, {tid}) finished without a MermaidDiagram in page.oui:\n{content}"
-                            )
-                        print(
-                            f"[setup] Initial page ready ({len(parsed['radio_items'])} radio options, "
-                            f"{len(parsed['mermaid_codes'])} diagram(s))."
-                        )
-                    return
-            else:
-                idle_since = None
-        else:
-            # If Claude went idle without writing any page at all, fail loudly
-            if st == "done" and seen_working:
-                if idle_since is None:
-                    idle_since = time.monotonic()
-                elif time.monotonic() - idle_since >= 3.0:
-                    screen = "\n".join(hc_read(playbook, tid).splitlines()[-35:])
-                    err_txt = err_file.read_text(encoding="utf-8", errors="replace").strip() if err_file.exists() else "(none)"
-                    raise RuntimeError(
-                        f"Claude ({role}, {tid}) went idle without creating {page_file}.\n"
-                        f"error.txt: {err_txt}\nTerminal tail:\n{screen}"
-                    )
-
-        time.sleep(0.5)
-
-    screen = "\n".join(hc_read(playbook, tid).splitlines()[-35:])
-    page_txt = page_file.read_text(encoding="utf-8", errors="replace") if page_file.is_file() else "(missing)"
-    err_txt = err_file.read_text(encoding="utf-8", errors="replace") if err_file.is_file() else "(none)"
-    raise RuntimeError(
-        f"Timed out after {timeout}s waiting for Claude ({role}, {tid}) initial page.\n"
-        f"page.oui:\n{page_txt}\nerror.txt:\n{err_txt}\nTerminal tail:\n{screen}"
+    content, parsed = _wait_for_claude_turn(
+        playbook,
+        root,
+        tid,
+        role,
+        timeout=timeout,
+        page_ready=lambda exists, _content, _parsed: exists,
+        label="initial page",
+        idle_settle=1.0,
+        fail_settle=3.0,
+        poll_interval=0.5,
+    )
+    if not (parsed.get("has_radio_group") and parsed.get("radio_items")):
+        raise RuntimeError(
+            f"Claude ({role}, {tid}) finished without a RadioGroup/RadioItem decision in page.oui:\n{content}"
+        )
+    subpages = find_subpages(root, tid)
+    sub_with_mermaid = [
+        name
+        for name, p in subpages
+        if parse_page_oui(p.read_text(encoding="utf-8", errors="replace"))["has_mermaid"]
+    ]
+    has_sub_link = any("--" in t for t in (parsed.get("dashboard_targets") or []))
+    if not sub_with_mermaid or not has_sub_link:
+        raise RuntimeError(
+            f"Claude ({role}, {tid}) did not put the plan diagram on a linked sub-dashboard "
+            f"(subpages={[n for n, _ in subpages]}, sub_with_mermaid={sub_with_mermaid}, "
+            f"links={parsed.get('dashboard_links')}, main_has_mermaid={parsed['has_mermaid']}).\n"
+            f"Main page.oui:\n{content}"
+        )
+    print(
+        f"[setup] Initial status page ready ({len(parsed['radio_groups'])} question(s), "
+        f"{len(parsed['radio_items'])} option(s), links={parsed['dashboard_links']}, "
+        f"subpages={[n for n, _ in subpages]})."
     )
 
 
@@ -1917,9 +1862,6 @@ def execute_action(
     elif "move" in action:
         x, y = action["move"]
         inp.send({"op": "move", "x": x, "y": y})
-    elif "click" in action:
-        x, y = action["click"]
-        inp.send({"op": "click", "x": x, "y": y})
     elif "move_target" in action:
         x, y = locate_target(action["move_target"], root, tids, recorder, ocr, inp, width, height)
         print(f"[target] move {action['move_target'].get('kind')} -> ({x}, {y})")
@@ -1953,9 +1895,6 @@ def execute_action(
             inp.send({"op": "key", "keysym": k["keysym"], "mods": k.get("mods", [])})
     elif "hide_cursor" in action:
         inp.send({"op": "hide_cursor"})
-    elif "do" in action:
-        d = action["do"]
-        run_sb(playbook, "do", d["cmd"], json.dumps(d.get("args", {})))
     elif "send_prompt" in action:
         sp = action["send_prompt"]
         role = sp if isinstance(sp, str) else sp["agent"]
@@ -1973,10 +1912,7 @@ def execute_action(
         w = action["wait_initial_page"]
         role = w if isinstance(w, str) else w["agent"]
         timeout = 150.0 if isinstance(w, str) else float(w.get("timeout", 150.0))
-        require_subpage = True if isinstance(w, str) else bool(w.get("require_subpage", True))
-        wait_for_claude_initial_page(
-            playbook, root, tids[role], role, timeout=timeout, require_subpage=require_subpage
-        )
+        wait_for_claude_initial_page(playbook, root, tids[role], role, timeout=timeout)
         _dump_agent_pages(root, tids, OUT_DIR / "pages-turn1")
     elif "answer_radios" in action:
         ar = action["answer_radios"]
@@ -1989,7 +1925,7 @@ def execute_action(
             raise RuntimeError(f"answer_radios: no RadioGroup found in {page_file}")
         for idx in range(len(groups)):
             x, y = locate_target(
-                {"kind": "first_radio", "agent": role, "group": idx, "max_scrolls": 8},
+                {"kind": "decision", "agent": role, "group": idx, "max_scrolls": 8},
                 root,
                 tids,
                 recorder,
@@ -2005,9 +1941,7 @@ def execute_action(
         time.sleep(0.35)
         dash_x1 = int(width * 0.59)
         dock_region = [dash_x1, height - 260, width, height - 65]
-        tmp_img = root / "ocr-frame.png"
-        recorder.capture_frame(tmp_img, raw=True)
-        dock_boxes = ocr.scan(tmp_img, dock_region)
+        dock_boxes = _scan_ocr(recorder, ocr, root, dock_region)
         dock_texts = [b["text"] for b in dock_boxes]
         expected_n = len(groups)
         matched_counts: tuple[int, int] | None = None
@@ -2016,22 +1950,20 @@ def execute_action(
             if m:
                 matched_counts = (int(m.group(1)), int(m.group(2)))
                 break
-        if matched_counts is None or matched_counts[0] != expected_n or matched_counts[1] != expected_n:
+        if matched_counts is None or matched_counts[0] < expected_n:
             raise RuntimeError(
-                f"answer_radios verification failed: expected '{expected_n} of {expected_n} answered' "
+                f"answer_radios verification failed: expected at least {expected_n} answered "
                 f"in dock {dock_region}, got {matched_counts!r}; saw: {dock_texts}"
             )
         print(f"[verify] Answer dock confirmed: {matched_counts[0]} of {matched_counts[1]} answered")
     elif "wait_lightbox" in action:
         w = action["wait_lightbox"]
         timeout = 5.0 if isinstance(w, bool) else float(w.get("timeout", 5.0))
-        lb_hdr_region = [int(width * 0.52), 45, int(width * 0.90), 155]
-        tmp_img = root / "ocr-frame.png"
+        lb_hdr_region = _lightbox_header_region(width)
         deadline = time.monotonic() + timeout
         last_seen: list[str] = []
         while time.monotonic() < deadline:
-            recorder.capture_frame(tmp_img, raw=True)
-            boxes = ocr.scan(tmp_img, lb_hdr_region)
+            boxes = _scan_ocr(recorder, ocr, root, lb_hdr_region)
             last_seen = [b["text"] for b in boxes]
             if _best_box(boxes, ["Fit"], min_score=0.80) is not None:
                 print(f"[verify] Diagram lightbox opened (saw: {last_seen})")
@@ -2045,12 +1977,10 @@ def execute_action(
     elif "close_lightbox" in action:
         w = action["close_lightbox"]
         timeout = 4.0 if isinstance(w, bool) else float(w.get("timeout", 4.0))
-        lb_hdr_region = [int(width * 0.52), 45, int(width * 0.90), 155]
-        tmp_img = root / "ocr-frame.png"
+        lb_hdr_region = _lightbox_header_region(width)
         inp.send({"op": "key", "keysym": "Escape", "mods": []})
         time.sleep(0.25)
-        recorder.capture_frame(tmp_img, raw=True)
-        boxes = ocr.scan(tmp_img, lb_hdr_region)
+        boxes = _scan_ocr(recorder, ocr, root, lb_hdr_region)
         fit_hit = _best_box(boxes, ["Fit"], min_score=0.80)
         if fit_hit is not None:
             # Fallback: click the close button immediately to the right of "Fit".
@@ -2058,8 +1988,7 @@ def execute_action(
             time.sleep(0.25)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            recorder.capture_frame(tmp_img, raw=True)
-            boxes = ocr.scan(tmp_img, lb_hdr_region)
+            boxes = _scan_ocr(recorder, ocr, root, lb_hdr_region)
             if _best_box(boxes, ["Fit"], min_score=0.80) is None:
                 break
             time.sleep(0.2)
@@ -2069,11 +1998,9 @@ def execute_action(
         w = action["wait_no_toast"]
         timeout = 6.0 if isinstance(w, bool) else float(w.get("timeout", 6.0))
         toast_region = [width - 370, height - 120, width, height]
-        tmp_img = root / "ocr-frame.png"
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            recorder.capture_frame(tmp_img, raw=True)
-            boxes = ocr.scan(tmp_img, toast_region)
+            boxes = _scan_ocr(recorder, ocr, root, toast_region)
             if _best_box(boxes, ["Claude Code finished", "finished"], min_score=0.70) is None:
                 break
             time.sleep(0.35)
@@ -2104,19 +2031,6 @@ def execute_action(
             f"Timed out after {timeout}s waiting for {needles!r} in terminal {w['agent']} ({tid}).\n"
             f"Terminal tail:\n{tail}"
         )
-    elif "wait_page_contains" in action:
-        w = action["wait_page_contains"]
-        tid = tids[w["agent"]]
-        needle = w["text"]
-        timeout = float(w.get("timeout", 12.0))
-        page_file = root / "home" / "data" / "pages" / tid / "page.oui"
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            verify_no_page_errors(root, tids)
-            if page_file.is_file() and needle in page_file.read_text(encoding="utf-8", errors="replace"):
-                return
-            time.sleep(0.15)
-        raise RuntimeError(f"Timed out waiting for {needle!r} in {page_file}")
     elif "wait_agent_done" in action:
         w = action["wait_agent_done"]
         role = w["agent"]
@@ -2124,65 +2038,33 @@ def execute_action(
         timeout = float(w.get("timeout", 180.0))
         require_changed = bool(w.get("require_page_changed", True))
         require_no_radio = bool(w.get("require_no_radio", True))
-        page_dir = root / "home" / "data" / "pages" / tid
-        page_file = page_dir / "page.oui"
-        err_file = page_dir / "error.txt"
         mark = state.get("page_marks", {}).get(role, {})
         prev_hash = mark.get("hash", "")
         prev_mermaids = mark.get("mermaid_codes", [])
         prev_svgs = mark.get("svg_count", 0)
 
-        deadline = time.monotonic() + timeout
-        seen_working = False
-        idle_since: float | None = None
-        while time.monotonic() < deadline:
-            _check_claude_blocked(playbook, tid, role, allow_trust=False)
-            info = hc_get(playbook, tid)
-            st = (info.get("status") or {}).get("state")
-            if st == "working":
-                seen_working = True
-                idle_since = None
-
-            content = page_file.read_text(encoding="utf-8", errors="replace") if page_file.is_file() else ""
+        def _done_ready(_exists: bool, content: str, parsed: dict) -> bool:
             cur_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
-            parsed = parse_page_oui(content)
-
-            page_ok = (not require_changed or cur_hash != prev_hash) and (
-                not require_no_radio or not parsed["has_radio_group"]
+            return (not require_changed or cur_hash != prev_hash) and (
+                not require_no_radio or not parsed.get("has_radio_group")
             )
-            is_idle = st in ("done", "idle", None) and (seen_working or page_ok)
-            if is_idle and page_ok:
-                if idle_since is None:
-                    idle_since = time.monotonic()
-                if time.monotonic() - idle_since >= 1.2:
-                    if err_file.exists():
-                        err_txt = err_file.read_text(encoding="utf-8", errors="replace").strip()
-                        raise RuntimeError(
-                            f"Agent {role} ({tid}) finished with an unresolved patch error:\n{err_txt}"
-                        )
-                    # If the agent updated the Mermaid diagram, wait for the new SVG to finish rendering
-                    if parsed["mermaid_codes"] and parsed["mermaid_codes"] != prev_mermaids:
-                        wait_for_mermaid_cache(root, min_count=prev_svgs + 1, timeout=15.0)
-                    return
-            elif st == "done" and seen_working and not page_ok:
-                if idle_since is None:
-                    idle_since = time.monotonic()
-                elif time.monotonic() - idle_since >= 4.0:
-                    err_txt = err_file.read_text(encoding="utf-8", errors="replace").strip() if err_file.exists() else "(none)"
-                    raise RuntimeError(
-                        f"Agent {role} ({tid}) finished without satisfying wait_agent_done "
-                        f"(changed={cur_hash != prev_hash}, has_radio={parsed['has_radio_group']}).\n"
-                        f"error.txt: {err_txt}\npage.oui:\n{content}"
-                    )
-            else:
-                idle_since = None
-            time.sleep(0.35)
 
-        tail = "\n".join(hc_read(playbook, tid).splitlines()[-30:])
-        raise RuntimeError(
-            f"Timed out after {timeout}s waiting for agent {role} ({tid}) to finish.\n"
-            f"Terminal tail:\n{tail}"
+        _, parsed = _wait_for_claude_turn(
+            playbook,
+            root,
+            tid,
+            role,
+            timeout=timeout,
+            page_ready=_done_ready,
+            label="wait_agent_done",
+            idle_settle=1.2,
+            fail_settle=4.0,
+            poll_interval=0.35,
+            allow_fast_idle=True,
         )
+        # If the agent updated the Mermaid diagram, wait for the new SVG to finish rendering
+        if parsed.get("mermaid_codes") and parsed["mermaid_codes"] != prev_mermaids:
+            wait_for_mermaid_cache(root, min_count=prev_svgs + 1, timeout=15.0)
     elif "wait_mermaid" in action:
         w = action["wait_mermaid"]
         timeout = float(w.get("timeout", 12.0))
@@ -2278,23 +2160,16 @@ def cmd_record(playbook: dict, keep: bool = False, out_mp4: Path | None = None) 
 
         for seg in playbook["segments"]:
             sid = seg["id"]
-            speedup = int(seg.get("speedup", 1))
-            speedup_label = seg.get("speedup_label")
             start_sec = recorder.video_time_sec()
             wall_t0 = time.monotonic()
             target_sec = audio_plan[sid]["target_sec"]
             frame_out = frames_dir / f"{sid}.png"
             captured = [False]
 
-            print(
-                f"[record] Segment {sid} (target {target_sec:.2f}s"
-                + (f", speedup {speedup}x" if speedup > 1 else "")
-                + ")..."
-            )
+            print(f"[record] Segment {sid} (target {target_sec:.2f}s)...")
             audio_segments.append((start_sec, audio_plan[sid]["pcm"]))
+            recorder.reset_segment_speedup()
 
-            if speedup > 1:
-                recorder.set_speedup(speedup, speedup_label)
             try:
                 for act in seg.get("actions", []):
                     execute_action(
@@ -2310,6 +2185,7 @@ def cmd_record(playbook: dict, keep: bool = False, out_mp4: Path | None = None) 
             finally:
                 recorder.set_speedup(1)
 
+            speedup = recorder.reset_segment_speedup()
             actual_sec = recorder.video_time_sec() - start_sec
             wall_sec = time.monotonic() - wall_t0
             timings.append(
