@@ -55,14 +55,22 @@ function attachCardBlockAction(cardEl, blockAction, itemLabel, keyId, ctx, block
   const act = extractButtonAction({ props: { label: itemLabel, action: blockAction } });
   const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
   const ctrlKey = (blockNode && ctx.page?.analysis?.nodeToControlKey?.get(blockNode)) || keyId;
-  return cardEl
+  const fire = (cx) => {
+    if (act.kind === "open_url") openUrl?.(cx);
+    else ctx.onAction?.(ctrlKey, act.label, act.message);
+  };
+  return ctx
+    .focusable(cardEl, keyId)
     .cursor_pointer()
     .hover((s) => (borderless ? s.opacity(0.92) : s.bg(ctx.t.hover).border_color(ctx.t.accent)))
     .active((s) => s.opacity(0.88))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click((_e, cx) => {
-      if (act.kind === "open_url") openUrl?.(cx);
-      else ctx.onAction?.(ctrlKey, act.label, act.message);
+    .focus((s) => s.border_2().border_color(ctx.t.accent))
+    .on_click((_e, cx) => fire(cx))
+    .on_key_down((e, cx) => {
+      if (e.key === "enter" || e.key === "space" || e.key === " ") {
+        fire(cx);
+        cx.stop_propagation();
+      }
     });
 }
 

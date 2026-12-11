@@ -596,15 +596,23 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
               const act = extractButtonAction({ props: { label: ip.actionLabel || ip.title, action: ip.action } });
               const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
               const itemCtrlKey = page?.analysis?.nodeToControlKey?.get(item) ?? `${keyId}-li-${idx}`;
-              row = row
+              const fire = (cx) => {
+                if (act.kind === "open_url") openUrl?.(cx);
+                else onAction?.(itemCtrlKey, act.label, act.message);
+              };
+              row = ctx
+                .focusable(row, `${keyId}-li-${idx}`)
                 .rounded(RADIUS.sm)
                 .cursor_pointer()
                 .hover((s) => s.bg(t.hover))
                 .active((s) => s.opacity(0.85))
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click((_e, cx) => {
-                  if (act.kind === "open_url") openUrl?.(cx);
-                  else onAction?.(itemCtrlKey, act.label, act.message);
+                .focus((s) => s.border_2().border_color(t.accent))
+                .on_click((_e, cx) => fire(cx))
+                .on_key_down((e, cx) => {
+                  if (e.key === "enter" || e.key === "space" || e.key === " ") {
+                    fire(cx);
+                    cx.stop_propagation();
+                  }
                 });
             }
             return row;
