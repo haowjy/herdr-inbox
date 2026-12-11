@@ -24,8 +24,9 @@ spaces:
         model: haiku
         prompt: >-
           Move session verification from legacy Postgres to Redis. Use
-          /live-dashboard to keep me posted, put the plan and diagram on its
-          own page, and ask me what you need before you change any code.
+          /live-dashboard to keep me posted, put what you found and how
+          verification works today on a linked page so the status page stays
+          focused, and ask me what you need before you change any code.
   - name: platform-ops
     agents:
       - role: eval-runner
@@ -90,19 +91,14 @@ segments:
       - wait: 0.7
       - snapshot: "status-page.png"
 
-  - id: 03-plan-popout
-    title: Plan Sub-Dashboard Popout
-    narration: "The plan gets a page of its own: one click opens the diagram in a window, so the status page stays put."
+  - id: 03-subpage-popout
+    title: Sub-Dashboard Popout
+    narration: "Detail gets a page of its own: one click opens what it found, with a diagram, in a window, so the status page stays put."
     min_duration: 6.5
     actions:
-      - click_target: { kind: plan_link, agent: auth-refactor }
-      - wait_mermaid: { min_count: 1, timeout: 15 }
-      - wait: 1.0
-      - click_target: { kind: popout_diagram, agent: auth-refactor }
-      - wait_lightbox: { timeout: 5 }
-      - move: [1280, 760]
-      - wait: 0.6
-      - snapshot: "plan-popout.png"
+      - click_target: { kind: subpage_link, agent: auth-refactor }
+      - inspect_subpage: { agent: auth-refactor, hold_sec: 2.5 }
+      - snapshot: "subpage-popout.png"
 
   - id: 04-decision
     title: Status Page Questions

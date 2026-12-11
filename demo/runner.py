@@ -285,7 +285,9 @@ def find_subpages(root: Path, tid: str) -> list[tuple[str, Path]]:
 # TTS (ElevenLabs with SHA-256 disk cache + silent fallback)
 # ---------------------------------------------------------------------------
 
-def resolve_elevenlabs_key(tts_cfg: dict) -> str:
+def resolve_elevenlabs_key(tts_cfg: dict, no_tts: bool = False) -> str:
+    if no_tts or os.environ.get("DEMO_NO_TTS", "").strip().lower() in ("1", "true", "yes"):
+        return ""
     env_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
     if env_key:
         return env_key
@@ -363,7 +365,7 @@ def generate_tts_elevenlabs(text: str, voice_id: str, model_id: str, api_key: st
     return mp3_path
 
 
-def prepare_audio(playbook: dict) -> tuple[bool, dict[str, dict]]:
+def prepare_audio(playbook: dict, no_tts: bool = False) -> tuple[bool, dict[str, dict]]:
     """Return (has_narration, {segment_id: {pcm: bytes, audio_sec: float, target_sec: float}})."""
     tts_cfg = playbook.get("tts", {})
     voice_id = tts_cfg.get("voice_id", "JBFqnCBsd6RMkjVDRZzb")
@@ -372,11 +374,12 @@ def prepare_audio(playbook: dict) -> tuple[bool, dict[str, dict]]:
     post_pad = float(tts_cfg.get("post_pad_sec", 0.6))
     key_file = tts_cfg.get("api_key_file", "~/.config/elevenlabs/api_key")
 
-    api_key = resolve_elevenlabs_key(tts_cfg)
+    api_key = resolve_elevenlabs_key(tts_cfg, no_tts=no_tts)
     has_key = bool(api_key)
     if not has_key:
+        reason = "TTS generation disabled (--no-tts)" if no_tts else f"No ElevenLabs API key found (set ELEVENLABS_API_KEY or write {key_file})"
         print(
-            f"[tts] No ElevenLabs API key found (set ELEVENLABS_API_KEY or write {key_file}). "
+            f"[tts] {reason}. "
             "Using cached takes where present; other segments are silent with fallback timings."
         )
     else:
@@ -387,19 +390,20 @@ def prepare_audio(playbook: dict) -> tuple[bool, dict[str, dict]]:
         sid = seg["id"]
         narration = (seg.get("narration") or "").strip()
         min_dur = float(seg.get("min_duration", 0.0 if not narration else fallback_sec))
-        cached = CACHE_DIR / f"{tts_cache_key(voice_id, model_id, narration)}.mp3"
+        cache_hash = tts_cache_key(voice_id, model_id, narration)
+        cached = CACHE_DIR / f"{cache_hash}.mp3"
         if narration and (has_key or (cached.is_file() and cached.stat().st_size > 0)):
             mp3_path = generate_tts_elevenlabs(narration, voice_id, model_id, api_key, CACHE_DIR)
             pcm = decode_mp3_to_pcm(mp3_path)
             audio_sec = len(pcm) / BYTES_PER_SEC
             target_sec = max(audio_sec + post_pad, min_dur)
-            print(f"[tts]   {sid}: {audio_sec:.2f}s audio -> target {target_sec:.2f}s")
+            print(f"[tts]   {sid}: {audio_sec:.2f}s audio -> target {target_sec:.2f}s ({cache_hash}.mp3)")
         else:
             pcm = b""
             audio_sec = 0.0
             target_sec = min_dur
             if narration:
-                print(f"[tts]   {sid}: uncached narration (silent, target {target_sec:.2f}s)")
+                print(f"[tts]   {sid}: uncached narration (silent, target {target_sec:.2f}s, hash={cache_hash}.mp3)")
         plan[sid] = {"pcm": pcm, "audio_sec": audio_sec, "target_sec": target_sec}
     return any(v["pcm"] for v in plan.values()), plan
 
@@ -733,25 +737,31 @@ def locate_target(
             raise RuntimeError(f"OCR could not find sidebar_card for {agent}; saw: {seen}")
         return int(max(95, hit["cx"])), int(hit["cy"])
 
-    if kind == "plan_link":
+    if kind == "subpage_link":
         links = parsed.get("dashboard_links") or []
-        sub_links = [lbl for lbl, tgt in links if "--" in tgt and lbl]
-        needles = sub_links or [lbl for lbl, _ in links if lbl] or ["Plan", "Migration plan", "View plan"]
+        sub_links = [lbl for lbl, tgt in links if tgt.startswith(f"{tid}--") and lbl]
+        if not sub_links:
+            sub_links = [lbl for lbl, tgt in links if "--" in tgt and lbl]
+        needles = sub_links or [lbl for lbl, _ in links if lbl]
+        if not needles:
+            raise RuntimeError(
+                f"page.oui for {agent} ({tid}) has no dashboard://<pageId>--<name> Button link "
+                f"(dashboard_targets={parsed.get('dashboard_targets')!r})"
+            )
         region = [dash_x1, 70, width, height - 115]
         max_scrolls = int(spec.get("max_scrolls", 8))
         last_seen: list[str] = []
         for attempt in range(max_scrolls + 1):
             boxes = _scan_ocr(recorder, ocr, root, region)
             last_seen = [b["text"] for b in boxes]
-            # Require full button text (don't match a shorter Callout title like "Plan and diagrams"
-            # against "Open plan and diagrams").
+            # Require full button text (don't match a shorter Callout or card title against a button label).
             hit = _best_box_tight(boxes, needles, max_extra=10, min_ratio=0.88, min_len_delta=2)
             if hit is not None:
                 return int(hit["cx"]), int(hit["cy"])
             if attempt < max_scrolls:
                 _scroll_pane(inp, dash_mid_x, dash_mid_y, clicks=8)
         raise RuntimeError(
-            f"OCR could not find plan_link {needles!r} in dashboard pane after {max_scrolls} scrolls; "
+            f"OCR could not find subpage_link {needles!r} in dashboard pane after {max_scrolls} scrolls; "
             f"last seen: {last_seen}"
         )
 
@@ -1718,7 +1728,7 @@ def wait_for_claude_initial_page(
     role: str,
     timeout: float = 150.0,
 ) -> None:
-    """Wait until Claude writes its initial status page + linked plan subpage and is idle."""
+    """Wait until Claude writes its initial status page + linked sub-dashboard and is idle."""
     print(f"[setup] Waiting for real Claude Code ({role}, {tid}) to write initial dashboard page...")
     content, parsed = _wait_for_claude_turn(
         playbook,
@@ -1742,10 +1752,12 @@ def wait_for_claude_initial_page(
         for name, p in subpages
         if parse_page_oui(p.read_text(encoding="utf-8", errors="replace"))["has_mermaid"]
     ]
-    has_sub_link = any("--" in t for t in (parsed.get("dashboard_targets") or []))
-    if not sub_with_mermaid or not has_sub_link:
+    has_sub_link = any(
+        t.startswith(f"{tid}--") or "--" in t for t in (parsed.get("dashboard_targets") or [])
+    )
+    if not subpages or not has_sub_link:
         raise RuntimeError(
-            f"Claude ({role}, {tid}) did not put the plan diagram on a linked sub-dashboard "
+            f"Claude ({role}, {tid}) did not create and link a sub-dashboard "
             f"(subpages={[n for n, _ in subpages]}, sub_with_mermaid={sub_with_mermaid}, "
             f"links={parsed.get('dashboard_links')}, main_has_mermaid={parsed['has_mermaid']}).\n"
             f"Main page.oui:\n{content}"
@@ -1753,7 +1765,7 @@ def wait_for_claude_initial_page(
     print(
         f"[setup] Initial status page ready ({len(parsed['radio_groups'])} question(s), "
         f"{len(parsed['radio_items'])} option(s), links={parsed['dashboard_links']}, "
-        f"subpages={[n for n, _ in subpages]})."
+        f"subpages={[n for n, _ in subpages]}, sub_with_mermaid={sub_with_mermaid})."
     )
 
 
@@ -2008,8 +2020,72 @@ def execute_action(
         w = action["wait_initial_page"]
         role = w if isinstance(w, str) else w["agent"]
         timeout = 150.0 if isinstance(w, str) else float(w.get("timeout", 150.0))
-        wait_for_claude_initial_page(playbook, root, tids[role], role, timeout=timeout)
-        _dump_agent_pages(root, tids, OUT_DIR / "pages-turn1")
+        try:
+            wait_for_claude_initial_page(playbook, root, tids[role], role, timeout=timeout)
+        finally:
+            _dump_agent_pages(root, tids, OUT_DIR / "pages-turn1")
+    elif "inspect_subpage" in action:
+        w = action["inspect_subpage"]
+        role = w if isinstance(w, str) else w.get("agent", "auth-refactor")
+        hold_sec = 2.5 if isinstance(w, str) else float(w.get("hold_sec", 2.5))
+        tid = tids[role]
+        # Wait for the popout window header to appear.
+        hdr_region = _popout_header_region(width)
+        hdr_deadline = time.monotonic() + 5.0
+        last_hdr: list[str] = []
+        while time.monotonic() < hdr_deadline:
+            hdr_boxes = _scan_ocr(recorder, ocr, root, hdr_region)
+            last_hdr = [b["text"] for b in hdr_boxes]
+            if _best_box(hdr_boxes, ["All spaces", "This space"], min_score=0.70) is not None:
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError(
+                f"Popout window did not open (missing 'All spaces'/'This space' in {hdr_region}); saw: {last_hdr}"
+            )
+        subpages = find_subpages(root, tid)
+        has_diagram = any(
+            parse_page_oui(sp_path.read_text(encoding="utf-8", errors="replace"))["has_mermaid"]
+            for _, sp_path in subpages
+        )
+        if has_diagram:
+            wait_for_mermaid_cache(root, min_count=1, timeout=15.0)
+            time.sleep(1.0)
+            x, y = locate_target(
+                {"kind": "popout_diagram", "agent": role},
+                root,
+                tids,
+                recorder,
+                ocr,
+                inp,
+                width,
+                height,
+            )
+            print(f"[target] click popout_diagram -> ({x}, {y})")
+            inp.send({"op": "click", "x": x, "y": y})
+            lb_hdr_region = _lightbox_header_region(width)
+            lb_deadline = time.monotonic() + 5.0
+            last_lb: list[str] = []
+            while time.monotonic() < lb_deadline:
+                lb_boxes = _scan_ocr(recorder, ocr, root, lb_hdr_region)
+                last_lb = [b["text"] for b in lb_boxes]
+                if _best_box(lb_boxes, ["Fit"], min_score=0.80) is not None:
+                    print(f"[verify] Diagram lightbox opened (saw: {last_lb})")
+                    break
+                time.sleep(0.2)
+            else:
+                raise RuntimeError(
+                    f"Diagram lightbox did not open within 5.0s (missing 'Fit' in {lb_hdr_region}); "
+                    f"last seen: {last_lb}"
+                )
+            inp.send({"op": "move", "x": 1280, "y": 760})
+            time.sleep(0.6)
+            state["lightbox_open"] = True
+        else:
+            print(f"[subpage] No MermaidDiagram on subpage; showing subpage for {hold_sec:.1f}s")
+            inp.send({"op": "move", "x": 1280, "y": 760})
+            time.sleep(hold_sec)
+            state["lightbox_open"] = False
     elif "answer_radios" in action:
         ar = action["answer_radios"]
         role = ar if isinstance(ar, str) else ar.get("agent", "auth-refactor")
@@ -2071,6 +2147,8 @@ def execute_action(
                 f"last seen: {last_seen}"
             )
     elif "close_lightbox" in action:
+        if state.get("lightbox_open") is False:
+            return
         w = action["close_lightbox"]
         timeout = 4.0 if isinstance(w, bool) else float(w.get("timeout", 4.0))
         lb_hdr_region = _lightbox_header_region(width)
@@ -2086,6 +2164,7 @@ def execute_action(
         while time.monotonic() < deadline:
             boxes = _scan_ocr(recorder, ocr, root, lb_hdr_region)
             if _best_box(boxes, ["Fit"], min_score=0.80) is None:
+                state["lightbox_open"] = False
                 break
             time.sleep(0.2)
         else:
@@ -2215,14 +2294,14 @@ def _dump_agent_pages(root: Path, tids: dict[str, str], out_pages: Path) -> None
             )
 
 
-def cmd_record(playbook: dict, keep: bool = False, out_mp4: Path | None = None) -> None:
+def cmd_record(playbook: dict, keep: bool = False, out_mp4: Path | None = None, no_tts: bool = False) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     frames_dir = OUT_DIR / "frames"
     if frames_dir.exists():
         shutil.rmtree(frames_dir)
     frames_dir.mkdir(parents=True, exist_ok=True)
 
-    has_narration, audio_plan = prepare_audio(playbook)
+    has_narration, audio_plan = prepare_audio(playbook, no_tts=no_tts)
 
     video = playbook.get("video", {})
     width = int(video.get("width", 1600))
@@ -2359,6 +2438,7 @@ def main() -> None:
     ap.add_argument("--playbook", default=str(DEFAULT_PLAYBOOK), help="Path to playbook YAML")
     ap.add_argument("--keep", action="store_true", help="Keep sandbox running after record")
     ap.add_argument("--out", default="", help="Optional output MP4 path (default: demo/out/demo.mp4)")
+    ap.add_argument("--no-tts", action="store_true", help="Use cached TTS only; leave uncached lines silent")
     args = ap.parse_args()
 
     playbook = yaml.safe_load(Path(args.playbook).read_text(encoding="utf-8"))
@@ -2368,7 +2448,7 @@ def main() -> None:
         cmd_down(playbook)
     elif args.command == "record":
         out_mp4 = Path(args.out).resolve() if args.out else None
-        cmd_record(playbook, keep=args.keep, out_mp4=out_mp4)
+        cmd_record(playbook, keep=args.keep, out_mp4=out_mp4, no_tts=args.no_tts)
 
 
 if __name__ == "__main__":
