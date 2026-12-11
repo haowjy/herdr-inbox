@@ -8,6 +8,7 @@ Look and feel follow the user's herdr, not React, and follow it when it changes.
 
 - **Colors:** every color comes from `theme()`. Chart series use the theme's accent, then its terminal colors (`ansi*`), in `chartPalette`; they are never React's blue ramp.
 - **Type:** sizes are herdr's own scale (`TYPE`, 11–13 px), not React's 16 px. The mod never sets a font family, so text inherits herdr's interface font, and herdr's zoom setting scales it.
+- **MermaidDiagram:** react-ui has no such component; it's ours, in both front ends. Its rendering and limits are in `mods/openui-dashboard/.context/mermaid.md`.
 - **Slice:** `Slice` in chart labels isn't supported; that still waits on the owner.
 
 ## How to check parity
@@ -22,6 +23,7 @@ A pass that grades its own screenshots isn't evidence. One such pass claimed nea
 What worked:
 
 - **Side by side:** run React's Storybook (`packages/react-ui` in the thesys `openui` repo) headless and drive it with a browser agent. Run ours in `scripts/sandbox`. Screenshot the same data at the same width.
+- **Quick check without Storybook:** the browser UI (`npm run serve`) renders a page with react-ui itself, from Lang's props, so the same `.oui` file shows React's rendering beside ours. Its colors follow react-ui's theme, not herdr's.
 - **Measured values:** take sizes, spacing and colors from React's source or its computed styles, not by eye.
 - **Lang's props, not the story's:** stories set props that OpenUI Lang never passes (`tickVariant`, `height`, `legendVariant`, …), so reset them to what `genui-lib` passes. Lang's `BarChart`, `LineChart` and `AreaChart` render React's `*Condensed` components (`genui-lib/Charts/*Condensed.ts`); compare against those.
 - **Behavior too:** check hover, Tab order, arrow keys, Escape and focus rings.
