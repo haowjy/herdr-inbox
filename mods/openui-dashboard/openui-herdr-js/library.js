@@ -557,7 +557,7 @@ export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []
       alt: z.string(),
       src: z.string().optional(),
     }),
-    description: "Image with alt text and optional URL or local path.",
+    description: "Image with alt text; src is a URL, an absolute path, or a path relative to the page folder (shots/x.png).",
   });
 
   const ImageBlock = defineComponent({
@@ -566,7 +566,7 @@ export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []
       src: z.string(),
       alt: z.string().optional(),
     }),
-    description: "Standalone image block with caption/alt fallback.",
+    description: "Standalone image block with caption/alt fallback; src as in Image.",
   });
 
   const ImageGallery = defineComponent({

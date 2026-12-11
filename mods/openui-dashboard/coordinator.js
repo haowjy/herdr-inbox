@@ -1693,9 +1693,11 @@ class DashboardCoordinator {
       }
     }
     const machine = page?.machine ?? null;
+    // A relative path is the page's own: agents put screenshots beside the
+    // page (`shots/x.png`), on whichever machine the page lives.
     if (!path.startsWith("/")) {
-      if (machine || path.includes("..") || path.includes(":")) return null;
-      path = `${appHome().replace(/\/+$/, "")}/${path}`;
+      if (!page?.pageDir || path.includes("..") || path.includes(":")) return null;
+      path = `${page.pageDir.replace(/\/+$/, "")}/${path.replace(/^\.\//, "")}`;
     }
 
     // Per page: the copy is retaken at its own page's updated_at, so two pages showing

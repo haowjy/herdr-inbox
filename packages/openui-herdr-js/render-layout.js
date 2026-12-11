@@ -426,47 +426,64 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
 
       if (compact || maxStart === 0) return row;
 
-      const makeNavBtn = (btnId, label, tip, nextIdx) => {
-        let btn = div()
+      const canPrev = startIdx > 0;
+      const canNext = startIdx < maxStart;
+      // Arrows sit in a row under the slides, never over slide text; both
+      // stay put and dim at the ends so repeated clicks land on the same spot.
+      const navBtn = (btnId, label, tip, enabled, nextIdx) =>
+        div()
           .id(btnId)
-          .w(28)
-          .h(28)
+          .size(26)
           .flex_none()
-          .rounded(RADIUS.sm)
-          .bg(t.surface)
-          .border_1()
-          .border_color(t.border)
-          .shadow_md()
           .flex()
           .items_center()
           .justify_center()
+          .rounded(RADIUS.md)
+          .border_1()
+          .border_color(t.border)
+          .bg(t.surface)
           .text_size(TYPE.md)
-          .text_color(t.foreground)
+          .text_color(enabled ? t.foreground : t.dim)
+          .opacity(enabled ? 1 : 0.5)
+          .when(interactive && enabled, (btn) =>
+            btn
+              .cursor_pointer()
+              .tooltip(tip)
+              .hover((st) => st.bg(t.hover))
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .on_click(() => setUiState(stateKey, nextIdx))
+          )
           .child(label);
-        if (interactive) {
-          btn = btn
-            .cursor_pointer()
-            .tooltip(tip)
-            .hover((s) => s.bg(t.hover))
-            .active((s) => s.opacity(0.8))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-            .on_click(() => setUiState(stateKey, nextIdx));
-        }
-        return btn;
-      };
-
-      const canPrev = startIdx > 0;
-      const canNext = startIdx < maxStart;
+      const first = startIdx + 1;
+      const last = startIdx + visibleCount;
+      const nav = div()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap(6)
+        .child(
+          div()
+            .mr(4)
+            .text_size(TYPE.xs)
+            .text_color(t.dim)
+            .child(`${first === last ? first : `${first}–${last}`} of ${slides.length}`)
+        )
+        .child(navBtn(`${keyId}-prev`, "‹", "Previous", canPrev, startIdx - 1))
+        .child(navBtn(`${keyId}-next`, "›", "Next", canNext, startIdx + 1));
 
       return div()
         .id(`${keyId}-carousel`)
-        .relative()
         .w_full()
         .min_w(0)
-        .when(interactive && maxStart > 0, (el) =>
+        .flex()
+        .flex_col()
+        .gap(8)
+        .when(interactive, (el) =>
           focusable(el, `${keyId}-carousel`)
             .rounded(RADIUS.lg)
-            .focus((s) => s.border_1().border_color(t.accent))
+            .focus((st) => st.border_1().border_color(t.accent))
             .on_key_down((e, cx) => {
               const next = navIndex(e.key, startIdx, maxStart + 1, false);
               if (next == null) return;
@@ -475,30 +492,7 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
             })
         )
         .child(row)
-        .when(canPrev, (el) =>
-          el.child(
-            div()
-              .absolute()
-              .top_0()
-              .bottom_0()
-              .left(-10)
-              .flex()
-              .items_center()
-              .child(makeNavBtn(`${keyId}-prev`, "‹", "Previous", Math.max(0, startIdx - 1)))
-          )
-        )
-        .when(canNext, (el) =>
-          el.child(
-            div()
-              .absolute()
-              .top_0()
-              .bottom_0()
-              .right(-10)
-              .flex()
-              .items_center()
-              .child(makeNavBtn(`${keyId}-next`, "›", "Next", Math.min(maxStart, startIdx + 1)))
-          )
-        );
+        .child(nav);
     }
 
     case "Modal": {

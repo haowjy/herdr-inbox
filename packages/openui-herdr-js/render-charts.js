@@ -332,11 +332,22 @@ function renderStackedLegend(items, opts) {
 }
 
 function renderChartTooltip(title, rows, opts) {
-  const { t, popoverBg, alignRight = false } = opts;
+  // `x` (percent of the parent's width) puts the card beside the hovered
+  // column or point, on whichever side has room, like Recharts' cursor-following
+  // tooltip; without it the card sits in a top corner.
+  const { t, popoverBg, alignRight = false, x = null } = opts;
   let card = div()
     .absolute()
     .top(6)
-    .when(alignRight, (el) => el.right(8), (el) => el.left(8))
+    .map((el) =>
+      x == null
+        ? alignRight
+          ? el.right(8)
+          : el.left(8)
+        : x < 50
+        ? el.left(`${x}%`).ml(12)
+        : el.right(`${100 - x}%`).mr(12)
+    )
     .min_w(132)
     .max_w(240)
     .px(10)
@@ -1141,12 +1152,27 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         );
 
       const chartWithX = div()
+        .relative()
         .flex_1()
         .min_w(0)
         .flex()
         .flex_col()
         .child(plotArea)
         .child(xLabelsRow);
+
+      if (hoveredCol >= 0 && hoveredCol < labels.length && !compact) {
+        chartWithX.child(
+          renderChartTooltip(
+            labels[hoveredCol],
+            visibleSeries.map((s) => ({
+              color: s.color,
+              label: s.category,
+              value: formatTooltipNum(s.values[hoveredCol] ?? 0),
+            })),
+            { t, popoverBg, x: ((hoveredCol + 0.5) / labels.length) * 100 }
+          )
+        );
+      }
 
       const box = div()
         .relative()
@@ -1185,19 +1211,6 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         );
       }
 
-      if (hoveredCol >= 0 && hoveredCol < labels.length && !compact) {
-        box.child(
-          renderChartTooltip(
-            labels[hoveredCol],
-            visibleSeries.map((s) => ({
-              color: s.color,
-              label: s.category,
-              value: formatTooltipNum(s.values[hoveredCol] ?? 0),
-            })),
-            { t, popoverBg, alignRight: hoveredCol < labels.length / 2 }
-          )
-        );
-      }
       return box;
     }
 
@@ -1688,6 +1701,29 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
           })
         );
 
+      const plotCol = div()
+        .relative()
+        .flex_1()
+        .min_w(0)
+        .flex()
+        .flex_col()
+        .child(plotArea)
+        .child(xLabelsRow);
+
+      if (hoveredCol >= 0 && hoveredCol < nPts && !compact) {
+        plotCol.child(
+          renderChartTooltip(
+            labels[hoveredCol],
+            visibleSeries.map((s) => ({
+              color: s.color,
+              label: s.category,
+              value: formatTooltipNum(s.values[hoveredCol] ?? 0),
+            })),
+            { t, popoverBg, x: toXPct(hoveredCol) }
+          )
+        );
+      }
+
       const box = div()
         .relative()
         .w_full()
@@ -1703,15 +1739,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
             .flex_row()
             .items_start()
             .when(Boolean(yAxis), (el) => el.child(yAxis))
-            .child(
-              div()
-                .flex_1()
-                .min_w(0)
-                .flex()
-                .flex_col()
-                .child(plotArea)
-                .child(xLabelsRow)
-            )
+            .child(plotCol)
         );
 
       const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
@@ -1733,19 +1761,6 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         );
       }
 
-      if (hoveredCol >= 0 && hoveredCol < nPts && !compact) {
-        box.child(
-          renderChartTooltip(
-            labels[hoveredCol],
-            visibleSeries.map((s) => ({
-              color: s.color,
-              label: s.category,
-              value: formatTooltipNum(s.values[hoveredCol] ?? 0),
-            })),
-            { t, popoverBg, alignRight: hoveredCol < nPts / 2 }
-          )
-        );
-      }
       return box;
     }
 
@@ -2063,6 +2078,26 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
               )
             );
 
+      const plotCol = div()
+        .relative()
+        .flex_1()
+        .min_w(0)
+        .flex()
+        .flex_col()
+        .child(plot)
+        .when(Boolean(xAxisRow), (el) => el.child(xAxisRow));
+
+      if (hoveredInfo && !compact) {
+        const rows = [
+          { color: hoveredInfo.ds.color, label: p.xLabel || "X", value: formatTooltipNum(hoveredInfo.pt.x) },
+          { color: hoveredInfo.ds.color, label: p.yLabel || "Y", value: formatTooltipNum(hoveredInfo.pt.y) },
+        ];
+        if (hoveredInfo.pt.z != null) {
+          rows.push({ color: hoveredInfo.ds.color, label: "Size", value: formatTooltipNum(hoveredInfo.pt.z) });
+        }
+        plotCol.child(renderChartTooltip(hoveredInfo.ds.name, rows, { t, popoverBg, x: hoveredInfo.xPct }));
+      }
+
       const box = div()
         .relative()
         .w_full()
@@ -2078,15 +2113,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
             .flex_row()
             .items_start()
             .when(Boolean(yAxis), (el) => el.child(yAxis))
-            .child(
-              div()
-                .flex_1()
-                .min_w(0)
-                .flex()
-                .flex_col()
-                .child(plot)
-                .when(Boolean(xAxisRow), (el) => el.child(xAxisRow))
-            )
+            .child(plotCol)
         );
 
       const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
@@ -2108,22 +2135,6 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         );
       }
 
-      if (hoveredInfo && !compact) {
-        const rows = [
-          { color: hoveredInfo.ds.color, label: p.xLabel || "X", value: formatTooltipNum(hoveredInfo.pt.x) },
-          { color: hoveredInfo.ds.color, label: p.yLabel || "Y", value: formatTooltipNum(hoveredInfo.pt.y) },
-        ];
-        if (hoveredInfo.pt.z != null) {
-          rows.push({ color: hoveredInfo.ds.color, label: "Size", value: formatTooltipNum(hoveredInfo.pt.z) });
-        }
-        box.child(
-          renderChartTooltip(hoveredInfo.ds.name, rows, {
-            t,
-            popoverBg,
-            alignRight: hoveredInfo.xPct < 50,
-          })
-        );
-      }
       return box;
     }
 
