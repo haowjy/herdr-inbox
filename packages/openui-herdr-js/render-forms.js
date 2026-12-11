@@ -222,6 +222,8 @@ function applyGroupVariant(el, variant, t, canvasBg, compact) {
 
 function renderChoiceRows(items, opts) {
   const {
+    focusable,
+    getFocusHandle,
     keyPrefix,
     kind,
     variant,
@@ -241,11 +243,16 @@ function renderChoiceRows(items, opts) {
 
   const enabledKeys = items
     .map((it, idx) => ({
+      idx,
       key: getItemKey(it?.props ?? {}, idx),
       disabled: disabled || Boolean(it?.props?.disabled),
     }))
     .filter((entry) => !entry.disabled);
 
+  const checkedIdx = items.findIndex((it, i) =>
+    isSelected(getItemKey(it?.props ?? {}, i), it?.props ?? {}, i)
+  );
+  const radioTabIdx = checkedIdx >= 0 ? checkedIdx : enabledKeys[0]?.idx ?? -1;
   for (let i = 0; i < items.length; i++) {
     const item = items[i]?.props ?? {};
     const itemKey = getItemKey(item, i);
@@ -304,12 +311,14 @@ function renderChoiceRows(items, opts) {
       row = row.opacity(0.55).cursor_not_allowed();
     } else {
       row = row
-        .tab_index(0)
+        .map((el) => focusable(el, `${keyPrefix}-${i}`))
+        // A radio group is one Tab stop, as in React: the checked radio (or the
+        // first enabled one when none is) takes it, and arrows move within.
+        .when(kind === "radio" && i !== radioTabIdx, (el) => el.tab_stop(false))
         .cursor_pointer()
         .hover((s) => s.bg(t.hover))
         .active((s) => s.bg(t.selected))
-        .focus((s) => s.border_color(t.accent))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
+        .focus((s) => s.border_color(t.accent));
 
       if (kind === "radio" || kind === "checkbox") {
         row = row.on_change(() => onSelect(itemKey, active));
@@ -326,6 +335,7 @@ function renderChoiceRows(items, opts) {
             const delta = k === "down" || k === "right" ? 1 : -1;
             const next = enabledKeys[(curPos + delta + enabledKeys.length) % enabledKeys.length];
             onSelect(next.key, false);
+            getFocusHandle(`${keyPrefix}-${next.idx}`)?.focus();
             cx.stop_propagation();
           }
         });
@@ -354,6 +364,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
     onFormSubmit,
     onAction,
     getTextState,
+    focusable,
   } = ctx;
   const p = node.props ?? {};
 
@@ -511,13 +522,12 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           btn = btn.opacity(0.35).cursor_not_allowed();
         } else {
           btn = btn
-            .tab_index(0)
+            .map((el) => focusable(el, btnId))
             .tooltip(tip)
             .cursor_pointer()
             .hover((s) => s.bg(t.hover))
             .active((s) => s.bg(t.selected))
             .focus((s) => s.border_color(t.accent))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click(() => setUiState(pageStateKey, target));
         }
         return btn;
@@ -694,11 +704,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                       .items_center()
                       .justify_between()
                       .gap(4)
-                      .tab_index(0)
+                      .map((el) => focusable(el, `${keyId}-et-${rIdx}-${cIdx}`))
                       .cursor_pointer()
                       .hover((s) => s.bg(t.hover).border_color(t.accent))
                       .focus((s) => s.border_color(t.accent))
-                      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                       .on_click(() => setUiState(cellOpenKey, !cellOpen))
                       .child(
                         div()
@@ -885,12 +894,11 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           saveBtn = saveBtn.opacity(0.45).cursor_not_allowed();
         } else {
           saveBtn = saveBtn
-            .tab_index(0)
+            .map((el) => focusable(el, `${keyId}-et-save`))
             .cursor_pointer()
             .hover((s) => s.opacity(0.88))
             .active((s) => s.opacity(0.78))
             .focus((s) => s.border_color(t.accent))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click(() => onAction?.(ctrlKey, `Save ${tableName}`, formatTableChanges()));
         }
 
@@ -936,12 +944,11 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                     .text_size(TYPE.sm)
                     .font_medium()
                     .text_color(t.foreground)
-                    .tab_index(0)
+                    .map((el) => focusable(el, `${keyId}-et-cancel`))
                     .cursor_pointer()
                     .hover((s) => s.bg(t.hover))
                     .active((s) => s.bg(t.selected))
                     .focus((s) => s.border_color(t.accent))
-                    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                     .on_click(resetChanges)
                     .child("Cancel")
                 )
@@ -1008,6 +1015,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
 
       if (p.buttons) {
         const btnEl = renderFormButtons(p.buttons, `${keyId}-btns`, {
+          focusable,
           onFormSubmit,
           validateForm,
           t,
@@ -1149,12 +1157,11 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           card = card.opacity(0.5).cursor_not_allowed();
         } else {
           card = card
-            .tab_index(0)
+            .map((el) => focusable(el, `${keyId}-opt-${i}`))
             .cursor_pointer()
             .when(!selected, (el) => el.hover((s) => s.border_color(t.muted)))
             .active((s) => s.bg(t.hover))
             .focus((s) => s.border_color(t.accent))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             .on_click(() => {
               if (multi) {
                 const arr = Array.isArray(current) ? [...current] : [];
@@ -1244,12 +1251,11 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               chip = chip.opacity(0.55).cursor_not_allowed();
             } else {
               chip = chip
-                .tab_index(0)
+                .map((el) => focusable(el, `${keyId}-chip-${i}`))
                 .cursor_pointer()
                 .hover((s) => (selected ? s.opacity(0.9) : s.bg(t.hover).border_color(t.muted)))
                 .active((s) => s.bg(t.selected))
                 .focus((s) => s.border_color(t.accent))
-                .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
                 .on_click(() => {
                   if (multi) {
                     const arr = Array.isArray(current) ? [...current] : [];
@@ -1373,7 +1379,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           thumb = thumb.cursor_not_allowed();
         } else {
           thumb = thumb
-            .tab_index(0)
+            .map((el) => focusable(el, `${keyId}-sl-thumb-${thumbIdx}`, true))
             .tooltip(String(val))
             .cursor_grab()
             .hover((s) => s.bg(t.hover).border_color(t.accent))
@@ -1608,11 +1614,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         trigger = trigger.opacity(0.55).cursor_not_allowed();
       } else {
         trigger = trigger
-          .tab_index(0)
+          .map((el) => focusable(el, `${keyId}-dp-trig`))
           .cursor_pointer()
           .hover((s) => s.bg(t.hover).border_color(hasError ? t.blocked : t.muted))
           .focus((s) => s.border_color(hasError ? t.blocked : t.accent))
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click(() => setUiState(openKey, !isOpen))
           .on_key_down((e, cx) => {
             if (e.key === "escape" && isOpen) {
@@ -1840,6 +1845,8 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const disabled = controlsDisabled || Boolean(p.disabled);
       const current = getFormField(formKey, fieldName, p.value ?? p.defaultValue ?? null);
       return renderChoiceRows(items, {
+        focusable,
+        getFocusHandle: ctx.getFocusHandle,
         keyPrefix: `${keyId}-rad`,
         kind: "radio",
         variant: p.variant ?? "clear",
@@ -1879,6 +1886,8 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const disabled = controlsDisabled || Boolean(p.disabled);
       const current = getFormField(formKey, fieldName, p.value ?? defaultCheckedMap(items));
       return renderChoiceRows(items, {
+        focusable,
+        getFocusHandle: ctx.getFocusHandle,
         keyPrefix: `${keyId}-chk`,
         kind: "checkbox",
         variant: p.variant ?? "clear",
@@ -1922,6 +1931,8 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const disabled = controlsDisabled || Boolean(p.disabled);
       const current = getFormField(formKey, fieldName, p.value ?? defaultCheckedMap(items));
       return renderChoiceRows(items, {
+        focusable,
+        getFocusHandle: ctx.getFocusHandle,
         keyPrefix: `${keyId}-sw`,
         kind: "switch",
         variant: p.variant ?? "clear",
@@ -2019,11 +2030,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         trigger = trigger.opacity(0.6).cursor_not_allowed();
       } else {
         trigger = trigger
-          .tab_index(0)
+          .map((el) => focusable(el, `${keyId}-sel-trig`))
           .cursor_pointer()
           .hover((s) => s.bg(t.hover).border_color(hasError ? t.blocked : t.muted))
           .focus((s) => s.border_color(hasError ? t.blocked : t.accent))
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click(() => {
             if (!isOpen) setUiState(hlKey, selectedIdx >= 0 ? selectedIdx : 0);
             setUiState(openKey, !isOpen);
@@ -2193,6 +2203,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .children(
           btns.map((b, i) =>
             renderButton(b, `${keyId}-b${i}`, {
+              focusable,
               t,
               page,
               ctrlKey,
@@ -2213,6 +2224,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const sent = ctrlKey ? page.sentMap?.get(ctrlKey) ?? null : null;
       const staged = ctrlKey ? page.staged?.get(ctrlKey) ?? null : null;
       return renderButton(node, keyId, {
+        focusable,
         t,
         page,
         ctrlKey,
@@ -2308,7 +2320,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         btn = btn.opacity(isSentChoice ? 0.85 : 0.45).cursor_not_allowed();
       } else {
         btn = btn
-          .tab_index(0)
+          .map((el) => focusable(el, `${keyId}-ibtn`))
           .cursor_pointer()
           .hover((s) => (isSolidFill ? s.opacity(0.88) : s.bg(hoverBg)))
           .active((s) => {
@@ -2317,7 +2329,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             return activeBorder ? next.border_color(activeBorder) : next;
           })
           .focus((s) => s.border_color(t.accent))
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => {
             if (act.kind === "open_url") {
               openUrl(cx);
@@ -2424,7 +2435,7 @@ function renderFormButtons(buttonsNode, keyId, ctx) {
 }
 
 function renderButton(node, btnId, ctx) {
-  const { t, ctrlKey, sent, staged, controlsDisabled, interactive, compact, onPress } = ctx;
+  const { t, ctrlKey, sent, staged, controlsDisabled, interactive, compact, onPress, focusable } = ctx;
   const p = node?.props ?? {};
   const act = extractButtonAction(node);
   const variant = p.variant ?? "primary";
@@ -2536,7 +2547,7 @@ function renderButton(node, btnId, ctx) {
     el = el.opacity(isSentChoice ? 0.85 : 0.45).cursor_not_allowed();
   } else {
     el = el
-      .tab_index(0)
+      .map((el) => focusable(el, btnId))
       .cursor_pointer()
       .hover((s) => (isSolidFill ? s.opacity(0.88) : s.bg(hoverBg)))
       .active((s) => {
@@ -2545,7 +2556,6 @@ function renderButton(node, btnId, ctx) {
         return activeBorder ? next.border_color(activeBorder) : next;
       })
       .focus((s) => s.border_color(t.accent))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => {
         if (act.kind === "open_url") {
           openUrl(cx);

@@ -170,6 +170,7 @@ export default class OpenUIDashboard extends View {
     // another view never releases an entity this view still renders.
     this.textStates = new Map(); // key -> { state, resetSeq? }
     this.pendingText = new Set();
+    this.focusHandles = new Map(); // control id -> FocusHandle
     coordinator.subscribe(cx);
 
     const initialProps = props() ?? {};
@@ -310,6 +311,25 @@ export default class OpenUIDashboard extends View {
           coordinator.setFormField(pageId, formKey, fieldName, state.value());
         });
         this.textStates.set(key, { state, isComposer: false, pageId });
+        taskCx.notify();
+      });
+    }
+    return null;
+  }
+
+  // Keyboard focus for an OpenUI control. Keys only reach an element that
+  // tracks a FocusHandle, and cx.focus_handle() throws inside render(), so the
+  // handle is created after this render finishes and the control picks it up
+  // on the next one.
+  getViewFocusHandle(id) {
+    const existing = this.focusHandles.get(id);
+    if (existing) return existing;
+    if (this.cx && !this.focusHandles.has(id)) {
+      this.focusHandles.set(id, null);
+      this.cx.spawn(async (taskCx) => {
+        await taskCx.sleep(0);
+        if (!this.alive) return;
+        this.focusHandles.set(id, taskCx.focus_handle());
         taskCx.notify();
       });
     }
@@ -1298,6 +1318,7 @@ export default class OpenUIDashboard extends View {
         },
         getTextState: (formKey, fieldName, spec) =>
           this.getViewFieldState(page.pageId, formKey, fieldName, spec),
+        getFocusHandle: (id) => this.getViewFocusHandle(id),
         callbacks: {
           getUiState: (key, fallback) => coordinator.getUiState(page, key, fallback),
           setUiState: (key, value) => coordinator.setUiState(page.pageId, key, value),

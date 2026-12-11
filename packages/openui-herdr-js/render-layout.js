@@ -2,8 +2,22 @@ import { div } from "gpui-kit";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 import { applyFlexProps, selectablePlain, selectableText } from "./render-shared.js";
 
+// Arrow-key movement shared by Tabs and Carousel: left/right step, home/end
+// jump; wrap only where React wraps (Radix tabs loop, the carousel doesn't).
+function navIndex(key, idx, count, wrap) {
+  let next = null;
+  if (key === "right") next = idx + 1;
+  else if (key === "left") next = idx - 1;
+  else if (key === "home") next = 0;
+  else if (key === "end") next = count - 1;
+  if (next == null) return null;
+  if (wrap) return (next + count) % count;
+  return Math.max(0, Math.min(count - 1, next));
+}
+
 export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
-  const { t, canvasBg, popoverBg, interactive, compact, renderNode, getUiState, setUiState } = ctx;
+  const { t, canvasBg, popoverBg, interactive, compact, renderNode, getUiState, setUiState, focusable, getFocusHandle } =
+    ctx;
   const p = node.props ?? {};
 
   switch (node.typeName) {
@@ -92,6 +106,10 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       const activeItem =
         items.find((it) => String(it.props.value) === activeVal) ?? items[0];
 
+      const activeIdx = items.indexOf(activeItem);
+      // Roving focus as in Radix: one handle for the tab list, tracked by the
+      // active tab, so arrows move both the selection and the focus.
+      const focusId = `${keyId}-tablist`;
       const strip = div()
         .w_full()
         .min_w(0)
@@ -124,7 +142,20 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                 .hover((s) => s.text_color(t.foreground))
                 .active((s) => s.opacity(0.8))
                 .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-                .on_click(() => setUiState(stateKey, val));
+                .on_click(() => {
+                  getFocusHandle(focusId)?.focus();
+                  setUiState(stateKey, val);
+                });
+              if (isActive) {
+                tabBtn = focusable(tabBtn, focusId)
+                  .focus((s) => s.text_color(t.accent))
+                  .on_key_down((e, cx) => {
+                    const next = navIndex(e.key, activeIdx, items.length, true);
+                    if (next == null) return;
+                    cx.stop_propagation();
+                    setUiState(stateKey, String(items[next].props.value));
+                  });
+              }
             }
             return tabBtn;
           })
@@ -205,21 +236,24 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                 .child(isOpen ? "▴" : "▾")
             );
           if (interactive) {
-            trigger = trigger
+            const toggle = () => {
+              if (isMultiple) {
+                const next = new Set(openSet);
+                if (isOpen) next.delete(val);
+                else next.add(val);
+                setUiState(stateKey, Array.from(next));
+              } else {
+                setUiState(stateKey, isOpen ? "" : val);
+              }
+            };
+            trigger = focusable(trigger, `${keyId}-acc-${idx}`)
               .cursor_pointer()
+              .rounded(RADIUS.sm)
               .hover((s) => s.opacity(0.8))
               .active((s) => s.opacity(0.65))
-              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-              .on_click(() => {
-                if (isMultiple) {
-                  const next = new Set(openSet);
-                  if (isOpen) next.delete(val);
-                  else next.add(val);
-                  setUiState(stateKey, Array.from(next));
-                } else {
-                  setUiState(stateKey, isOpen ? "" : val);
-                }
-              });
+              .focus((s) => s.bg(t.hover))
+              // GPUI turns Enter and Space on a focused element into a click.
+              .on_click(toggle);
           }
           return div()
             .w_full()
@@ -424,9 +458,21 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       const canNext = startIdx < maxStart;
 
       return div()
+        .id(`${keyId}-carousel`)
         .relative()
         .w_full()
         .min_w(0)
+        .when(interactive && maxStart > 0, (el) =>
+          focusable(el, `${keyId}-carousel`)
+            .rounded(RADIUS.lg)
+            .focus((s) => s.border_1().border_color(t.accent))
+            .on_key_down((e, cx) => {
+              const next = navIndex(e.key, startIdx, maxStart + 1, false);
+              if (next == null) return;
+              cx.stop_propagation();
+              setUiState(stateKey, next);
+            })
+        )
         .child(row)
         .when(canPrev, (el) =>
           el.child(
@@ -504,9 +550,19 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       }
 
       return div()
+        .id(`${keyId}-modal`)
         .w_full()
         .max_w(maxW)
         .min_w(0)
+        .when(interactive, (el) =>
+          focusable(el, `${keyId}-modal`)
+            .focus((s) => s.border_color(t.accent))
+            .on_key_down((e, cx) => {
+              if (e.key !== "escape") return;
+              cx.stop_propagation();
+              setUiState(stateKey, false);
+            })
+        )
         .flex()
         .flex_col()
         .rounded(12)
