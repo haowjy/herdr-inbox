@@ -1629,8 +1629,6 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
       }
 
       const xAxisRow = compact ? null : renderPositionedXAxis(ticks, toXPct, t);
-      const explicitH = !compact && Number(p.height) > 0 ? Math.max(120, Number(p.height) - 40) : null;
-      const rowsBody = explicitH != null ? div().w_full().h(explicitH).overflow_y_scrollbar().child(rowsEl) : rowsEl;
 
       const box = div()
         .relative()
@@ -1639,7 +1637,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         .flex()
         .flex_col()
         .gap(6)
-        .child(rowsBody)
+        .child(rowsEl)
         .when(Boolean(xAxisRow), (el) => el.child(xAxisRow));
 
       const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
