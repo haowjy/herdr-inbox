@@ -11,8 +11,8 @@ import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
 import {
   extractButtonAction,
   extractIconSpec,
-  iconGlyph,
   isSafeHttpUrl,
+  renderLucideIcon,
   selectablePlain,
   urlOpener,
 } from "./render-shared.js";
@@ -744,7 +744,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                           .truncate()
                           .child(String(curOpt?.label ?? curOpt?.value ?? ""))
                       )
-                      .child(div().text_size(COMPACT_TYPE.xs).text_color(t.muted).child(cellOpen ? "▴" : "▾"));
+                      .child(renderLucideIcon(cellOpen ? "chevron-up" : "chevron-down", { size: 12, color: t.muted }));
 
                     const cellMenu = div()
                       .min_w(140)
@@ -782,7 +782,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
                               setUiState(cellOpenKey, false);
                             })
                             .child(String(o.label ?? o.value))
-                            .when(isSel, (el) => el.child(div().text_color(t.accent).child("✓")));
+                            .when(isSel, (el) => el.child(renderLucideIcon("check", { size: 12, color: t.accent })));
                         })
                       );
 
@@ -1258,7 +1258,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               : current === val;
             const itemDisabled = disabled || Boolean(item.disabled);
             const spec = item.icon ? extractIconSpec(item.icon) : null;
-            const glyph = spec && (spec.name || spec.category) ? iconGlyph(spec.name, spec.category) : null;
+            const hasIcon = Boolean(spec && (spec.name || spec.category));
 
             let chip = BaseButton.new(`${keyId}-chip-${i}`)
               .flex()
@@ -1275,7 +1275,9 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
               .font_medium()
               .text_color(itemDisabled ? t.dim : t.foreground)
               .disabled(itemDisabled)
-              .when(Boolean(glyph), (el) => el.child(div().text_size(TYPE.xs).child(glyph)))
+              .when(hasIcon, (el) =>
+                el.child(renderLucideIcon(spec, { size: 14, color: itemDisabled ? t.dim : t.foreground }))
+              )
               .child(lbl);
 
             if (itemDisabled) {
@@ -1953,11 +1955,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
             .border_color(checked ? t.accent : t.muted)
             .bg(checked ? t.accent : t.surface)
             .when(checked, (el) =>
-              el
-                .text_size(COMPACT_TYPE.xs)
-                .font_semibold()
-                .text_color(t.accent_foreground)
-                .child("✓")
+              el.child(renderLucideIcon("check", { size: 11, color: t.accent_foreground }))
             ),
         onSelect: (itemName, checked) => {
           setFormField(formKey, fieldName, { ...(current || {}), [itemName]: !checked });
@@ -2319,14 +2317,16 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
           : size === "large"
           ? RADIUS.lg
           : RADIUS.md;
-      const fontSize =
-        size === "3-extra-small" || size === "2-extra-small"
-          ? COMPACT_TYPE.xs
+      const iconPx =
+        size === "3-extra-small"
+          ? 12
+          : size === "2-extra-small"
+          ? 13
           : size === "extra-small"
-          ? TYPE.xs
+          ? 14
           : size === "large"
-          ? TYPE.lg
-          : TYPE.sm;
+          ? 18
+          : 16;
       const isOpenUrl = act.kind === "open_url";
       const isSelected = Boolean(!isOpenUrl && staged && staged.message === act.message);
       const isSentChoice = Boolean(!isOpenUrl && !isSelected && sent && sent.message === act.message);
@@ -2341,7 +2341,6 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       );
 
       const spec = extractIconSpec(p.icon);
-      const glyph = iconGlyph(spec.name, spec.category);
       const hasShadow = !disabled && Boolean(bg) && variant === "primary" && !isDestructive;
 
       let btn = BaseButton.new(`${keyId}-ibtn`)
@@ -2356,11 +2355,9 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(fontSize)
-        .font_semibold()
         .text_color(fg)
         .disabled(disabled)
-        .child(glyph);
+        .child(renderLucideIcon(spec, { size: iconPx, color: fg }));
 
       if (p.name) {
         btn = btn.tooltip(isOpenUrl && act.url ? `${p.name} (${act.url})` : String(p.name));
@@ -2556,9 +2553,10 @@ function renderButton(node, btnId, ctx) {
   const hasShadow = !disabled && !compact && Boolean(bg) && variant === "primary" && !isDestructive;
 
   const leftSpec = p.iconLeft ? extractIconSpec(p.iconLeft) : null;
-  const leftGlyph = leftSpec && (leftSpec.name || leftSpec.category) ? iconGlyph(leftSpec.name, leftSpec.category) : null;
+  const hasLeftIcon = Boolean(leftSpec && (leftSpec.name || leftSpec.category));
   const rightSpec = p.iconRight ? extractIconSpec(p.iconRight) : null;
-  const rightGlyph = rightSpec && (rightSpec.name || rightSpec.category) ? iconGlyph(rightSpec.name, rightSpec.category) : null;
+  const hasRightIcon = Boolean(rightSpec && (rightSpec.name || rightSpec.category));
+  const btnIconPx = size === "extra-small" || size === "small" ? 13 : size === "large" ? 16 : 14;
 
   let el = BaseButton.new(btnId)
     .flex()
@@ -2578,14 +2576,14 @@ function renderButton(node, btnId, ctx) {
     .text_color(fg)
     .disabled(disabled)
     .when(isSelected, (b) =>
-      b.child(div().text_color(isSolidFill ? fg : t.accent).font_semibold().child("✓"))
+      b.child(renderLucideIcon("check", { size: btnIconPx, color: isSolidFill ? fg : t.accent }))
     )
     .when(isSentChoice, (b) =>
-      b.child(div().text_color(t.done).font_semibold().child("✓"))
+      b.child(renderLucideIcon("check", { size: btnIconPx, color: t.done }))
     )
-    .when(Boolean(leftGlyph), (b) => b.child(div().text_size(fontSize).child(leftGlyph)))
+    .when(hasLeftIcon, (b) => b.child(renderLucideIcon(leftSpec, { size: btnIconPx, color: fg })))
     .child(act.label)
-    .when(Boolean(rightGlyph), (b) => b.child(div().text_size(fontSize).child(rightGlyph)));
+    .when(hasRightIcon, (b) => b.child(renderLucideIcon(rightSpec, { size: btnIconPx, color: fg })));
 
   if (p.tooltip) {
     el = el.tooltip(String(p.tooltip));

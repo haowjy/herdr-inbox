@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { COMPACT_TYPE, RADIUS, TYPE } from "./ui-tokens.js";
-import { applyFlexProps, selectablePlain, selectableText } from "./render-shared.js";
+import { applyFlexProps, renderLucideIcon, selectablePlain, selectableText } from "./render-shared.js";
 
 // Arrow-key movement shared by Tabs and Carousel: left/right step, home/end
 // jump; wrap only where React wraps (Radix tabs loop, the carousel doesn't).
@@ -230,11 +230,10 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
                 .child(String(it.props.trigger ?? val))
             )
             .child(
-              div()
-                .flex_none()
-                .text_size(TYPE.xs)
-                .text_color(t.foreground)
-                .child(isOpen ? "▴" : "▾")
+              renderLucideIcon(isOpen ? "chevron-up" : "chevron-down", {
+                size: 16,
+                color: t.foreground,
+              })
             );
           if (interactive) {
             const toggle = () => {
