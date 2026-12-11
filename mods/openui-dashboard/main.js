@@ -345,7 +345,25 @@ export default class OpenUIDashboard extends View {
                 value: String(initial),
               });
         state.on("change", () => {
-          coordinator.setFormField(pageId, formKey, fieldName, state.value());
+          let val = state.value();
+          if (spec?.numeric) {
+            let clean = "";
+            let hasDot = false;
+            for (let i = 0; i < val.length; i++) {
+              const ch = val[i];
+              if (ch >= "0" && ch <= "9") clean += ch;
+              else if (ch === "-" && clean.length === 0) clean += ch;
+              else if (ch === "." && !hasDot) {
+                clean += ch;
+                hasDot = true;
+              }
+            }
+            if (clean !== val) {
+              state.set_value(clean);
+              val = clean;
+            }
+          }
+          coordinator.setFormField(pageId, formKey, fieldName, val);
         });
         this.textStates.set(key, { state, isComposer: false, pageId });
         taskCx.notify();
