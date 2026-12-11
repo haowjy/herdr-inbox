@@ -10,7 +10,7 @@ tts:
   model_id: "eleven_v4"
   api_key_file: "~/.config/elevenlabs/api_key"
   fallback_segment_sec: 5.5
-  post_pad_sec: 0.6
+  post_pad_sec: 0.45
 
 # Spaces and agents created by `scripts/demo-video up`.
 # `auth-refactor` runs a real Claude Code session in a throwaway api-service git repo.
@@ -24,13 +24,9 @@ spaces:
         model: haiku
         initial_timeout: 150
         prompt: >-
-          Use /live-dashboard to plan moving session verification in this repo
-          from legacy Postgres to Redis. Keep the page concise: show the plan as
-          a MermaidDiagram and ask me one decision (using RadioGroup) on how
-          existing sessions should move over, with your recommendation first,
-          before changing any code. Once I answer, implement the change, run
-          npm test, and update the dashboard with progress, the updated diagram,
-          and test results.
+          Move session verification from legacy Postgres to Redis. Use
+          /live-dashboard to show me the plan as a diagram and ask me how
+          existing sessions should move over before you change any code.
   - name: platform-ops
     agents:
       - role: eval-runner
@@ -46,9 +42,6 @@ spaces:
 
 # Space shown when recording starts.
 focus_space: api-service
-# Agent whose page is opened once before recording, so its Mermaid diagrams are
-# rendered and cached and the take shows no spinner.
-prewarm_agent: auth-refactor
 
 # Each segment runs its actions, then holds until its narration ends
 # (min_duration when it has no audio). Dynamic UI targets (move_target,
@@ -71,11 +64,17 @@ segments:
       - wait: 0.5
 
   - id: 01-sidebar
-    title: Sidebar Dashboards
+    title: Prompt & Sidebar Dashboards
     narration: "herdr is a desktop app for terminals and coding agents. With Open UI Dashboard, each agent keeps a live page: its plan, its questions, its results. When one needs you, its card shows it's waiting."
     min_duration: 10.0
     actions:
-      - wait: 0.6
+      - wait: 0.5
+      - send_prompt: auth-refactor
+      - wait: 0.9
+      - speedup: { factor: 6, label: "sped up 6x" }
+      - wait_initial_page: { agent: auth-refactor, timeout: 150 }
+      - speedup: { factor: 1 }
+      - wait: 0.4
       - move_target: { kind: sidebar_card, agent: auth-refactor }
       - wait: 0.8
       - snapshot: true
@@ -83,10 +82,11 @@ segments:
   - id: 02-open-page
     title: Split Page Beside Terminal
     narration: "Click it, and the agent's page opens right beside its terminal."
-    min_duration: 5.0
+    min_duration: 4.3
     actions:
       - click_target: { kind: sidebar_card, agent: auth-refactor }
-      - wait: 1.0
+      - wait_mermaid: { min_count: 1, timeout: 15 }
+      - wait: 0.4
       - snapshot: true
 
   - id: 03-diagram
@@ -110,14 +110,14 @@ segments:
   - id: 05-pick-and-note
     title: Pick Option & Add Note
     narration: "Pick an option, add a note if you want."
-    min_duration: 5.5
+    min_duration: 5.0
     actions:
       - click_target: { kind: first_radio, agent: auth-refactor }
-      - wait: 0.4
+      - wait: 0.25
       - click_target: { kind: composer, agent: auth-refactor }
-      - wait: 0.3
-      - type: "keep the old store read-only"
-      - wait: 0.5
+      - wait: 0.2
+      - type: { text: "keep the old store read-only", char_delay: 0.025 }
+      - wait: 0.35
       - snapshot: true
 
   - id: 06-send-and-enter
@@ -152,7 +152,7 @@ segments:
     min_duration: 7.5
     actions:
       - wait: 0.6
-      - scroll: { x: 1220, y: 500, clicks: 8, direction: down }
+      - scroll: { x: 1220, y: 500, clicks: 14, direction: down }
       - wait: 0.6
       - snapshot: true
 

@@ -3,8 +3,8 @@
 
 Subcommands:
   up       Start isolated headless sandbox, install mod, create throwaway api-service repo,
-           launch real Claude Code + background scenery workers, wait for Claude's initial
-           plan diagram & decision page, and pre-warm Mermaid.
+           launch real Claude Code + background scenery workers, and wait for Claude's
+           interactive prompt.
   record   Generate TTS (or silent fallback), run `up`, record the playbook with
            GStreamer + Cairo cursor, speed-up badge and title/end card overlay,
            mux video+audio into demo/out/demo.mp4, and build demo/out/contact-sheet.png.
@@ -107,6 +107,18 @@ def hc_read(playbook: dict, tid: str) -> str:
 
 def hc_keys(playbook: dict, tid: str, *keys: str) -> None:
     run_sb(playbook, "hc", "keys", tid, *keys, capture=True)
+
+
+def hc_send(playbook: dict, tid: str, text: str) -> None:
+    run_sb(playbook, "hc", "send", tid, text, capture=True)
+
+
+def _agent_prompt(playbook: dict, role: str) -> str:
+    for sp in playbook.get("spaces", []):
+        for ag in sp.get("agents", []):
+            if ag.get("role") == role and ag.get("prompt"):
+                return str(ag["prompt"]).strip()
+    raise KeyError(f"No prompt configured for agent {role!r}")
 
 
 # ---------------------------------------------------------------------------
@@ -549,7 +561,7 @@ def locate_target(
     parsed = parse_page_oui(page_file.read_text(encoding="utf-8", errors="replace")) if page_file.is_file() else {}
     tmp_img = root / "ocr-frame.png"
 
-    dash_x1 = int(width * 0.56)
+    dash_x1 = int(width * 0.59)
 
     def scan_region(region: list[int]) -> list[dict]:
         recorder.capture_frame(tmp_img, raw=True)
@@ -605,6 +617,20 @@ def locate_target(
             last_seen = [b["text"] for b in boxes]
             hit = _best_box(boxes, needles, min_score=0.58)
             if hit is not None:
+                # If the decision card is barely peeking above the bottom dock, scroll it
+                # up into view so all radio options are visible.
+                if kind == "decision" and hit["cy"] > height - 260 and attempt < max_scrolls:
+                    inp.send(
+                        {
+                            "op": "scroll",
+                            "x": int(dash_x1 + (width - dash_x1) * 0.5),
+                            "y": int(height * 0.48),
+                            "clicks": 5,
+                            "direction": "down",
+                        }
+                    )
+                    time.sleep(0.25)
+                    continue
                 return int(hit["x1"] + min(80, (hit["x2"] - hit["x1"]) * 0.35)), int(hit["cy"])
             if attempt < max_scrolls:
                 inp.send(
@@ -1251,6 +1277,47 @@ def _check_claude_blocked(playbook: dict, tid: str, role: str, allow_trust: bool
     return False
 
 
+def wait_for_claude_ready(
+    playbook: dict,
+    tid: str,
+    role: str,
+    timeout: float = 60.0,
+) -> None:
+    """Handle trust dialog and wait until interactive Claude Code is ready at its prompt."""
+    deadline = time.monotonic() + timeout
+    trust_handled = False
+    ready_since: float | None = None
+
+    print(f"[setup] Waiting for Claude Code ({role}, {tid}) to reach interactive prompt...")
+    while time.monotonic() < deadline:
+        if _check_claude_blocked(playbook, tid, role, allow_trust=not trust_handled):
+            trust_handled = True
+            ready_since = None
+            time.sleep(0.5)
+            continue
+
+        info = hc_get(playbook, tid)
+        st = (info.get("status") or {}).get("state")
+        screen = hc_read(playbook, tid)
+        in_trust = "Yes, I trust this folder" in screen or "Yes, add it" in screen
+        has_prompt = "❯" in screen and "Claude Code" in screen and not in_trust
+        if has_prompt and st in ("idle", "done", None):
+            if ready_since is None:
+                ready_since = time.monotonic()
+            if time.monotonic() - ready_since >= 0.8:
+                print(f"[setup] Claude Code ({role}, {tid}) is ready at interactive prompt.")
+                return
+        else:
+            ready_since = None
+        time.sleep(0.35)
+
+    tail = "\n".join(hc_read(playbook, tid).splitlines()[-35:])
+    raise RuntimeError(
+        f"Timed out after {timeout}s waiting for Claude Code ({role}, {tid}) interactive prompt.\n"
+        f"Terminal tail:\n{tail}"
+    )
+
+
 def wait_for_claude_initial_page(
     playbook: dict,
     root: Path,
@@ -1349,7 +1416,7 @@ def _bg_worker_argv(role: str, state: str) -> list[str]:
 
 
 def setup_sandbox(playbook: dict) -> tuple[Path, dict[str, str], InputClient]:
-    """Tear down any old demo sandbox, start fresh, install mod, launch agents, pre-warm Mermaid."""
+    """Tear down any old demo sandbox, start fresh, install mod, launch agents, wait for prompt."""
     run_sb(playbook, "down", check=False)
     root = sb_root(playbook)
     home = root / "home"
@@ -1417,14 +1484,12 @@ def setup_sandbox(playbook: dict) -> tuple[Path, dict[str, str], InputClient]:
             if mode == "claude":
                 setup_claude_workspace(ws_dir, home)
                 model = ag.get("model", "haiku")
-                prompt_text = ag["prompt"].strip()
                 argv = [
                     "env",
                     f"HERDR_APP_HOME={home}",
                     CLAUDE_BIN,
                     "--model",
                     model,
-                    prompt_text,
                 ]
                 claude_agents.append(ag)
             else:
@@ -1494,38 +1559,14 @@ def setup_sandbox(playbook: dict) -> tuple[Path, dict[str, str], InputClient]:
                         root, tids[ag["role"]], REPO_ROOT / ag["initial_patch"], "init"
                     )
 
-        # Wait for real Claude Code agent(s) to finish their initial plan + decision page
+        # Wait for real Claude Code agent(s) to reach their interactive prompt
         for ag in claude_agents:
-            wait_for_claude_initial_page(
+            wait_for_claude_ready(
                 playbook,
-                root,
                 tids[ag["role"]],
                 ag["role"],
-                timeout=float(ag.get("initial_timeout", 150.0)),
+                timeout=float(ag.get("ready_timeout", 60.0)),
             )
-
-        # Pre-warm Mermaid render so the spinner is never in the take
-        prewarm_role = playbook.get("prewarm_agent")
-        if prewarm_role and prewarm_role in tids:
-            tid = tids[prewarm_role]
-            print(f"[setup] Pre-warming Mermaid diagram for {prewarm_role} ({tid})...")
-            run_sb(
-                playbook,
-                "do",
-                "tab.new",
-                json.dumps(
-                    {
-                        "name": "prewarm",
-                        "mod": "openui-dashboard",
-                        "props": {"mode": "page", "page": tid},
-                    }
-                ),
-                capture=True,
-            )
-            svgs = wait_for_mermaid_cache(root, min_count=1, timeout=15.0)
-            print(f"[setup] Mermaid cache warmed ({len(svgs)} SVG ready).")
-            run_sb(playbook, "do", "tab.close", "{}", capture=True)
-            time.sleep(0.5)
 
         verify_no_page_errors(root, tids)
     except Exception:
@@ -1583,7 +1624,11 @@ def execute_action(
             }
         )
     elif "type" in action:
-        inp.send({"op": "type", "text": str(action["type"])})
+        t = action["type"]
+        if isinstance(t, dict):
+            inp.send({"op": "type", "text": str(t["text"]), "char_delay": float(t.get("char_delay", 0.042))})
+        else:
+            inp.send({"op": "type", "text": str(t)})
     elif "key" in action:
         k = action["key"]
         if isinstance(k, str):
@@ -1595,6 +1640,24 @@ def execute_action(
     elif "do" in action:
         d = action["do"]
         run_sb(playbook, "do", d["cmd"], json.dumps(d.get("args", {})))
+    elif "send_prompt" in action:
+        sp = action["send_prompt"]
+        role = sp if isinstance(sp, str) else sp["agent"]
+        tid = tids[role]
+        prompt_text = _agent_prompt(playbook, role)
+        print(f"[action] send_prompt -> {role} ({tid})")
+        hc_send(playbook, tid, prompt_text)
+    elif "speedup" in action:
+        sp = action["speedup"]
+        if isinstance(sp, dict):
+            recorder.set_speedup(int(sp.get("factor", 1)), sp.get("label"))
+        else:
+            recorder.set_speedup(int(sp))
+    elif "wait_initial_page" in action:
+        w = action["wait_initial_page"]
+        role = w if isinstance(w, str) else w["agent"]
+        timeout = 150.0 if isinstance(w, str) else float(w.get("timeout", 150.0))
+        wait_for_claude_initial_page(playbook, root, tids[role], role, timeout=timeout)
     elif "mark_page" in action:
         role = action["mark_page"]
         tid = tids[role]
@@ -1801,8 +1864,7 @@ def cmd_record(playbook: dict, keep: bool = False) -> None:
                 while recorder.video_time_sec() - start_sec < target_sec:
                     time.sleep(0.05)
             finally:
-                if speedup > 1:
-                    recorder.set_speedup(1)
+                recorder.set_speedup(1)
 
             actual_sec = recorder.video_time_sec() - start_sec
             wall_sec = time.monotonic() - wall_t0
