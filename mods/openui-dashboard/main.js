@@ -201,6 +201,7 @@ export default class OpenUIDashboard extends View {
     this.textStates = new Map(); // key -> { state, resetSeq? }
     this.focusedTextKeys = new Set();
     this.pendingText = new Set();
+    this.pendingFieldSpecs = new Map();
     this.focusHandles = new Map(); // control id -> FocusHandle
     this.scrollHandles = new Map(); // control id -> ScrollHandle
     // What the composer writes to, per page: a staged answer's key, or absent for the general note.
@@ -327,42 +328,78 @@ export default class OpenUIDashboard extends View {
   getViewFieldState(pageId, formKey, fieldName, spec) {
     if (!pageId || !formKey || !fieldName || checking()) return null;
     const key = `field::${pageId}::${formKey}::${fieldName}`;
+    const wantKind = spec?.kind === "textarea" ? "textarea" : "input";
+    const wantMasked = wantKind === "input" && spec?.type === "password";
+    const wantStep = wantKind === "input" && spec?.type === "number" ? 1 : null;
+    const wantRows = wantKind === "textarea" ? spec?.rows ?? 3 : null;
     const existing = this.textStates.get(key);
     if (existing) {
-      existing.onChange = spec?.onChange ?? null;
-      existing.numeric = Boolean(spec?.numeric);
-      return existing.state;
+      if (existing.kind !== wantKind) {
+        this.textStates.delete(key);
+        this.focusedTextKeys.delete(key);
+        try {
+          existing.state.release?.();
+        } catch {}
+      } else {
+        existing.onChange = spec?.onChange ?? null;
+        existing.numeric = Boolean(spec?.numeric);
+        if (wantKind === "input") {
+          if (existing.masked !== wantMasked) {
+            existing.state.set_masked?.(wantMasked);
+            existing.masked = wantMasked;
+          }
+          if (existing.step !== wantStep) {
+            existing.state.set_step?.(wantStep);
+            existing.step = wantStep;
+          }
+        } else if (existing.rows !== wantRows) {
+          existing.state.set_rows?.(wantRows);
+          existing.rows = wantRows;
+        }
+        return existing.state;
+      }
     }
+    this.pendingFieldSpecs.set(key, spec ?? {});
     if (!this.pendingText.has(key) && this.cx) {
       this.pendingText.add(key);
       this.cx.spawn(async (taskCx) => {
         await taskCx.sleep(0);
         this.pendingText.delete(key);
+        const latestSpec = this.pendingFieldSpecs.get(key) ?? spec ?? {};
+        this.pendingFieldSpecs.delete(key);
         if (!this.alive || this.textStates.has(key)) return;
+        const kind = latestSpec.kind === "textarea" ? "textarea" : "input";
+        const masked = kind === "input" && latestSpec.type === "password";
+        const step = kind === "input" && latestSpec.type === "number" ? 1 : null;
+        const rows = kind === "textarea" ? latestSpec.rows ?? 3 : null;
         const page = coordinator.pages.get(pageId);
         const initial =
-          coordinator.getFormField(page, formKey, fieldName, spec?.value ?? "") ?? "";
+          coordinator.getFormField(page, formKey, fieldName, latestSpec.value ?? "") ?? "";
         const state =
-          spec?.kind === "textarea"
+          kind === "textarea"
             ? TextareaState.new({
-                placeholder: String(spec.placeholder ?? ""),
+                placeholder: String(latestSpec.placeholder ?? ""),
                 value: String(initial),
-                rows: spec.rows ?? 3,
+                rows,
               })
             : InputState.new({
-                placeholder: String(spec?.placeholder ?? ""),
+                placeholder: String(latestSpec.placeholder ?? ""),
                 value: String(initial),
               });
-        if (spec?.kind !== "textarea") {
-          if (spec?.type === "password") state.set_masked(true);
-          if (spec?.type === "number") state.set_step(1);
+        if (kind === "input") {
+          if (masked) state.set_masked(true);
+          if (step != null) state.set_step(step);
         }
         const entry = {
           state,
+          kind,
+          masked,
+          step,
+          rows,
           isComposer: false,
           pageId,
-          onChange: spec?.onChange ?? null,
-          numeric: Boolean(spec?.numeric),
+          onChange: latestSpec.onChange ?? null,
+          numeric: Boolean(latestSpec.numeric),
         };
         state.on("change", () => {
           let val = state.value();
