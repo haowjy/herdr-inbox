@@ -132,54 +132,30 @@ function renderPositionedXAxis(ticks, toXPct, t) {
     .h(18)
     .mt(5)
     .children(
-      ticks.map((tk) =>
-        div()
+      ticks.map((tk) => {
+        const xp = toXPct(tk);
+        const label = div()
+          .text_size(TYPE.xs)
+          .text_color(t.muted)
+          .whitespace_nowrap()
+          .child(formatCompactNum(tk));
+        if (xp <= 2.5) {
+          return div().absolute().top(0).left(0).child(label);
+        }
+        if (xp >= 97.5) {
+          return div().absolute().top(0).right(0).child(label);
+        }
+        return div()
           .absolute()
           .top(0)
-          .left(pctStr(toXPct(tk)))
+          .left(pctStr(xp))
           .ml(-32)
           .w(64)
           .flex()
           .justify_center()
-          .child(
-            div()
-              .text_size(TYPE.xs)
-              .text_color(t.muted)
-              .whitespace_nowrap()
-              .child(formatCompactNum(tk))
-          )
-      )
+          .child(label);
+      })
     );
-}
-
-function computeNiceTicks(rawMin, rawMax, targetCount = 4) {
-  let lo = Number.isFinite(rawMin) ? rawMin : 0;
-  let hi = Number.isFinite(rawMax) ? rawMax : 1;
-  if (lo === hi) {
-    if (lo === 0) hi = 1;
-    else if (lo > 0) lo = 0;
-    else hi = 0;
-  }
-  const range = hi - lo;
-  const roughStep = range / Math.max(1, targetCount - 1);
-  const mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
-  const norm = roughStep / mag;
-  let niceNorm = 10;
-  if (norm <= 1) niceNorm = 1;
-  else if (norm <= 2) niceNorm = 2;
-  else if (norm <= 2.5) niceNorm = 2.5;
-  else if (norm <= 5) niceNorm = 5;
-  const step = niceNorm * mag;
-
-  const niceMin = Math.floor(lo / step) * step;
-  const niceMax = Math.ceil(hi / step) * step;
-  const ticks = [];
-  const count = Math.min(12, Math.round((niceMax - niceMin) / step));
-  for (let i = 0; i <= count; i++) {
-    const val = niceMin + i * step;
-    ticks.push(Math.abs(val) < step * 1e-6 ? 0 : Number(val.toPrecision(10)));
-  }
-  return { min: ticks[0], max: ticks[ticks.length - 1], ticks };
 }
 
 function normalizeSeries(rawSeries, clampNonNegative = false) {
@@ -221,15 +197,17 @@ function normalizeSlices(rawLabels, rawValues) {
     .filter(Boolean);
 }
 
-function hexGradientFill(color, topHexAlpha = "8c", bottomHexAlpha = "08") {
+function hexGradientFill(color, topHexAlpha = "99", bottomHexAlpha = "08", startPos = 0, endPos = 1) {
   if (typeof color === "string" && /^#[0-9a-fA-F]{6}$/.test(color)) {
+    const s0 = Math.max(0, Math.min(0.95, startPos));
+    const s1 = Math.max(s0 + 0.04, Math.min(1, endPos));
     return Background.linear_gradient(
       180,
-      Background.stop(color + topHexAlpha, 0),
-      Background.stop(color + bottomHexAlpha, 1)
+      Background.stop(color + topHexAlpha, s0),
+      Background.stop(color + bottomHexAlpha, s1)
     );
   }
-  return Background.solid(color).opacity(0.28);
+  return Background.solid(color).opacity(0.35);
 }
 
 function hashString(str) {
@@ -1080,6 +1058,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
     case "BarChart": {
       const labels = Array.isArray(p.labels) ? p.labels : [];
       const seriesList = normalizeSeries(p.series, true);
+      if (labels.length === 0 || seriesList.length === 0) return div();
       const stateBase = chartStateBaseKey(keyId, node, seriesList.map((s) => s.category));
       const hiddenKey = `${stateBase}-hidden`;
       const hoverKey = `${stateBase}-hover`;
@@ -1102,32 +1081,17 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
           for (const v of s.values) if (v > rawMax) rawMax = v;
         }
       }
-      const { max: yMax, ticks } = computeNiceTicks(0, rawMax <= 0 ? 1 : rawMax, 4);
-      const chartH = compact ? 64 : Math.min(260, Math.max(130, Number(p.height) || 180));
+      const chartH = compact ? 64 : Math.max(80, Number(p.height) ? Number(p.height) - 36 : 260);
+      const yTickTarget = Math.max(2, Math.floor(chartH / 40));
+      const { max: yMax, ticks } = computeTightTicks(0, rawMax <= 0 ? 1 : rawMax, yTickTarget);
+      const toYPct = (v) => ((yMax - v) / Math.max(1e-6, yMax)) * 100;
 
-      const gridYPcts = ticks.map((tk) => ((yMax - tk) / Math.max(1e-6, yMax)) * 100);
-      const denseCols = labels.length > 7;
-      const barW = isStacked
-        ? compact
-          ? 14
-          : denseCols
-          ? 18
-          : 26
-        : visibleSeries.length > 2
-        ? denseCols
-          ? 8
-          : 12
-        : visibleSeries.length > 1
-        ? denseCols
-          ? 11
-          : 16
-        : compact
-        ? 12
-        : 24;
+      const gridYPcts = ticks.filter((tk) => tk > 0).map((tk) => toYPct(tk));
+      const denseCols = labels.length > 12;
+      const maxBarW = compact ? 10 : 16;
 
       const cols = labels.map((lbl, li) => {
         const isColHovered = hoveredCol === li;
-        const isDimmed = hoveredCol >= 0 && !isColHovered;
         let barGroup;
         if (isStacked) {
           const segs = [];
@@ -1135,55 +1099,76 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
             const s = visibleSeries[i];
             const v = s.values[li] ?? 0;
             if (v <= 0) continue;
-            const hPx = Math.max(3, Math.round((v / yMax) * (chartH - 6)));
+            const hPx = Math.max(3, Math.round((v / yMax) * chartH));
             segs.push(
               div()
                 .relative()
-                .w(barW)
+                .w_full()
+                .max_w(maxBarW)
                 .h(hPx)
                 .when(segs.length === 0, (el) => el.rounded_t(RADIUS.sm))
                 .bg(s.color)
-                .child(
-                  div()
-                    .absolute()
-                    .top(4)
-                    .bottom(4)
-                    .left("50%")
-                    .w(1)
-                    .bg("#ffffff")
-                    .opacity(0.22)
+                .when(hPx >= 12, (el) =>
+                  el.child(
+                    div()
+                      .absolute()
+                      .top(4)
+                      .bottom(4)
+                      .left("50%")
+                      .w(1)
+                      .bg("#ffffff")
+                      .opacity(0.22)
+                  )
                 )
             );
           }
-          barGroup = div().flex().flex_col().items_center().justify_end().children(segs);
+          barGroup = div()
+            .w_full()
+            .px(denseCols ? 1 : 4)
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_end()
+            .children(segs);
         } else {
           barGroup = div()
+            .w_full()
+            .px(denseCols ? 1 : 4)
             .flex()
             .flex_row()
             .items_end()
             .justify_center()
-            .gap(denseCols ? 2 : 3)
             .children(
               visibleSeries.map((s) => {
                 const v = s.values[li] ?? 0;
-                const hPx = v > 0 ? Math.max(3, Math.round((v / yMax) * (chartH - 6))) : 0;
+                const hPx = v > 0 ? Math.max(3, Math.round((v / yMax) * chartH)) : 0;
                 return div()
-                  .relative()
-                  .w(compact ? 9 : barW)
-                  .h(hPx)
-                  .rounded_t(RADIUS.sm)
-                  .bg(s.color)
-                  .when(hPx >= 12, (el) =>
-                    el.child(
-                      div()
-                        .absolute()
-                        .top(4)
-                        .bottom(4)
-                        .left("50%")
-                        .w(1)
-                        .bg("#ffffff")
-                        .opacity(0.22)
-                    )
+                  .flex_1()
+                  .min_w(0)
+                  .px(denseCols ? 0.5 : 1)
+                  .flex()
+                  .justify_center()
+                  .items_end()
+                  .child(
+                    div()
+                      .relative()
+                      .w_full()
+                      .max_w(maxBarW)
+                      .h(hPx)
+                      .rounded_t(RADIUS.sm)
+                      .bg(s.color)
+                      .when(hPx >= 12, (el) =>
+                        el.child(
+                          div()
+                            .absolute()
+                            .top(4)
+                            .bottom(4)
+                            .left("50%")
+                            .w(1)
+                            .bg("#ffffff")
+                            .opacity(0.22)
+                        )
+                      )
                   );
               })
             );
@@ -1198,7 +1183,6 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
           .justify_center()
           .rounded_t(RADIUS.sm)
           .when(isColHovered, (el) => el.bg(t.raised).opacity(0.95))
-          .when(isDimmed, (el) => el.opacity(0.55))
           .child(barGroup);
 
         if (interactive && !compact) {
@@ -1210,24 +1194,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         return col;
       });
 
-      const yAxis = compact
-        ? null
-        : div()
-            .h(chartH)
-            .pr(8)
-            .flex()
-            .flex_col()
-            .justify_between()
-            .items_end()
-            .flex_none()
-            .children(
-              [...ticks].reverse().map((tk) =>
-                div()
-                  .text_size(COMPACT_TYPE.xs)
-                  .text_color(t.dim)
-                  .child(formatCompactNum(tk))
-              )
-            );
+      const yAxis = compact ? null : renderPositionedYAxis(ticks, toYPct, chartH, t);
 
       const plotArea = div()
         .relative()
@@ -1238,13 +1205,13 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         .flex()
         .flex_row()
         .items_end()
-        .gap(denseCols ? 3 : 6)
+        .gap(denseCols ? 2 : 6)
         .px(4)
         .border_b_1()
         .border_color(t.border);
 
       if (canPaintPath()) {
-        plotArea.child(buildDashedHGrid(gridYPcts.slice(1), t.border));
+        plotArea.child(buildDashedHGrid(gridYPcts, t.border));
       }
       plotArea.children(cols);
 
@@ -1253,7 +1220,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         .w_full()
         .flex()
         .flex_row()
-        .gap(denseCols ? 3 : 6)
+        .gap(denseCols ? 2 : 6)
         .px(4)
         .pt(5)
         .children(
@@ -1307,6 +1274,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         .flex()
         .flex_col()
         .gap(8)
+        .when(!compact && Boolean(p.yLabel), (el) =>
+          el.child(div().text_size(TYPE.xs).text_color(t.muted).child(String(p.yLabel)))
+        )
         .child(
           div()
             .w_full()
@@ -1316,10 +1286,18 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
             .items_start()
             .when(Boolean(yAxis), (el) => el.child(yAxis))
             .child(chartWithX)
+        )
+        .when(!compact && Boolean(p.xLabel), (el) =>
+          el.child(
+            div()
+              .w_full()
+              .flex()
+              .justify_center()
+              .text_size(TYPE.xs)
+              .text_color(t.muted)
+              .child(String(p.xLabel))
+          )
         );
-
-      const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
-      if (axisCap) box.child(axisCap);
 
       if (seriesList.length > 0 && !compact) {
         box.child(
@@ -1343,6 +1321,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
     case "HorizontalBarChart": {
       const labels = Array.isArray(p.labels) ? p.labels : [];
       const seriesList = normalizeSeries(p.series, false);
+      if (labels.length === 0 || seriesList.length === 0) return div();
       const stateBase = chartStateBaseKey(keyId, node, seriesList.map((s) => s.category));
       const hiddenKey = `${stateBase}-hidden`;
       const hoverKey = `${stateBase}-hover`;
@@ -1376,13 +1355,13 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
           }
         }
       }
-      const { min: xMin, max: xMax, ticks } = computeNiceTicks(rawMin, rawMax === rawMin ? 1 : rawMax, 5);
+      const { min: xMin, max: xMax, ticks } = computeTightTicks(rawMin, rawMax === rawMin ? 1 : rawMax, 10);
       const xSpan = Math.max(1e-6, xMax - xMin);
-      const zeroPct = ((0 - xMin) / xSpan) * 100;
-      const gridXPcts = ticks.map((tk) => ((tk - xMin) / xSpan) * 100);
-      const hasNeg = xMin < 0;
+      const toXPct = (v) => ((v - xMin) / xSpan) * 100;
+      const zeroPct = toXPct(0);
+      const gridXPcts = ticks.map((tk) => toXPct(tk));
 
-      const barH = compact ? 7 : isStacked ? 14 : visibleSeries.length > 2 ? 10 : 12;
+      const barH = compact ? 7 : 16;
 
       const rowsEl = div()
         .relative()
@@ -1390,24 +1369,13 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         .min_w(0)
         .flex()
         .flex_col()
-        .gap(compact ? 6 : 10)
+        .gap(compact ? 6 : 16)
         .pb(6)
         .border_b_1()
         .border_color(t.border);
 
       if (canPaintPath()) {
         rowsEl.child(buildDashedVGrid(gridXPcts, t.border));
-      }
-      if (hasNeg) {
-        rowsEl.child(
-          div()
-            .absolute()
-            .top(0)
-            .bottom(0)
-            .left(pctStr(zeroPct))
-            .w(1)
-            .bg(t.border)
-        );
       }
 
       for (let li = 0; li < labels.length; li++) {
@@ -1418,14 +1386,14 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
           .min_w(0)
           .flex()
           .flex_col()
-          .gap(4)
+          .gap(compact ? 3 : 10)
           .py(2)
           .rounded(RADIUS.sm)
           .when(isRowHovered, (el) => el.bg(t.raised).opacity(0.95))
           .when(isDimmed, (el) => el.opacity(0.55))
           .child(
             div()
-              .text_size(compact ? COMPACT_TYPE.xs : TYPE.xs)
+              .text_size(compact ? COMPACT_TYPE.xs : TYPE.sm)
               .text_color(t.muted)
               .child(selectablePlain(`${keyId}-hbl-${li}`, labels[li], sel, t.muted))
           );
@@ -1551,22 +1519,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         rowsEl.child(row);
       }
 
-      const xAxisRow = compact
-        ? null
-        : div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .justify_between()
-            .pt(4)
-            .children(
-              ticks.map((tk) =>
-                div()
-                  .text_size(COMPACT_TYPE.xs)
-                  .text_color(t.dim)
-                  .child(formatCompactNum(tk))
-              )
-            );
+      const xAxisRow = compact ? null : renderPositionedXAxis(ticks, toXPct, t);
+      const explicitH = !compact && Number(p.height) > 0 ? Math.max(120, Number(p.height) - 40) : null;
+      const rowsBody = explicitH != null ? div().w_full().h(explicitH).overflow_y_scrollbar().child(rowsEl) : rowsEl;
 
       const box = div()
         .relative()
@@ -1575,7 +1530,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         .flex()
         .flex_col()
         .gap(6)
-        .child(rowsEl)
+        .child(rowsBody)
         .when(Boolean(xAxisRow), (el) => el.child(xAxisRow));
 
       const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
@@ -1619,6 +1574,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
       const variant = p.variant ?? "natural";
       const labels = Array.isArray(p.labels) ? p.labels : [];
       const seriesList = normalizeSeries(p.series, false);
+      if (labels.length === 0 || seriesList.length === 0) return div();
       const stateBase = chartStateBaseKey(keyId, node, seriesList.map((s) => s.category));
       const hiddenKey = `${stateBase}-hidden`;
       const hoverKey = `${stateBase}-hover`;
@@ -1658,9 +1614,10 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         }
       }
 
-      const { min: yMin, max: yMax, ticks } = computeNiceTicks(rawMin, rawMax === rawMin ? 1 : rawMax, 4);
+      const chartH = compact ? 64 : Math.max(80, Number(p.height) ? Number(p.height) - 36 : 260);
+      const yTickTarget = Math.max(2, Math.floor(chartH / 40));
+      const { min: yMin, max: yMax, ticks } = computeTightTicks(rawMin, rawMax === rawMin ? 1 : rawMax, yTickTarget);
       const ySpan = Math.max(1e-6, yMax - yMin);
-      const chartH = compact ? 64 : Math.min(260, Math.max(130, Number(p.height) || 180));
 
       const padTop = 5;
       const padBot = 3;
@@ -1699,6 +1656,8 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
                 if (botVals) botPts.push({ x, y: toYPct(botVals[i] ?? 0) });
               }
               let fillPath = null;
+              let gradStart = 0;
+              let gradEnd = 1;
               if (isArea) {
                 const fillBuilder = PathBuilder.fill();
                 fillBuilder.move_to(pctStr(topPts[0].x), pctStr(topPts[0].y));
@@ -1707,11 +1666,19 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
                 appendSeriesCurve(fillBuilder, botPts, variant, true);
                 fillBuilder.close();
                 fillPath = fillBuilder.build();
+                gradStart = Math.min(...topPts.map((pt) => pt.y)) / 100;
+                gradEnd = Math.max(...botPts.map((pt) => pt.y)) / 100;
               }
               const strokeBuilder = PathBuilder.stroke(2);
               strokeBuilder.move_to(pctStr(topPts[0].x), pctStr(topPts[0].y));
               appendSeriesCurve(strokeBuilder, topPts, variant, false);
-              seriesPaths.push({ origIdx: s.origIdx, fillPath, strokePath: strokeBuilder.build() });
+              seriesPaths.push({
+                origIdx: s.origIdx,
+                fillPath,
+                gradStart,
+                gradEnd,
+                strokePath: strokeBuilder.build(),
+              });
             });
           }
           return { gridPath: gridBuilder.build(), seriesPaths };
@@ -1721,20 +1688,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         for (const sp of cached.seriesPaths) {
           const color = palette[sp.origIdx % palette.length];
           if (sp.fillPath) {
-            plotArea.child(paintPathEl(sp.fillPath, hexGradientFill(color, "88", "08")));
+            plotArea.child(paintPathEl(sp.fillPath, hexGradientFill(color, "99", "08", sp.gradStart, sp.gradEnd)));
           }
           plotArea.child(paintPathEl(sp.strokePath, color));
-        }
-
-        // Hover crosshair vertical dashed line
-        if (hoveredCol >= 0 && hoveredCol < nPts && !compact) {
-          const cxPct = toXPct(hoveredCol);
-          const chPath = PathBuilder.stroke(1)
-            .dash_array([3, 3])
-            .move_to(pctStr(cxPct), "0%")
-            .line_to(pctStr(cxPct), "100%")
-            .build();
-          plotArea.child(paintPathEl(chPath, Background.solid(t.muted).opacity(0.65)));
         }
       }
 
@@ -1783,24 +1739,7 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         );
       }
 
-      const yAxis = compact
-        ? null
-        : div()
-            .h(chartH)
-            .pr(8)
-            .flex()
-            .flex_col()
-            .justify_between()
-            .items_end()
-            .flex_none()
-            .children(
-              [...ticks].reverse().map((tk) =>
-                div()
-                  .text_size(COMPACT_TYPE.xs)
-                  .text_color(t.dim)
-                  .child(formatCompactNum(tk))
-              )
-            );
+      const yAxis = compact ? null : renderPositionedYAxis(ticks, toYPct, chartH, t);
 
       const thinX = labels.length > (compact ? 8 : 12);
       const xLabelsRow = div()
@@ -1859,6 +1798,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         .flex()
         .flex_col()
         .gap(8)
+        .when(!compact && Boolean(p.yLabel), (el) =>
+          el.child(div().text_size(TYPE.xs).text_color(t.muted).child(String(p.yLabel)))
+        )
         .child(
           div()
             .w_full()
@@ -1868,10 +1810,18 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
             .items_start()
             .when(Boolean(yAxis), (el) => el.child(yAxis))
             .child(plotCol)
+        )
+        .when(!compact && Boolean(p.xLabel), (el) =>
+          el.child(
+            div()
+              .w_full()
+              .flex()
+              .justify_center()
+              .text_size(TYPE.xs)
+              .text_color(t.muted)
+              .child(String(p.xLabel))
+          )
         );
-
-      const axisCap = renderAxisCaption(p.xLabel, p.yLabel, t, compact);
-      if (axisCap) box.child(axisCap);
 
       if (seriesList.length > 0 && !compact) {
         box.child(
