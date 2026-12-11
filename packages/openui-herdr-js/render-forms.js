@@ -2922,7 +2922,8 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const isArea = node.typeName === "TextArea";
       const isPassword = !isArea && p.type === "password";
       const fieldName = String(p.name ?? keyId);
-      const formKey = activeFormKey || keyId;
+      const stmtScope = ctx.getActiveStmtId?.();
+      const formKey = activeFormKey || (stmtScope ? `stmt:${stmtScope}` : keyId);
       const disabled = controlsDisabled || Boolean(p.disabled);
       const hasError = Boolean(getFieldError(formKey, fieldName) || p.hasError);
       const size = p.size ?? "medium";

@@ -161,11 +161,12 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
 
   const controls = [];
   const nodeToControlKey = new WeakMap();
-  const formMeta = new Map(); // formKey -> { label, message, defaults: Map }
+  const formMeta = new Map(); // formKey -> { label, message, formName, defaults: Map, textFields: Set }
   // A RadioGroup is one question wherever it sits (alone, in a Form, in an
   // Accordion): its own control, chip and details. questionKey -> { name,
   // question, options: Map(value -> label) }.
   const choiceMeta = new Map();
+  const standaloneTextFields = new Map(); // "stmt:<id>" -> Set<fieldName>
   const perStmtCount = new Map();
 
   function nextKey(stmtId) {
@@ -267,9 +268,38 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     }
   }
 
-  function walk(node, enclosingStmt, insideButtons, question = "") {
+  function collectTextFields(node, out) {
+    if (!node || typeof node !== "object") return;
+    const p = node.props ?? {};
+    if (node.typeName === "Input" || node.typeName === "TextArea") {
+      const fieldName = String(p.name ?? "");
+      if (fieldName) out.add(fieldName);
+      return;
+    }
+    for (const val of Object.values(p)) {
+      if (Array.isArray(val)) {
+        for (const item of val) {
+          if (item?.typeName !== "Form") collectTextFields(item, out);
+        }
+      } else if (val && typeof val === "object" && val.type === "element" && val.typeName !== "Form") {
+        collectTextFields(val, out);
+      }
+    }
+  }
+
+  function walk(node, enclosingStmt, insideButtons, question = "", insideForm = false) {
     if (!node || typeof node !== "object") return;
     const stmt = node.statementId || enclosingStmt;
+
+    if (!insideForm && (node.typeName === "Input" || node.typeName === "TextArea")) {
+      const fieldName = String(node.props?.name ?? "");
+      if (fieldName && stmt) {
+        const scope = `stmt:${stmt}`;
+        if (!standaloneTextFields.has(scope)) standaloneTextFields.set(scope, new Set());
+        standaloneTextFields.get(scope).add(fieldName);
+      }
+      return;
+    }
 
     if (node.typeName === "RadioGroup") {
       const ctrl = { ...nextKey(stmt), kind: "choice", question: question || String(node.props?.name ?? "") };
@@ -291,12 +321,12 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
       const kids = Array.isArray(node.props?.children) ? node.props.children : [];
       const header = kids.find((k) => k?.typeName === "CardHeader");
       const title = String(header?.props?.title ?? "").trim();
-      for (const k of kids) walk(k, stmt, insideButtons, title || question);
+      for (const k of kids) walk(k, stmt, insideButtons, title || question, insideForm);
       return;
     }
 
     if (node.typeName === "FormControl") {
-      walk(node.props?.input, stmt, insideButtons, String(node.props?.label ?? ""));
+      walk(node.props?.input, stmt, insideButtons, String(node.props?.label ?? ""), insideForm);
       return;
     }
 
@@ -338,7 +368,7 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
       // The form's questions are controls of their own; the form itself is one
       // only when it has other fields (a name, a date) to send together.
       const fields = Array.isArray(node.props?.fields) ? node.props.fields : [];
-      for (const f of fields) walk(f, stmt, insideButtons);
+      for (const f of fields) walk(f, stmt, insideButtons, "", true);
       const defaults = new Map();
       if (!hasFormField(node)) return;
       const ctrl = { ...nextKey(stmt), kind: "form" };
@@ -346,15 +376,20 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
       nodeToControlKey.set(node, ctrl.key);
       if (annotate) node._ctrlKey = ctrl.key;
       collectDefaults(node, defaults);
+      const textFields = new Set();
+      collectTextFields(node, textFields);
       const firstBtn = Array.isArray(node.props?.buttons?.props?.buttons)
         ? node.props.buttons.props.buttons[0]
         : null;
       const btnAct = firstBtn ? extractButtonAction(firstBtn) : null;
-      const formName = String(node.props?.name ?? stmt);
+      const explicitName = String(node.props?.name ?? "").trim();
+      const formName = explicitName || stmt;
       formMeta.set(ctrl.key, {
         label: btnAct?.message || btnAct?.label || formName,
         message: btnAct?.message || btnAct?.label || formName,
+        formName: explicitName,
         defaults,
+        textFields,
       });
       return;
     }
@@ -372,19 +407,19 @@ export function analyzeControls(root, sourceText, { annotate = false } = {}) {
     const props = node.props;
     if (!props || typeof props !== "object") return;
     if (node.typeName === "CompositeCardItem" && props.footer?.button) {
-      walk(props.footer.button, stmt, insideButtons);
+      walk(props.footer.button, stmt, insideButtons, "", insideForm);
     }
     for (const val of Object.values(props)) {
       if (Array.isArray(val)) {
-        for (const item of val) walk(item, stmt, insideButtons, question);
+        for (const item of val) walk(item, stmt, insideButtons, question, insideForm);
       } else if (val && typeof val === "object" && val.type === "element") {
-        walk(val, stmt, insideButtons, question);
+        walk(val, stmt, insideButtons, question, insideForm);
       }
     }
   }
 
-  if (root) walk(root, "root", false);
-  return { controls, nodeToControlKey, stmtHashes, formMeta, choiceMeta };
+  if (root) walk(root, "root", false, "", false);
+  return { controls, nodeToControlKey, stmtHashes, formMeta, choiceMeta, standaloneTextFields };
 }
 
 export function serializeFormMeta(formMeta) {

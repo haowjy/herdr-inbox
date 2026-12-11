@@ -83,6 +83,7 @@ export function renderOpenUI(page, opts = {}) {
   const controlsDisabled = !interactive;
   const nowMs = Date.now();
   let seq = 0;
+  let activeStmtId = null;
 
   function isHighlighted(node) {
     if (!interactive || !node?.statementId) return false;
@@ -136,32 +137,39 @@ export function renderOpenUI(page, opts = {}) {
     },
     registerFocusTarget,
     focusable,
+    getActiveStmtId: () => activeStmtId,
   };
 
   function renderNode(node, activeFormKey = null) {
     if (!node || typeof node !== "object") return null;
-    const keyId = ctx.nextId();
+    const prevStmtId = activeStmtId;
+    if (node.statementId) activeStmtId = node.statementId;
+    try {
+      const keyId = ctx.nextId();
 
-    let rendered = null;
-    for (const fn of RENDERERS) {
-      rendered = fn(node, keyId, activeFormKey, ctx);
-      if (rendered != null) break;
+      let rendered = null;
+      for (const fn of RENDERERS) {
+        rendered = fn(node, keyId, activeFormKey, ctx);
+        if (rendered != null) break;
+      }
+
+      if (rendered == null) {
+        rendered = div()
+          .px(8)
+          .py(4)
+          .rounded(RADIUS.sm)
+          .bg(t.raised)
+          .border_1()
+          .border_color(t.border)
+          .text_size(TYPE.xs)
+          .text_color(t.muted)
+          .child(`[${node.typeName ?? "Unknown"}]`);
+      }
+
+      return wrapHighlight(rendered, node);
+    } finally {
+      activeStmtId = prevStmtId;
     }
-
-    if (rendered == null) {
-      rendered = div()
-        .px(8)
-        .py(4)
-        .rounded(RADIUS.sm)
-        .bg(t.raised)
-        .border_1()
-        .border_color(t.border)
-        .text_size(TYPE.xs)
-        .text_color(t.muted)
-        .child(`[${node.typeName ?? "Unknown"}]`);
-    }
-
-    return wrapHighlight(rendered, node);
   }
 
   setRenderHooks({

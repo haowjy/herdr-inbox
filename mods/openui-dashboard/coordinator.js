@@ -1050,7 +1050,49 @@ class DashboardCoordinator {
     const formValues = new Map();
     if (existingState?.formValues) {
       for (const [k, v] of existingState.formValues) {
-        if (sameSource || validKeys.has(k)) formValues.set(k, v);
+        if (sameSource || validKeys.has(k)) {
+          formValues.set(k, v);
+        } else if (k.startsWith("stmt:")) {
+          // Preserve standalone text drafts while their statement and field name remain.
+          const allowedFields = analysis.standaloneTextFields?.get(k);
+          if (allowedFields && v instanceof Map) {
+            const kept = new Map();
+            for (const [fn, val] of v) {
+              if (allowedFields.has(fn) && typeof val === "string") kept.set(fn, val);
+            }
+            if (kept.size > 0) formValues.set(k, kept);
+          }
+        }
+      }
+      // For a changed Form, preserve text drafts only when (statement, formName) matches
+      // uniquely across the patch; staged answers still require the exact unchanged control key.
+      if (!sameSource && existingState.analysis?.formMeta && analysis.formMeta) {
+        const indexForms = (a) => {
+          const byOwner = new Map(); // "stmt\0formName" -> control | null (ambiguous)
+          for (const c of a.controls ?? []) {
+            if (c.kind !== "form") continue;
+            const name = a.formMeta?.get(c.key)?.formName ?? "";
+            if (!name) continue;
+            const owner = `${c.statement}\0${name}`;
+            byOwner.set(owner, byOwner.has(owner) ? null : c);
+          }
+          return byOwner;
+        };
+        const prevForms = indexForms(existingState.analysis);
+        const nextForms = indexForms(analysis);
+        for (const [owner, nextCtrl] of nextForms) {
+          if (!nextCtrl || formValues.has(nextCtrl.key)) continue;
+          const prevCtrl = prevForms.get(owner);
+          if (!prevCtrl) continue;
+          const prevFields = existingState.formValues.get(prevCtrl.key);
+          const nextTextFields = analysis.formMeta.get(nextCtrl.key)?.textFields;
+          if (!prevFields || !nextTextFields) continue;
+          const kept = new Map();
+          for (const [fn, val] of prevFields) {
+            if (nextTextFields.has(fn) && typeof val === "string") kept.set(fn, val);
+          }
+          if (kept.size > 0) formValues.set(nextCtrl.key, kept);
+        }
       }
     }
     const composerNote = existingState?.composerNote ?? "";

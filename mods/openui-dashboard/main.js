@@ -371,18 +371,18 @@ export default class OpenUIDashboard extends View {
         const step = kind === "input" && latestSpec.type === "number" ? 1 : null;
         const rows = kind === "textarea" ? latestSpec.rows ?? 3 : null;
         const page = coordinator.pages.get(pageId);
-        const initial =
-          coordinator.getFormField(page, formKey, fieldName, latestSpec.value ?? "") ?? "";
+        const rawInitial = coordinator.getFormField(page, formKey, fieldName, latestSpec.value ?? "");
+        const initial = typeof rawInitial === "string" ? rawInitial : String(latestSpec.value ?? "");
         const state =
           kind === "textarea"
             ? TextareaState.new({
                 placeholder: String(latestSpec.placeholder ?? ""),
-                value: String(initial),
+                value: initial,
                 rows,
               })
             : InputState.new({
                 placeholder: String(latestSpec.placeholder ?? ""),
-                value: String(initial),
+                value: initial,
               });
         if (kind === "input") {
           if (masked) state.set_masked(true);
@@ -396,6 +396,8 @@ export default class OpenUIDashboard extends View {
           rows,
           isComposer: false,
           pageId,
+          formKey,
+          fieldName,
           onChange: latestSpec.onChange ?? null,
           numeric: Boolean(latestSpec.numeric),
         };
@@ -472,6 +474,31 @@ export default class OpenUIDashboard extends View {
     }
     for (const id of [...this.pendingFocus]) {
       if (!seenIds.has(id)) this.pendingFocus.delete(id);
+    }
+  }
+
+  // Release native text handles for removed standalone fields or patched forms so
+  // removed fields cannot reappear with stale text and old handles do not leak.
+  prunePageTextStates(page) {
+    if (!page?.pageId) return;
+    const validControls = new Set((page.analysis?.controls ?? []).map((c) => c.key));
+    const standalone = page.analysis?.standaloneTextFields;
+    for (const [key, entry] of [...this.textStates.entries()]) {
+      if (entry.isComposer || entry.isDetails || entry.pageId !== page.pageId) continue;
+      const fk = entry.formKey ?? "";
+      let keep = true;
+      if (fk.startsWith("stmt:")) {
+        keep = Boolean(standalone?.get(fk)?.has(entry.fieldName));
+      } else if (fk.includes("#") && fk.includes("@")) {
+        keep = validControls.has(fk);
+      }
+      if (!keep) {
+        this.textStates.delete(key);
+        this.focusedTextKeys.delete(key);
+        try {
+          entry.state.release?.();
+        } catch {}
+      }
     }
   }
 
@@ -1683,6 +1710,7 @@ export default class OpenUIDashboard extends View {
     } finally {
       this.seenFocusIds = null;
       this.pruneFocusHandles(seenFocusIds);
+      this.prunePageTextStates(page);
     }
     content.child(renderedPage);
 
