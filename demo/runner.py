@@ -708,13 +708,33 @@ def locate_target(
         sub_links = [lbl for lbl, tgt in links if "--" in tgt and lbl]
         needles = sub_links or [lbl for lbl, _ in links if lbl] or ["Plan", "Migration plan", "View plan"]
         region = [dash_x1, 70, width, height - 115]
-        max_scrolls = int(spec.get("max_scrolls", 6))
+        max_scrolls = int(spec.get("max_scrolls", 8))
         last_seen: list[str] = []
         for attempt in range(max_scrolls + 1):
             boxes = scan_region(region)
             last_seen = [b["text"] for b in boxes]
-            hit = _best_box(boxes, needles, min_score=0.78)
-            if hit is not None:
+            hit = None
+            best_sc = 0.0
+            for b in boxes:
+                c = _norm(b["text"])
+                if not c:
+                    continue
+                for needle in needles:
+                    n = _norm(needle)
+                    if not n:
+                        continue
+                    # Require full button text (don't match a shorter Callout title like "Plan and diagrams"
+                    # against "Open plan and diagrams").
+                    if n in c and len(c) <= len(n) + 10:
+                        sc = 1.0
+                    elif len(c) >= len(n) - 2:
+                        sc = SequenceMatcher(None, n, c).ratio()
+                    else:
+                        sc = 0.0
+                    if sc > best_sc:
+                        best_sc = sc
+                        hit = b
+            if hit is not None and best_sc >= 0.88:
                 return int(hit["cx"]), int(hit["cy"])
             if attempt < max_scrolls:
                 inp.send(
@@ -733,7 +753,7 @@ def locate_target(
         )
 
     if kind == "popout_diagram":
-        # Verify the floating window actually opened before hovering its diagram.
+        # Verify the floating window actually opened before targeting its diagram.
         hdr_region = [int(width * 0.45), 60, int(width * 0.90), 260]
         hdr_boxes = scan_region(hdr_region)
         if _best_box(hdr_boxes, ["All spaces", "This space"], min_score=0.70) is None:
@@ -743,35 +763,84 @@ def locate_target(
             )
         subpages = find_subpages(root, tid)
         mermaid_needles: list[str] = []
+        node_needles: list[str] = []
         fallback_needles: list[str] = []
         for _, sp_path in subpages:
             sp_parsed = parse_page_oui(sp_path.read_text(encoding="utf-8", errors="replace"))
             mermaid_needles.extend(sp_parsed.get("mermaid_titles") or [])
+            for code in sp_parsed.get("mermaid_codes") or []:
+                for lbl in re.findall(r"\[([^\[\]]{4,40})\]", code):
+                    lbl = lbl.strip()
+                    if lbl and lbl not in node_needles:
+                        node_needles.append(lbl)
             fallback_needles.extend(h[0] for h in (sp_parsed.get("card_headers") or []) if h[0])
-        region = [int(width * 0.36), int(height * 0.22), int(width * 0.79), int(height * 0.78)]
-        # If the subpage has a MermaidDiagram title below Steps, scroll the popout down to bring it into view.
+        region = [int(width * 0.36), int(height * 0.22), int(width * 0.79), int(height * 0.73)]
+        # First pass: scroll gently in small steps looking specifically for the MermaidDiagram title
+        # (tight length match so a short title like "Today" doesn't match prose).
+        def match_tight(boxes: list[dict], needles: list[str], max_extra: int = 12, min_ratio: float = 0.78) -> dict | None:
+            best = None
+            best_sc = 0.0
+            for b in boxes:
+                c = _norm(b["text"])
+                if not c:
+                    continue
+                for needle in needles:
+                    n = _norm(needle)
+                    if not n:
+                        continue
+                    if n in c and len(c) <= len(n) + max_extra:
+                        sc = 1.0
+                    elif len(c) <= len(n) + max_extra:
+                        sc = SequenceMatcher(None, n, c).ratio()
+                    else:
+                        sc = 0.0
+                    if sc > best_sc:
+                        best_sc = sc
+                        best = b
+            return best if best_sc >= min_ratio else None
+
         if mermaid_needles:
-            for attempt in range(5):
+            for attempt in range(12):
                 boxes = scan_region(region)
-                hit = _best_box(boxes, mermaid_needles, min_score=0.58)
+                hit = match_tight(boxes, mermaid_needles, max_extra=12, min_ratio=0.78)
                 if hit is not None:
-                    if hit["cy"] > int(height * 0.62) and attempt < 4:
-                        inp.send({"op": "scroll", "x": int(width * 0.58), "y": int(height * 0.48), "clicks": 6, "direction": "down"})
+                    if hit["cy"] > int(height * 0.56) and attempt < 11:
+                        inp.send({"op": "scroll", "x": int(width * 0.58), "y": int(height * 0.48), "clicks": 4, "direction": "down"})
                         time.sleep(0.2)
                         continue
-                    return int(min(width * 0.72, max(width * 0.45, hit["cx"] + 40))), int(
-                        min(height * 0.70, hit["cy"] + 85)
+                    print(f"[target] popout_diagram matched title {hit['text']!r} at ({hit['cx']:.0f}, {hit['cy']:.0f})")
+                    return int(min(width * 0.72, max(width * 0.45, hit["cx"] + 60))), int(
+                        min(height * 0.66, hit["cy"] + 85)
                     )
-                if attempt < 4:
-                    inp.send({"op": "scroll", "x": int(width * 0.58), "y": int(height * 0.48), "clicks": 7, "direction": "down"})
+                if attempt < 11:
+                    inp.send({"op": "scroll", "x": int(width * 0.58), "y": int(height * 0.48), "clicks": 4, "direction": "down"})
                     time.sleep(0.2)
+
+        # Fallback if the diagram had no title or OCR missed it: scroll back up and scan for exact node labels.
+        inp.send({"op": "scroll", "x": int(width * 0.58), "y": int(height * 0.48), "clicks": 20, "direction": "up"})
+        time.sleep(0.2)
+        strict_nodes = [lbl for lbl in node_needles if len(_norm(lbl)) >= 6]
+        if strict_nodes:
+            for attempt in range(10):
+                boxes = scan_region(region)
+                node_hit = match_tight(boxes, strict_nodes, max_extra=4, min_ratio=0.85)
+                if node_hit is not None:
+                    print(f"[target] popout_diagram matched node {node_hit['text']!r} at ({node_hit['cx']:.0f}, {node_hit['cy']:.0f})")
+                    return int(node_hit["cx"]), int(node_hit["cy"])
+                if attempt < 9:
+                    inp.send({"op": "scroll", "x": int(width * 0.58), "y": int(height * 0.48), "clicks": 4, "direction": "down"})
+                    time.sleep(0.2)
+
         boxes = scan_region(region)
         hit = _best_box(boxes, fallback_needles, min_score=0.55) if fallback_needles else None
         if hit is not None:
             return int(min(width * 0.72, max(width * 0.45, hit["cx"] + 40))), int(
-                min(height * 0.70, hit["cy"] + 90)
+                min(height * 0.66, hit["cy"] + 90)
             )
-        return int(width * 0.56), int(height * 0.48)
+        raise RuntimeError(
+            f"OCR could not find MermaidDiagram in popout window (titles={mermaid_needles!r}, nodes={strict_nodes[:5]!r}); "
+            f"last seen: {[b['text'] for b in boxes]}"
+        )
 
     if kind == "popout_close":
         region = [int(width * 0.45), 60, int(width * 0.90), 260]
@@ -801,15 +870,22 @@ def locate_target(
         group_idx = int(spec.get("group", 0))
         opts = groups[min(group_idx, len(groups) - 1)]
         chosen = next((o for o in opts if "recommended" in o.lower()), opts[0])
-        needles = [chosen]
+        # Strip "(recommended)" before matching so two different groups' recommended options
+        # never cross-match on the shared suffix.
+        def _strip_rec(s: str) -> str:
+            return re.sub(r"\s*\(recommended\)\s*", " ", s, flags=re.IGNORECASE).strip()
 
-        region = [dash_x1, 70, width, height - 115]
-        max_scrolls = int(spec.get("max_scrolls", 5))
+        chosen_core = _strip_rec(chosen) or chosen
+        needles = [chosen_core]
+
+        region = [dash_x1, 70, width, height - 155]
+        max_scrolls = int(spec.get("max_scrolls", 8))
         last_seen: list[str] = []
         for attempt in range(max_scrolls + 1):
             boxes = scan_region(region)
             last_seen = [b["text"] for b in boxes]
-            hit = _best_box(boxes, needles, min_score=0.58)
+            stripped_boxes = [{**b, "text": _strip_rec(b["text"])} for b in boxes]
+            hit = _best_box(stripped_boxes, needles, min_score=0.72)
             if hit is not None:
                 # Leave clearance for the expanded answer dock ("Details for ...") once an option is staged.
                 if hit["cy"] > height - 220 and attempt < max_scrolls:
@@ -842,7 +918,7 @@ def locate_target(
         )
 
     if kind == "composer":
-        region = [dash_x1, height - 170, width, height - 10]
+        region = [dash_x1, height - 195, width, height - 10]
         boxes = scan_region(region)
         hit = _best_box(boxes, ["Add context", "follow-up questions", "note for this agent"], min_score=0.55)
         if hit is not None:
@@ -861,7 +937,21 @@ def locate_target(
         boxes = scan_region(region)
         hit = _best_box(
             boxes,
-            ["Send 1 answer", "Send 2 answers", "Send 3 answers", "Send answers", "Send answer", "Send"],
+            [
+                "Send 1 answer",
+                "Send 2 answers",
+                "Send 3 answers",
+                "Send 4 answers",
+                "Send 5 answers",
+                "Send 1 + note",
+                "Send 2 + note",
+                "Send 3 + note",
+                "Send 4 + note",
+                "Send 5 + note",
+                "Send answers",
+                "Send answer",
+                "Send",
+            ],
             min_score=0.60,
         )
         if hit is None:
@@ -1899,7 +1989,7 @@ def execute_action(
             raise RuntimeError(f"answer_radios: no RadioGroup found in {page_file}")
         for idx in range(len(groups)):
             x, y = locate_target(
-                {"kind": "first_radio", "agent": role, "group": idx},
+                {"kind": "first_radio", "agent": role, "group": idx, "max_scrolls": 8},
                 root,
                 tids,
                 recorder,
@@ -1910,7 +2000,83 @@ def execute_action(
             )
             print(f"[target] click radio group {idx + 1}/{len(groups)} -> ({x}, {y})")
             inp.send({"op": "click", "x": x, "y": y, "duration": 0.28})
-            time.sleep(0.15)
+            time.sleep(0.2)
+        # Verify the answer dock reports all N of N answered before continuing to Send.
+        time.sleep(0.35)
+        dash_x1 = int(width * 0.59)
+        dock_region = [dash_x1, height - 260, width, height - 65]
+        tmp_img = root / "ocr-frame.png"
+        recorder.capture_frame(tmp_img, raw=True)
+        dock_boxes = ocr.scan(tmp_img, dock_region)
+        dock_texts = [b["text"] for b in dock_boxes]
+        expected_n = len(groups)
+        matched_counts: tuple[int, int] | None = None
+        for txt in dock_texts:
+            m = re.search(r"(\d+)\s*of\s*(\d+)\s*answered", txt, re.IGNORECASE)
+            if m:
+                matched_counts = (int(m.group(1)), int(m.group(2)))
+                break
+        if matched_counts is None or matched_counts[0] != expected_n or matched_counts[1] != expected_n:
+            raise RuntimeError(
+                f"answer_radios verification failed: expected '{expected_n} of {expected_n} answered' "
+                f"in dock {dock_region}, got {matched_counts!r}; saw: {dock_texts}"
+            )
+        print(f"[verify] Answer dock confirmed: {matched_counts[0]} of {matched_counts[1]} answered")
+    elif "wait_lightbox" in action:
+        w = action["wait_lightbox"]
+        timeout = 5.0 if isinstance(w, bool) else float(w.get("timeout", 5.0))
+        lb_hdr_region = [int(width * 0.52), 45, int(width * 0.90), 155]
+        tmp_img = root / "ocr-frame.png"
+        deadline = time.monotonic() + timeout
+        last_seen: list[str] = []
+        while time.monotonic() < deadline:
+            recorder.capture_frame(tmp_img, raw=True)
+            boxes = ocr.scan(tmp_img, lb_hdr_region)
+            last_seen = [b["text"] for b in boxes]
+            if _best_box(boxes, ["Fit"], min_score=0.80) is not None:
+                print(f"[verify] Diagram lightbox opened (saw: {last_seen})")
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError(
+                f"Diagram lightbox did not open within {timeout}s (missing 'Fit' in {lb_hdr_region}); "
+                f"last seen: {last_seen}"
+            )
+    elif "close_lightbox" in action:
+        w = action["close_lightbox"]
+        timeout = 4.0 if isinstance(w, bool) else float(w.get("timeout", 4.0))
+        lb_hdr_region = [int(width * 0.52), 45, int(width * 0.90), 155]
+        tmp_img = root / "ocr-frame.png"
+        inp.send({"op": "key", "keysym": "Escape", "mods": []})
+        time.sleep(0.25)
+        recorder.capture_frame(tmp_img, raw=True)
+        boxes = ocr.scan(tmp_img, lb_hdr_region)
+        fit_hit = _best_box(boxes, ["Fit"], min_score=0.80)
+        if fit_hit is not None:
+            # Fallback: click the close button immediately to the right of "Fit".
+            inp.send({"op": "click", "x": int(fit_hit["x2"] + 26), "y": int(fit_hit["cy"]), "duration": 0.25})
+            time.sleep(0.25)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            recorder.capture_frame(tmp_img, raw=True)
+            boxes = ocr.scan(tmp_img, lb_hdr_region)
+            if _best_box(boxes, ["Fit"], min_score=0.80) is None:
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError(f"Diagram lightbox did not close within {timeout}s")
+    elif "wait_no_toast" in action:
+        w = action["wait_no_toast"]
+        timeout = 6.0 if isinstance(w, bool) else float(w.get("timeout", 6.0))
+        toast_region = [width - 370, height - 120, width, height]
+        tmp_img = root / "ocr-frame.png"
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            recorder.capture_frame(tmp_img, raw=True)
+            boxes = ocr.scan(tmp_img, toast_region)
+            if _best_box(boxes, ["Claude Code finished", "finished"], min_score=0.70) is None:
+                break
+            time.sleep(0.35)
     elif "mark_page" in action:
         role = action["mark_page"]
         tid = tids[role]

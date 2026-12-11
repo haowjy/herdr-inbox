@@ -78,6 +78,7 @@ segments:
       - move_target: { kind: sidebar_card, agent: auth-refactor }
       - wait: 0.8
       - snapshot: true
+      - wait_no_toast: { timeout: 6 }
 
   - id: 02-open-page
     title: Split Page Beside Terminal
@@ -95,8 +96,10 @@ segments:
     actions:
       - click_target: { kind: plan_link, agent: auth-refactor }
       - wait_mermaid: { min_count: 1, timeout: 15 }
-      - wait: 0.5
-      - move_target: { kind: popout_diagram, agent: auth-refactor }
+      - wait: 1.0
+      - click_target: { kind: popout_diagram, agent: auth-refactor }
+      - wait_lightbox: { timeout: 5 }
+      - move: [1280, 760]
       - wait: 0.6
       - snapshot: "plan-popout.png"
 
@@ -105,6 +108,7 @@ segments:
     narration: "Back on its status page, it asks what it needs from you, with the recommended option first."
     min_duration: 5.5
     actions:
+      - close_lightbox: { timeout: 4 }
       - click_target: { kind: popout_close, agent: auth-refactor }
       - wait: 0.25
       - scroll: { x: 1220, y: 450, clicks: 18, direction: up }
