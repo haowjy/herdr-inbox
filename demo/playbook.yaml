@@ -12,28 +12,34 @@ tts:
   fallback_segment_sec: 5.5
   post_pad_sec: 0.6
 
-# Spaces and scripted agents created by `scripts/demo-video up`
+# Spaces and agents created by `scripts/demo-video up`.
+# `auth-refactor` runs a real Claude Code session in a throwaway api-service git repo.
+# Background workers in platform-ops are neutral scenery for a lived-in sidebar.
 spaces:
   - name: api-service
     agents:
       - role: auth-refactor
         tab: auth-refactor
-        app: claude-code
-        state: done
-        mode: star
-        initial_patch: demo/patches/01-auth-plan.oui
-        followup_patch: demo/patches/02-auth-done.oui
+        mode: claude
+        model: haiku
+        initial_timeout: 150
+        prompt: >-
+          Use /live-dashboard to plan moving session verification in this repo
+          from legacy Postgres to Redis. Keep the page concise: show the plan as
+          a MermaidDiagram and ask me one decision (using RadioGroup) on how
+          existing sessions should move over, with your recommendation first,
+          before changing any code. Once I answer, implement the change, run
+          npm test, and update the dashboard with progress, the updated diagram,
+          and test results.
   - name: platform-ops
     agents:
       - role: eval-runner
         tab: eval-runner
-        app: codex
         state: working
         mode: bg
         initial_patch: demo/patches/bg-eval.oui
       - role: webhook-retry
         tab: webhook-retry
-        app: claude-code
         state: working
         mode: bg
         initial_patch: demo/patches/bg-billing.oui
@@ -45,11 +51,11 @@ focus_space: api-service
 prewarm_agent: auth-refactor
 
 # Each segment runs its actions, then holds until its narration ends
-# (min_duration when it has no audio). Coordinates in move/click/scroll are
-# x, y pixels in the video.width x video.height sandbox window; retarget them
-# after a layout change. `snapshot` picks the segment's frame for
-# demo/out/contact-sheet.png. A segment list that opens with a `card` shows it
-# from the first frame; `hide_card` fades it out.
+# (min_duration when it has no audio). Dynamic UI targets (move_target,
+# click_target) combine page.oui parsing with RapidOCR on the live frame so
+# clicks stay sturdy as Claude's generated layout varies per take.
+# A segment with `speedup: N` keeps every Nth frame and draws an on-screen
+# speed-up badge while waiting for the real agent to finish working.
 segments:
   - id: 00-title
     title: Title Card
@@ -70,7 +76,7 @@ segments:
     min_duration: 10.0
     actions:
       - wait: 0.6
-      - move: [120, 415]
+      - move_target: { kind: sidebar_card, agent: auth-refactor }
       - wait: 0.8
       - snapshot: true
 
@@ -79,7 +85,7 @@ segments:
     narration: "Click it, and the agent's page opens right beside its terminal."
     min_duration: 5.0
     actions:
-      - click: [120, 415]
+      - click_target: { kind: sidebar_card, agent: auth-refactor }
       - wait: 1.0
       - snapshot: true
 
@@ -88,7 +94,7 @@ segments:
     narration: "The agent draws its plan as a diagram, so you see the change before you read any code."
     min_duration: 5.5
     actions:
-      - move: [1220, 340]
+      - move_target: { kind: diagram, agent: auth-refactor }
       - wait: 0.8
       - snapshot: true
 
@@ -97,7 +103,7 @@ segments:
     narration: "Then it asks the one question it needs answered, with the recommended option first."
     min_duration: 5.5
     actions:
-      - move: [1120, 560]
+      - move_target: { kind: decision, agent: auth-refactor }
       - wait: 0.8
       - snapshot: true
 
@@ -106,9 +112,9 @@ segments:
     narration: "Pick an option, add a note if you want."
     min_duration: 5.5
     actions:
-      - click: [1080, 588]
-      - wait: 0.5
-      - click: [1120, 820]
+      - click_target: { kind: first_radio, agent: auth-refactor }
+      - wait: 0.4
+      - click_target: { kind: composer, agent: auth-refactor }
       - wait: 0.3
       - type: "keep the old store read-only"
       - wait: 0.5
@@ -119,21 +125,34 @@ segments:
     narration: "Click Send, and your answer is pasted into the agent's terminal. Press Enter, and it gets back to work."
     min_duration: 6.0
     actions:
-      - click: [1535, 855]
-      - wait: 1.4
+      - mark_page: auth-refactor
+      - click_target: { kind: send_button, agent: auth-refactor }
+      - wait_terminal_contains: { agent: auth-refactor, text: "[openui-dashboard:", timeout: 10 }
+      - wait: 0.8
       - snapshot: true
       - key: Return
-      - wait: 0.6
+      - wait: 0.5
+
+  - id: 06b-agent-working
+    title: Agent Implementing (Sped Up)
+    speedup: 8
+    speedup_label: "sped up 8x"
+    min_duration: 0
+    actions:
+      - wait_agent_done:
+          agent: auth-refactor
+          require_page_changed: true
+          require_no_radio: true
+          timeout: 180
+      - snapshot: true
 
   - id: 07-live-update
     title: Live Update & Test Evidence
     narration: "The page updates live: the question disappears, the diagram shows the new flow, and the passing tests appear below."
     min_duration: 7.5
     actions:
-      - wait: 3.2
-      - wait_page_contains: { agent: auth-refactor, text: "Rollout progress", timeout: 12 }
-      - wait_mermaid: { timeout: 10, min_count: 2 }
-      - scroll: { x: 1220, y: 500, clicks: 7, direction: down }
+      - wait: 0.6
+      - scroll: { x: 1220, y: 500, clicks: 8, direction: down }
       - wait: 0.6
       - snapshot: true
 
