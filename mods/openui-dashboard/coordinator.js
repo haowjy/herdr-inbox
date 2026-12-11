@@ -236,18 +236,99 @@ function resolveLiveTerminals() {
 // A command's stdout is its result: JSON when it parses, else { text, lines }.
 const COMMAND_TIMEOUT_MS = 20000;
 
-function buildPageTools(getPage, config, ran) {
+function configuredCommands(config) {
+  const entries = Array.isArray(config?.liveTools) ? config.liveTools : [];
+  const map = new Map();
+  for (const e of entries) {
+    if (
+      e &&
+      typeof e === "object" &&
+      typeof e.name === "string" &&
+      e.name !== "command" &&
+      Array.isArray(e.run) &&
+      e.run.length > 0 &&
+      e.run.every((a) => typeof a === "string")
+    ) {
+      map.set(e.name, { run: e.run, timeout: e.timeout });
+    }
+  }
+  return map;
+}
+
+// Describe the shell commands defined by the page's current Query statements
+// (using the runtime's committed query calls and evaluation context), and
+// whether the page has any repeating query that page-wide pause controls.
+function describePageCommands(queryStatements, view, config, evaluateFn) {
+  const named = configuredCommands(config);
+  const allowInline = Boolean(config && config.agentCommands !== false);
+  const byArgv = new Map(); // JSON.stringify(run) -> { label, mode, refreshSec }
+  let hasPolling = false;
+  const evalCtx = view?.evaluationContext;
+  const qm = view?.queryManager;
+
+  for (const qs of queryStatements ?? []) {
+    let refreshRaw = null;
+    if (qs.refreshAST && evalCtx && typeof evaluateFn === "function") {
+      try {
+        refreshRaw = evaluateFn(qs.refreshAST, evalCtx);
+      } catch {}
+    }
+    const refreshSec =
+      typeof refreshRaw === "number" && Number.isFinite(refreshRaw) && refreshRaw > 0
+        ? Math.max(MIN_REFRESH_MS / 1000, refreshRaw)
+        : null;
+    if (refreshSec != null) hasPolling = true;
+
+    const call = qm?.getCall?.(qs.statementId) ?? null;
+    const toolName = call?.toolName;
+    if (typeof toolName !== "string") continue;
+
+    let run = null;
+    if (toolName === "command") {
+      const candidate = call?.args?.run;
+      if (
+        allowInline &&
+        Array.isArray(candidate) &&
+        candidate.length > 0 &&
+        candidate.every((a) => typeof a === "string")
+      ) {
+        run = candidate;
+      }
+    } else if (named.has(toolName)) {
+      run = named.get(toolName).run;
+    }
+    if (!run) continue;
+
+    const mode =
+      refreshSec != null
+        ? "repeat"
+        : (qs.waitFor?.length ?? 0) > 0 || (qs.deps?.length ?? 0) > 0
+        ? "reactive"
+        : "once";
+    const key = JSON.stringify(run);
+    const prev = byArgv.get(key);
+    if (!prev) {
+      byArgv.set(key, { label: run.join(" "), mode, refreshSec });
+    } else if (mode === "repeat" && (prev.mode !== "repeat" || refreshSec < prev.refreshSec)) {
+      byArgv.set(key, { label: prev.label, mode: "repeat", refreshSec });
+    } else if (mode === "reactive" && prev.mode === "once") {
+      byArgv.set(key, { label: prev.label, mode: "reactive", refreshSec: null });
+    }
+  }
+  return { commands: [...byArgv.values()], hasPolling };
+}
+
+function buildPageTools(getPage, config) {
   const entries = Array.isArray(config?.liveTools) ? config.liveTools : null;
   const allowed = entries ? new Set(entries.filter((e) => typeof e === "string")) : null;
 
-  async function runCommand(run, timeoutSec, toolName) {
+  async function runCommand(run, timeoutSec) {
     if (!Array.isArray(run) || run.length === 0 || !run.every((a) => typeof a === "string")) {
       throw new Error('command needs run: ["program", "arg", ...]');
     }
     const p = getPage();
     if (!p?.cwd) throw new Error("No working directory for this terminal");
     const label = run.join(" ");
-    ran.set(label, { tool: toolName, args: toolName === "command" ? run : [] });
     const sec = Number(timeoutSec);
     const timeout = Number.isFinite(sec) && sec > 0 ? Math.min(120, Math.max(1, sec)) * 1000 : COMMAND_TIMEOUT_MS;
     const res = await exec(run[0], run.slice(1), { cwd: p.cwd, on: p.machine ?? null, timeout });
@@ -261,10 +342,8 @@ function buildPageTools(getPage, config, ran) {
   }
 
   const commands = Object.create(null);
-  for (const e of entries ?? []) {
-    if (e && typeof e === "object" && typeof e.name === "string" && e.name !== "command") {
-      commands[e.name] = () => runCommand(e.run, e.timeout, e.name);
-    }
+  for (const [name, spec] of configuredCommands(config)) {
+    commands[name] = () => runCommand(spec.run, spec.timeout);
   }
 
   const all = {
@@ -355,7 +434,7 @@ function buildPageTools(getPage, config, ran) {
   }
   Object.assign(out, commands);
   // Off unless config.json loaded: a config that failed to load must not grant permission.
-  if (config && config.agentCommands !== false) out.command = (args) => runCommand(args?.run, args?.timeout, "command");
+  if (config && config.agentCommands !== false) out.command = (args) => runCommand(args?.run, args?.timeout);
   return out;
 }
 
@@ -615,9 +694,7 @@ class DashboardCoordinator {
       },
     });
     const { library } = createOpenUIHerdrLibrary(rtUi, this.config);
-    // Commands this page's Query runs, for the page header: label -> { tool, args }.
-    const ran = new Map();
-    const tools = buildPageTools(() => this.pages.get(pageId), this.config, ran);
+    const tools = buildPageTools(() => this.pages.get(pageId), this.config);
     const runtime = rtUi.createRendererRuntime({
       library,
       toolProvider: () => tools,
@@ -626,11 +703,13 @@ class DashboardCoordinator {
     let closed = false;
     let queued = false;
     let curSource = source;
+    let liveCommands = { commands: [], hasPolling: false };
 
     const applyTree = (out) => {
       const tree = out?.tree ?? out;
       const p = this.pages.get(pageId);
       if (!p || !tree) return;
+      liveCommands = describePageCommands(p.parsed?.queryStatements, out?.view, this.config, rtUi.evaluate);
       if (tree.root) {
         p.evaluatedRoot = tree.root;
         p.analysis = analyzeControls(tree.root, p.source);
@@ -661,15 +740,11 @@ class DashboardCoordinator {
 
     this.runtimes.set(pageId, {
       source: curSource,
-      ran,
+      get liveCommands() {
+        return liveCommands;
+      },
       rerender(nextSource) {
         curSource = nextSource;
-        // Drop commands the new source no longer names, so the header lists what runs now.
-        for (const [label, { tool, args }] of ran) {
-          if (!nextSource.includes(JSON.stringify(tool)) || args.some((a) => !nextSource.includes(JSON.stringify(a)))) {
-            ran.delete(label);
-          }
-        }
         const tree = runtime.render(curSource, false);
         runtime.commit();
         applyTree(tree);

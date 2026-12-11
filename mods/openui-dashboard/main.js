@@ -1284,14 +1284,30 @@ export default class OpenUIDashboard extends View {
           .items_center()
           .gap(8)
           .flex_none()
-          // Commands this page's Query runs on a timer: named here so nothing
-          // runs unseen (hover lists them); clicking pauses or resumes them.
-          .when((coordinator.runtimes.get(page.pageId)?.ran.size ?? 0) > 0, (el) => {
-            const ran = [...coordinator.runtimes.get(page.pageId).ran.keys()];
-            const paused = coordinator.isQueryPaused(page.pageId);
-            const color = paused ? t.muted : t.working;
-            return el.child(
-              div()
+          // Commands defined by this page's current Query statements: named here
+          // so nothing runs unseen (hover lists each command and its schedule);
+          // clicking pauses or resumes page polling when any query repeats.
+          .when(
+            !page.ended && (coordinator.runtimes.get(page.pageId)?.liveCommands?.commands?.length ?? 0) > 0,
+            (el) => {
+              const info = coordinator.runtimes.get(page.pageId).liveCommands;
+              const cmds = info.commands;
+              const hasPolling = Boolean(info.hasPolling);
+              const paused = hasPolling && coordinator.isQueryPaused(page.pageId);
+              const color = !hasPolling || paused ? t.muted : t.working;
+              const detail = cmds
+                .map((c) =>
+                  c.mode === "repeat"
+                    ? `${c.label} (every ${c.refreshSec}s)`
+                    : c.mode === "reactive"
+                    ? `${c.label} (when inputs change)`
+                    : `${c.label} (once)`
+                )
+                .join(" · ");
+              const tip = hasPolling
+                ? `${paused ? "Paused; click to resume" : "Click to pause"}. Runs: ${detail}`
+                : `Runs: ${detail}`;
+              let pill = div()
                 .id(`live-cmds-${page.pageId}`)
                 .px(6)
                 .h(18)
@@ -1299,18 +1315,23 @@ export default class OpenUIDashboard extends View {
                 .items_center()
                 .gap(4)
                 .rounded(RADIUS.sm)
-                .bg(paused ? t.hover : t.working + "1f")
+                .bg(!hasPolling || paused ? t.hover : t.working + "1f")
                 .text_size(TYPE.xs)
                 .text_color(color)
-                .cursor_pointer()
-                .hover((s) => s.opacity(0.8))
-                .tooltip(`${paused ? "Paused; click to resume" : "Click to pause"}. Runs: ${ran.join(" · ")}`)
-                .on_click(() => coordinator.setQueryPaused(page.pageId, !paused))
-                .child(modIcon(paused ? "play" : "pause", 10, color))
-                .max_w(240)
-                .child(div().min_w(0).truncate().child(ran.length === 1 ? ran[0] : `${ran.length} commands`))
-            );
-          })
+                .tooltip(tip)
+                .max_w(240);
+              if (hasPolling) {
+                pill = pill
+                  .cursor_pointer()
+                  .hover((s) => s.opacity(0.8))
+                  .on_click(() => coordinator.setQueryPaused(page.pageId, !paused))
+                  .child(modIcon(paused ? "play" : "pause", 10, color));
+              }
+              return el.child(
+                pill.child(div().min_w(0).truncate().child(cmds.length === 1 ? cmds[0].label : `${cmds.length} commands`))
+              );
+            }
+          )
           .child(
             div()
               .text_size(TYPE.xs)
