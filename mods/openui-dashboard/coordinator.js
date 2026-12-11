@@ -1674,7 +1674,7 @@ class DashboardCoordinator {
 
   // Resolve an image src to a path GPUI's `image()` can load: http(s) URLs pass
   // straight through; every file path (absolute, file://, or relative to
-  // appHome() on this computer) is copied into `${appHome()}/data/image-cache/`
+  // the page's folder, on the page's machine) is copied into `${appHome()}/data/image-cache/`
   // through `exec` on the page's machine, since the mod's fs can't read outside
   // $HOME and can't reach other machines. A copy is redone when its page
   // changes, under a new name, because GPUI caches images by path.

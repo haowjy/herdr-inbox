@@ -58,9 +58,11 @@ export function windowFrame(content, host, min) {
     )
     .on_window_mouse_move((e, cx) => {
       if (!host.resize) return;
-      // Released outside the window: its mouse up never came here.
+      // Released outside the window: its mouse up never came here, so keep
+      // the size reached by the last drag move.
       if (e.pressed_button !== "left") {
         host.resize = null;
+        setShared(sizeKey(host.key), host.frame);
         return;
       }
       host.frame = sizeFor(e);
