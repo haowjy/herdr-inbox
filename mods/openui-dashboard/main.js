@@ -204,7 +204,6 @@ export default class OpenUIDashboard extends View {
     this.pendingText = new Set();
     this.pendingFieldSpecs = new Map();
     this.focusHandles = new Map(); // control id -> FocusHandle
-    this.scrollHandles = new Map(); // control id -> ScrollHandle
     // What the composer writes to, per page: a staged answer's key, or absent for the general note.
     this.composerTarget = new Map();
     this.dockOpen = new Map(); // pageId -> whether the answers dock is open
@@ -213,8 +212,6 @@ export default class OpenUIDashboard extends View {
     this.focusFlushScheduled = false;
     this.seenFocusIds = null;
     this.focusedModalId = null;
-    this.pendingScroll = new Set();
-    this.scrollFlushScheduled = false;
     coordinator.subscribe(cx);
 
     const initialProps = props() ?? {};
@@ -442,31 +439,6 @@ export default class OpenUIDashboard extends View {
   // Keyboard focus for an OpenUI control. Keys only reach an element that
   // tracks a FocusHandle, and cx.focus_handle() throws inside render(), so
   // missing handles are batched and created once after render finishes.
-  getViewScrollHandle(id) {
-    if (!id || checking()) return null;
-    const existing = this.scrollHandles.get(id);
-    if (existing) return existing;
-    if (this.cx && !this.pendingScroll.has(id)) {
-      this.pendingScroll.add(id);
-      if (!this.scrollFlushScheduled) {
-        this.scrollFlushScheduled = true;
-        this.cx.spawn(async (taskCx) => {
-          await taskCx.sleep(0);
-          this.scrollFlushScheduled = false;
-          if (!this.alive || this.pendingScroll.size === 0) return;
-          for (const pendingId of this.pendingScroll) {
-            if (!this.scrollHandles.has(pendingId)) {
-              this.scrollHandles.set(pendingId, ScrollHandle.new());
-            }
-          }
-          this.pendingScroll.clear();
-          taskCx.notify();
-        });
-      }
-    }
-    return null;
-  }
-
   getViewFocusHandle(id) {
     if (!id || checking()) return null;
     this.seenFocusIds?.add(id);
@@ -1687,7 +1659,6 @@ export default class OpenUIDashboard extends View {
         isTextFocused: (formKey, fieldName) =>
           this.focusedTextKeys.has(`field::${page.pageId}::${formKey}::${fieldName}`),
         getFocusHandle: (id) => this.getViewFocusHandle(id),
-        getScrollHandle: (id) => this.getViewScrollHandle(id),
         pushOverlay: (el, focusId) => pageOverlays.push({ el, focusId }),
         callbacks: {
           getUiState: (key, fallback) => coordinator.getUiState(page, key, fallback),

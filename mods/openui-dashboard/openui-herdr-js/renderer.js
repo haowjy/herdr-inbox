@@ -28,7 +28,6 @@ export function renderOpenUI(page, opts = {}) {
   const getTextState = opts.getTextState ?? callbacks.getTextState ?? null;
   const isTextFocused = opts.isTextFocused ?? callbacks.isTextFocused ?? (() => false);
   const getFocusHandle = opts.getFocusHandle ?? null;
-  const getScrollHandle = opts.getScrollHandle ?? null;
   const pushOverlay = opts.pushOverlay ?? null;
   let focusScopeCollector = null;
 
@@ -124,7 +123,6 @@ export function renderOpenUI(page, opts = {}) {
     getTextState,
     isTextFocused,
     getFocusHandle: (id) => (interactive ? getFocusHandle?.(id) ?? null : null),
-    getScrollHandle: (id) => (interactive ? getScrollHandle?.(id) ?? null : null),
     pushOverlay,
     withFocusCollector(fn) {
       const prev = focusScopeCollector;

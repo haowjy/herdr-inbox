@@ -47,7 +47,7 @@ function navIndex(key, idx, count, wrap) {
 }
 
 export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
-  const { t, canvasBg, popoverBg, interactive, compact, renderNode, getUiState, setUiState, focusable, getFocusHandle, getScrollHandle } =
+  const { t, canvasBg, popoverBg, interactive, compact, renderNode, getUiState, setUiState, focusable, getFocusHandle } =
     ctx;
   const p = node.props ?? {};
 
