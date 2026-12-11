@@ -1741,6 +1741,8 @@ class DashboardCoordinator {
   // Herdr doesn't expose a mod view's pane ID. A view can claim a pane only
   // if exactly one slot in the rendered tab could belong to it. In particular,
   // focus and traversal order don't identify a view when several mount together.
+  // Used to find an open page and to close only this view's own pane on
+  // Move to tab / Attach beside agent / Pop out — never to auto-close duplicates.
   adoptPagePane(view, pageId) {
     const tab = focused()?.tab;
     if (!tab) return null;
@@ -1754,19 +1756,9 @@ class DashboardCoordinator {
     if (candidates.length !== 1) return null;
     const { pane: paneId } = candidates[0];
     this.claimedPanes.set(paneId, view);
-    if (this.pagePanes.has(paneId)) return paneId;
-
-    const existing = this.findPagePane(pageId, allPanes);
-    this.pagePanes.set(paneId, pageId);
-    this.persistPagePanes();
-    if (existing) {
-      const hasSibling = allPanes.some((p) => p.tab === tab && p.pane !== paneId);
-      const space = (spaces() ?? []).find((s) => s.tabs.some((t) => t.id === tab));
-      // pane.close on the only pane of a space would also close that space.
-      if (hasSibling || (space?.tabs.length ?? 0) > 1) {
-        this.focusPagePane(existing);
-        run("pane.close", { pane: paneId });
-      }
+    if (!this.pagePanes.has(paneId)) {
+      this.pagePanes.set(paneId, pageId);
+      this.persistPagePanes();
     }
     return paneId;
   }
@@ -1819,6 +1811,8 @@ class DashboardCoordinator {
       props: { mode: "window", page: pageId },
     });
     if (sourcePaneId && this.pagePanes.get(sourcePaneId) === pageId) {
+      this.pagePanes.delete(sourcePaneId);
+      this.persistPagePanes();
       run("pane.close", { pane: sourcePaneId });
     }
   }
