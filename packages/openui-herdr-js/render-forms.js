@@ -139,7 +139,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
       const rawPage = Number(getUiState(pageStateKey, 0)) || 0;
       const curPage = Math.min(totalPages - 1, Math.max(0, rawPage));
       const startRow = compact ? 0 : curPage * PAGE_SIZE;
-      const endRow = compact ? rowCount : Math.min(startRow + PAGE_SIZE, rowCount);
+      const endRow = Math.min(startRow + PAGE_SIZE, rowCount);
 
       const table = div()
         .w_full()
@@ -726,7 +726,10 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         : typeof p.value === "number"
         ? p.value
         : min;
-      const stored = getFormField(formKey, fieldName, [clampStep(Number(rawDefault) || min, min, max, step)]);
+      const numDefault = Number(rawDefault);
+      const stored = getFormField(formKey, fieldName, [
+        clampStep(Number.isFinite(numDefault) ? numDefault : min, min, max, step),
+      ]);
       const curVal = clampStep(
         Array.isArray(stored) ? Number(stored[0]) : Number(stored),
         min,
@@ -1265,51 +1268,18 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
         size === "extra-small" ? 28 : size === "small" ? 32 : size === "large" ? 40 : 36;
       const fontSize =
         size === "extra-small" ? TYPE.xs : size === "large" ? TYPE.lg : TYPE.sm;
-      const isSelected = Boolean(staged && staged.message === act.message);
-      const isSentChoice = Boolean(sent && sent.message === act.message);
-      const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
-      const disabled =
-        act.kind === "open_url"
-          ? !interactive || !openUrl
-          : controlsDisabled;
-
-      let bg = null;
-      let fg = t.foreground;
-      let borderColor = t.border;
-      let isSolidFill = false;
-
-      if (isDestructive) {
-        if (variant === "primary") {
-          bg = t.blocked;
-          fg = t.accent_foreground;
-          borderColor = t.blocked;
-          isSolidFill = true;
-        } else if (variant === "secondary") {
-          bg = t.blocked + "10";
-          fg = t.blocked;
-          borderColor = t.blocked + "55";
-        } else {
-          bg = null;
-          fg = t.blocked;
-          borderColor = "#00000000";
-        }
-      } else if (variant === "primary") {
-        bg = t.solid;
-        fg = t.solid_foreground;
-        borderColor = t.solid;
-        isSolidFill = true;
-      } else if (variant === "tertiary") {
-        bg = null;
-        fg = t.foreground;
-        borderColor = "#00000000";
-      }
-
-      if (isSelected) {
-        borderColor = t.accent;
-        if (!isSolidFill) bg = t.accent + "14";
-      } else if (isSentChoice) {
-        borderColor = t.done;
-      }
+      const isOpenUrl = act.kind === "open_url";
+      const isSelected = Boolean(!isOpenUrl && staged && staged.message === act.message);
+      const isSentChoice = Boolean(!isOpenUrl && !isSelected && sent && sent.message === act.message);
+      const openUrl = isOpenUrl ? urlOpener(act.url) : null;
+      const disabled = isOpenUrl ? !interactive || !openUrl : controlsDisabled;
+      const { bg, fg, borderColor, isSolidFill } = resolveButtonColors(
+        variant,
+        isDestructive,
+        isSelected,
+        isSentChoice,
+        t
+      );
 
       const spec = extractIconSpec(p.icon);
       const glyph = iconGlyph(spec.name, spec.category);
@@ -1363,46 +1333,7 @@ export function renderFormNode(node, keyId, activeFormKey, ctx) {
   }
 }
 
-function renderFormButtons(buttonsNode, keyId, ctx) {
-  const p = buttonsNode?.props ?? {};
-  const btns = Array.isArray(p.buttons) ? p.buttons : [];
-  const dir = p.direction === "column" ? "column" : "row";
-  return div()
-    .flex()
-    [dir === "row" ? "flex_row" : "flex_col"]()
-    .flex_wrap()
-    .gap(6)
-    .children(
-      btns.map((b, i) =>
-        renderButton(b, `${keyId}-fb${i}`, {
-          ...ctx,
-          onPress: (act) => {
-            ctx.onFormSubmit?.(ctx.ctrlKey, act.label, act.message);
-          },
-        })
-      )
-    );
-}
-
-function renderButton(node, btnId, ctx) {
-  const { t, ctrlKey, sent, staged, controlsDisabled, interactive, compact, onPress } = ctx;
-  const p = node?.props ?? {};
-  const act = extractButtonAction(node);
-  const variant = p.variant ?? "primary";
-  const isDestructive = p.type === "destructive";
-  const size = p.size ?? "medium";
-  const isSelected = Boolean(
-    staged && (onPress ? true : staged.message === act.message)
-  );
-  const isSentChoice = Boolean(
-    !isSelected && sent && (onPress ? true : sent.message === act.message)
-  );
-  const openUrl = act.kind === "open_url" ? urlOpener(act.url) : null;
-  const disabled =
-    act.kind === "open_url"
-      ? !interactive || !openUrl
-      : controlsDisabled;
-
+function resolveButtonColors(variant, isDestructive, isSelected, isSentChoice, t) {
   let bg = null;
   let fg = t.foreground;
   let borderColor = t.border;
@@ -1441,6 +1372,67 @@ function renderButton(node, btnId, ctx) {
   } else if (isSentChoice) {
     borderColor = t.done;
   }
+
+  return { bg, fg, borderColor, isSolidFill };
+}
+
+function renderFormButtons(buttonsNode, keyId, ctx) {
+  const p = buttonsNode?.props ?? {};
+  const btns = Array.isArray(p.buttons) ? p.buttons : [];
+  const dir = p.direction === "column" ? "column" : "row";
+  const firstActionIdx = btns.findIndex((b) => extractButtonAction(b).kind !== "open_url");
+  return div()
+    .flex()
+    [dir === "row" ? "flex_row" : "flex_col"]()
+    .flex_wrap()
+    .gap(6)
+    .children(
+      btns.map((b, i) =>
+        renderButton(b, `${keyId}-fb${i}`, {
+          ...ctx,
+          isDefaultFormBtn: i === firstActionIdx,
+          onPress: (act) => {
+            ctx.onFormSubmit?.(ctx.ctrlKey, act.label, act.message);
+          },
+        })
+      )
+    );
+}
+
+function renderButton(node, btnId, ctx) {
+  const { t, ctrlKey, sent, staged, controlsDisabled, interactive, compact, onPress } = ctx;
+  const p = node?.props ?? {};
+  const act = extractButtonAction(node);
+  const variant = p.variant ?? "primary";
+  const isDestructive = p.type === "destructive";
+  const size = p.size ?? "medium";
+  const isOpenUrl = act.kind === "open_url";
+  const isSelected = Boolean(
+    !isOpenUrl &&
+      staged &&
+      (onPress
+        ? staged.buttonMessage != null
+          ? staged.buttonMessage === act.message
+          : Boolean(ctx.isDefaultFormBtn)
+        : staged.message === act.message)
+  );
+  const isSentChoice = Boolean(
+    !isOpenUrl &&
+      !isSelected &&
+      sent &&
+      (onPress
+        ? String(sent.message ?? "").split("\n")[0] === (act.message || act.label)
+        : sent.message === act.message)
+  );
+  const openUrl = isOpenUrl ? urlOpener(act.url) : null;
+  const disabled = isOpenUrl ? !interactive || !openUrl : controlsDisabled;
+  const { bg, fg, borderColor, isSolidFill } = resolveButtonColors(
+    variant,
+    isDestructive,
+    isSelected,
+    isSentChoice,
+    t
+  );
 
   const px = compact
     ? 7

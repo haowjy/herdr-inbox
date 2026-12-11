@@ -613,7 +613,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
               seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
               t,
               compact,
-              "circle"
+              "circle",
+              interactive,
+              `${keyId}-lleg`
             )
           )
         )
@@ -723,7 +725,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
               seriesList.map((s, si) => ({ label: s.category, color: palette[si % palette.length] })),
               t,
               compact,
-              "circle"
+              "circle",
+              interactive,
+              `${keyId}-lleg`
             )
           )
         )
@@ -832,7 +836,9 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
               datasets.map((ds, di) => ({ label: ds.name, color: palette[di % palette.length] })),
               t,
               compact,
-              "circle"
+              "circle",
+              interactive,
+              `${keyId}-scleg`
             )
           )
         )

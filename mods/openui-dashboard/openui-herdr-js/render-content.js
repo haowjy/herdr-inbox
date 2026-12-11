@@ -102,6 +102,8 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
       if (interactive) {
         const copiedKey = `${keyId}-copied`;
         const copied = getUiState(copiedKey, false);
+        const maxTicks = Math.max(2, ...Array.from(code.matchAll(/`+/g), (m) => m[0].length));
+        const fence = "`".repeat(maxTicks + 1);
         return div()
           .w_full()
           .min_w(0)
@@ -144,7 +146,7 @@ export function renderContentNode(node, keyId, _activeFormKey, ctx) {
             div()
               .text_size(compact ? COMPACT_TYPE.sm : TYPE.sm)
               .text_color(t.foreground)
-              .child(selectableText(`${keyId}-code`, "```\n" + code + "\n```", true))
+              .child(selectableText(`${keyId}-code`, `${fence}\n${code}\n${fence}`, true))
           );
       }
       return div()
