@@ -12,10 +12,13 @@ import {
   ACTION_STEPS,
   Renderer,
   createLibrary,
+  defineComponent,
   useIsStreaming,
   useStateField,
   useTriggerAction,
 } from "@openuidev/react-lang";
+import { z } from "zod";
+import { renderMermaidSVG } from "beautiful-mermaid";
 import {
   Button as OpenUIButton,
   IconButton as OpenUIIconButton,
@@ -164,6 +167,46 @@ function identifyAction(action, key) {
       ? { ...step, context: key }
       : step),
   };
+}
+
+function MermaidDiagramView({ props }) {
+  const code = String(props?.code ?? "").replace(/\\n/g, "\n").trim();
+  const title = String(props?.title ?? "").trim();
+
+  const result = useMemo(() => {
+    if (!code) return { error: "Empty Mermaid diagram" };
+    try {
+      let svg = renderMermaidSVG(code, { transparent: true });
+      // Strip Google Fonts @import and inline color vars so theme CSS variables drive colors live.
+      svg = svg.replace(/@import\s+url\([^)]*\)\s*;?/gi, "");
+      svg = svg.replace(/(<svg\b[^>]*?)\sstyle="[^"]*"/, "$1");
+      return { svg };
+    } catch (err) {
+      const msg = String(err?.message || err || "Mermaid render failed").split(/\r?\n/)[0].trim();
+      return { error: msg };
+    }
+  }, [code]);
+
+  if (result.error) {
+    return (
+      <div className="od-mermaid-err-wrap">
+        {title ? <div className="od-mermaid-title">{title}</div> : null}
+        <div className="od-mermaid-err">Mermaid render failed: {result.error}</div>
+        {code ? (
+          <pre className="od-mermaid-code">
+            <code>{code}</code>
+          </pre>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <figure className="od-mermaid">
+      {title ? <figcaption className="od-mermaid-title">{title}</figcaption> : null}
+      <div className="od-mermaid-svg" dangerouslySetInnerHTML={{ __html: result.svg }} />
+    </figure>
+  );
 }
 
 function buildDashboardLibrary() {
@@ -428,9 +471,19 @@ function buildDashboardLibrary() {
     return comp;
   });
 
+  const mermaidComp = defineComponent({
+    name: "MermaidDiagram",
+    props: z.object({
+      code: z.string(),
+      title: z.string().optional(),
+    }),
+    description: "Renders a Mermaid diagram.",
+    component: MermaidDiagramView,
+  });
+
   return createLibrary({
     root: "Stack",
-    components: wrapped,
+    components: [...wrapped, mermaidComp],
   });
 }
 
