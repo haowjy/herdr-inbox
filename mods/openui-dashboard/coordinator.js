@@ -1728,16 +1728,17 @@ class DashboardCoordinator {
     const stamp = page?.updated_at ?? 0;
 
     if (/^https?:\/\//i.test(trimmed)) {
+      // Shared per (machine, URL): this entry owns its fetch state, failure count,
+      // and retry deadline; pages only read it and never reset its backoff.
       const key = `url:${machine ?? "local"}:${trimmed}`;
       const entry = this.imageCache.get(key);
       if (entry?.rel) return entry.rel;
       const now = Date.now();
-      const loading = entry?.loadingSince && now - entry.loadingSince < IMAGE_LOAD_STALE_MS;
-      const retryDue = entry?.retryAt != null && now >= entry.retryAt;
-      const stampChanged = entry?.stamp !== stamp && entry?.failedStamp !== stamp;
-      if (!loading && (stampChanged || retryDue)) {
+      const loading = Boolean(entry?.loadingSince && now - entry.loadingSince < IMAGE_LOAD_STALE_MS);
+      const inBackoff = entry?.retryAt != null && now < entry.retryAt;
+      if (!loading && !inBackoff) {
         const runner = liveCx || this.ownerCx;
-        if (runner && !checking()) this.cacheImage(runner, key, trimmed, machine, stamp, { isRemote: true });
+        if (runner && !checking()) this.cacheImage(runner, key, trimmed, machine, 0, { isRemote: true });
       }
       return null;
     }
@@ -1775,14 +1776,17 @@ class DashboardCoordinator {
   cacheImage(runner, key, source, machine, stamp, opts = {}) {
     const isRemote = Boolean(opts.isRemote);
     const prev = this.imageCache.get(key);
-    this.imageCache.set(key, { ...prev, loadingSince: Date.now() });
+    const gen = (prev?.gen ?? 0) + 1;
+    this.imageCache.set(key, { ...prev, loadingSince: Date.now(), gen });
 
     const cleanPath = source.split(/[?#]/)[0];
     const fallbackExt = cleanPath.match(/\.([A-Za-z0-9]{1,5})$/)?.[1].toLowerCase() ?? "png";
     const safeMachine = machine ? machine.replace(/[^A-Za-z0-9_-]/g, "_") : "local";
 
     runner.spawn(async (taskCx) => {
-      let next = null;
+      let writtenRel = null;
+      let writtenDest = null;
+      let writtenDims = null;
       try {
         // stdout is capped at 8 MiB; refuse files whose base64 wouldn't fit.
         const script = isRemote ? IMAGE_FETCH_SCRIPT : IMAGE_READ_SCRIPT;
@@ -1795,32 +1799,48 @@ class DashboardCoordinator {
           const bytes = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
           const ext = detectImageExt(bytes, fallbackExt);
-          const rel = `data/image-cache/${safeMachine}-${fnv1a(key)}-${stamp.toString(36)}.${ext}`;
+          const rel = isRemote
+            ? `data/image-cache/${safeMachine}-${fnv1a(key)}-g${gen}.${ext}`
+            : `data/image-cache/${safeMachine}-${fnv1a(key)}-${stamp.toString(36)}-g${gen}.${ext}`;
           const dest = `${appHome()}/${rel}`;
           // Copies are named per run (imageCache starts empty): clear the last run's first.
           this.imageCacheCleared ??= LOCAL_IO.rmDir(`${appHome()}/data/image-cache`);
           await this.imageCacheCleared;
           await fs.mkdir(`${appHome()}/data/image-cache`, { recursive: true });
           await fs.writeFile(dest, bytes);
-          const dims = parseImageDimensions(bytes);
-          if (dims) this.imageDims.set(rel, dims);
-          if (prev?.rel && prev.rel !== rel) {
-            this.imageDims.delete(prev.rel);
-            await LOCAL_IO.unlink(`${appHome()}/${prev.rel}`);
-          }
-          next = { rel, stamp };
+          writtenRel = rel;
+          writtenDest = dest;
+          writtenDims = parseImageDimensions(bytes);
         }
       } catch {}
-      if (!next) {
+
+      // If a newer attempt superseded this generation, discard our own file and leave cache untouched.
+      if (this.imageCache.get(key)?.gen !== gen) {
+        if (writtenDest) await LOCAL_IO.unlink(writtenDest).catch(() => {});
+        return;
+      }
+
+      let next;
+      if (writtenRel) {
+        if (writtenDims) this.imageDims.set(writtenRel, writtenDims);
+        if (prev?.rel && prev.rel !== writtenRel) {
+          this.imageDims.delete(prev.rel);
+          await LOCAL_IO.unlink(`${appHome()}/${prev.rel}`).catch(() => {});
+        }
+        next = isRemote ? { rel: writtenRel, gen } : { rel: writtenRel, stamp, gen };
+      } else {
         const failures = (prev?.failures ?? 0) + 1;
         const delay = Math.min(IMAGE_RETRY_MAX_MS, IMAGE_RETRY_BASE_MS * Math.pow(2, failures - 1));
-        next = {
-          rel: prev?.rel ?? null,
-          stamp: prev?.rel ? prev.stamp : null,
-          failedStamp: stamp,
-          failures,
-          retryAt: Date.now() + delay,
-        };
+        next = isRemote
+          ? { rel: null, failures, retryAt: Date.now() + delay, gen }
+          : {
+              rel: prev?.rel ?? null,
+              stamp: prev?.rel ? prev.stamp : null,
+              failedStamp: stamp,
+              failures,
+              retryAt: Date.now() + delay,
+              gen,
+            };
       }
       this.imageCache.set(key, next);
       this.notifyAll();
@@ -1829,7 +1849,7 @@ class DashboardCoordinator {
         const retryDelay = Math.max(0, scheduledRetryAt - Date.now());
         await taskCx.sleep(retryDelay);
         const cur = this.imageCache.get(key);
-        if (cur && !cur.rel && cur.retryAt === scheduledRetryAt && !cur.loadingSince) {
+        if (cur && cur.gen === gen && !cur.rel && cur.retryAt === scheduledRetryAt && !cur.loadingSince) {
           this.notifyAll();
         }
       }
