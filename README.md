@@ -25,7 +25,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this piece:
 https://github.com/haowjy/openui-dashboard
 ```
 
-The agent reads [RECIPE.md](RECIPE.md), copies `mods/openui-dashboard/` into `~/.config/herdr-app/mods/openui-dashboard/` (it ships pre-built, so no `npm install` or build step is needed), verifies it with `herdr-app check`, and needs nothing more on `herdr-file-viewer`'s `dock-main` layout: its sidebar Dashboards block is on by default (turn it off with the layout's **Dashboards** option), and terminal pane headers get an **Open agent page beside** button.
+The agent reads [RECIPE.md](RECIPE.md), copies `mods/openui-dashboard/` into `~/.config/herdr-app/mods/openui-dashboard/` (it ships pre-built, so no `npm install` or build step is needed), verifies it with `herdr-app check`, and needs nothing more on `herdr-file-viewer`'s `dock-main` layout: its sidebar Dashboards block is on by default (turn it off with the layout's **Dashboards in sidebar** option), and terminal pane headers get an **Open agent page beside** button.
 
 To see Mermaid diagrams in Herdr, make sure `node` is on the Herdr app’s PATH. No npm install is needed for the mod. Without Node.js, diagrams show their Mermaid source.
 
