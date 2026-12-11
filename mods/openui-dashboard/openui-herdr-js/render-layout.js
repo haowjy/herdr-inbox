@@ -574,106 +574,143 @@ export function renderLayoutNode(node, keyId, activeFormKey, ctx) {
       if (p.open === false) return div();
       const stateKey = `modal:${node.statementId || keyId}`;
       const isOpen = getUiState(stateKey, true);
-      if (!isOpen) {
-        if (!interactive) return div();
-        return div()
-          .id(`${keyId}-reopen`)
-          .px(10)
-          .py(5)
+      if (!isOpen) return div();
+
+      const modalW = p.size === "sm" ? 400 : p.size === "lg" ? 720 : 560;
+      const closeModal = () => setUiState(stateKey, false);
+      const modalFocusId = `${keyId}-modal`;
+      const closeBtnId = `${keyId}-close`;
+
+      const buildDialog = () => {
+        const { result: kids, focusIds: childFocusIds } = ctx.withFocusCollector
+          ? ctx.withFocusCollector(() =>
+              (Array.isArray(p.children) ? p.children : [])
+                .map((c) => renderNode(c, activeFormKey))
+                .filter(Boolean)
+            )
+          : {
+              result: (Array.isArray(p.children) ? p.children : [])
+                .map((c) => renderNode(c, activeFormKey))
+                .filter(Boolean),
+              focusIds: [],
+            };
+
+        const trapIds = [closeBtnId, ...childFocusIds];
+
+        let closeBtn = BaseButton.new(closeBtnId)
+          .w(28)
+          .h(28)
+          .flex_none()
           .rounded(RADIUS.md)
-          .bg(t.raised)
+          .border_1()
+          .border_color("#00000000")
+          .flex()
+          .items_center()
+          .justify_center()
+          .text_color(t.muted)
+          .child(renderLucideIcon("x", { size: 18, color: t.muted }));
+        if (interactive) {
+          closeBtn = focusable(closeBtn, closeBtnId)
+            .cursor_pointer()
+            .tooltip("Close")
+            .hover((s) => s.bg(t.hover).text_color(t.foreground))
+            .active((s) => s.opacity(0.75))
+            .focus((s) => s.border_color(t.accent))
+            .on_click(closeModal);
+        }
+
+        const dialog = div()
+          .id(modalFocusId)
+          .w(modalW)
+          .max_w("90%")
+          .max_h("85%")
+          .min_w(0)
+          .flex()
+          .flex_col()
+          .rounded(12)
+          .bg(popoverBg)
           .border_1()
           .border_color(t.border)
-          .text_size(TYPE.xs)
-          .text_color(t.accent)
-          .cursor_pointer()
-          .hover((s) => s.bg(t.hover))
+          .shadow_lg()
+          .overflow_hidden()
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click(() => setUiState(stateKey, true))
-          .child(`Open "${String(p.title ?? "Dialog")}"`);
+          .on_click((_e, cx) => cx.stop_propagation())
+          .when(interactive, (el) => {
+            const handle = getFocusHandle(modalFocusId);
+            let out = handle ? el.track_focus(handle) : el;
+            return out.on_key_down((e, cx) => {
+              if (e.key === "escape") {
+                cx.stop_propagation();
+                closeModal();
+                return;
+              }
+              if (e.key === "tab" && trapIds.length > 0) {
+                cx.stop_propagation();
+                const curIdx = trapIds.findIndex((id) => getFocusHandle(id)?.is_focused());
+                const reverse = Boolean(e.modifiers?.shift);
+                let nextIdx;
+                if (curIdx < 0) nextIdx = reverse ? trapIds.length - 1 : 0;
+                else nextIdx = (curIdx + (reverse ? -1 : 1) + trapIds.length) % trapIds.length;
+                getFocusHandle(trapIds[nextIdx])?.focus();
+              }
+            });
+          })
+          .child(
+            div()
+              .w_full()
+              .flex()
+              .flex_row()
+              .items_center()
+              .justify_between()
+              .gap(8)
+              .px(16)
+              .py(12)
+              .border_b_1()
+              .border_color(t.border)
+              .child(
+                div()
+                  .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
+                  .font_semibold()
+                  .text_color(t.foreground)
+                  .child(selectablePlain(`${keyId}-mtitle`, p.title ?? "", interactive && !compact))
+              )
+              .child(closeBtn)
+          )
+          .child(
+            div()
+              .w_full()
+              .min_w(0)
+              .max_h(520)
+              .overflow_y_scroll()
+              .flex()
+              .flex_col()
+              .gap(compact ? 4 : 12)
+              .p(compact ? 8 : 16)
+              .children(kids)
+          );
+
+        return dialog;
+      };
+
+      const dialog = buildDialog();
+
+      if (interactive && !compact && ctx.pushOverlay) {
+        const overlay = div()
+          .id(`${keyId}-modal-overlay`)
+          .absolute()
+          .inset_0()
+          .bg("#00000066")
+          .flex()
+          .items_center()
+          .justify_center()
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click(closeModal)
+          .child(dialog);
+        ctx.pushOverlay(overlay, modalFocusId);
+        return div();
       }
 
-      const maxW = p.size === "sm" ? 400 : p.size === "lg" ? 720 : 560;
-      const kids = (Array.isArray(p.children) ? p.children : [])
-        .map((c) => renderNode(c, activeFormKey))
-        .filter(Boolean);
-
-      let closeBtn = div()
-        .id(`${keyId}-close`)
-        .w(28)
-        .h(28)
-        .rounded(RADIUS.md)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(TYPE.md)
-        .text_color(t.muted)
-        .child("×");
-      if (interactive) {
-        closeBtn = closeBtn
-          .cursor_pointer()
-          .tooltip("Close")
-          .hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .active((s) => s.opacity(0.75))
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .on_click(() => setUiState(stateKey, false));
-      }
-
-      return div()
-        .id(`${keyId}-modal`)
-        .w_full()
-        .max_w(maxW)
-        .min_w(0)
-        .when(interactive, (el) =>
-          focusable(el, `${keyId}-modal`)
-            .focus((s) => s.border_color(t.accent))
-            .on_key_down((e, cx) => {
-              if (e.key !== "escape") return;
-              cx.stop_propagation();
-              setUiState(stateKey, false);
-            })
-        )
-        .flex()
-        .flex_col()
-        .rounded(12)
-        .bg(popoverBg)
-        .border_1()
-        .border_color(t.border)
-        .shadow_lg()
-        .overflow_hidden()
-        .child(
-          div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(8)
-            .px(14)
-            .py(10)
-            .border_b_1()
-            .border_color(t.border)
-            .child(
-              div()
-                .text_size(compact ? COMPACT_TYPE.sm : TYPE.md)
-                .font_semibold()
-                .text_color(t.foreground)
-                .child(selectablePlain(`${keyId}-mtitle`, p.title ?? "", interactive && !compact))
-            )
-            .child(closeBtn)
-        )
-        .child(
-          div()
-            .w_full()
-            .min_w(0)
-            .max_h(520)
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap(compact ? 4 : 12)
-            .p(compact ? 8 : 14)
-            .children(kids)
-        );
+      return dialog;
     }
 
     default:

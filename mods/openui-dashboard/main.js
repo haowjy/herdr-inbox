@@ -210,6 +210,7 @@ export default class OpenUIDashboard extends View {
     this.pendingFocus = new Set();
     this.focusFlushScheduled = false;
     this.seenFocusIds = null;
+    this.focusedModalId = null;
     this.pendingScroll = new Set();
     this.scrollFlushScheduled = false;
     coordinator.subscribe(cx);
@@ -1452,6 +1453,7 @@ export default class OpenUIDashboard extends View {
 
     // Rendered OpenUI page via decoupled openui-herdr-js
     const seenFocusIds = new Set();
+    const pageOverlays = [];
     this.seenFocusIds = seenFocusIds;
     let renderedPage;
     try {
@@ -1484,6 +1486,7 @@ export default class OpenUIDashboard extends View {
           this.focusedTextKeys.has(`field::${page.pageId}::${formKey}::${fieldName}`),
         getFocusHandle: (id) => this.getViewFocusHandle(id),
         getScrollHandle: (id) => this.getViewScrollHandle(id),
+        pushOverlay: (el, focusId) => pageOverlays.push({ el, focusId }),
         callbacks: {
           getUiState: (key, fallback) => coordinator.getUiState(page, key, fallback),
           setUiState: (key, value) => coordinator.setUiState(page.pageId, key, value),
@@ -1813,6 +1816,24 @@ export default class OpenUIDashboard extends View {
 
     composerDock.child(composerCard);
     root.child(composerDock);
+
+    if (pageOverlays.length > 0) {
+      for (const ov of pageOverlays) {
+        root.child(ov.el);
+      }
+      const topFocusId = pageOverlays[pageOverlays.length - 1].focusId;
+      if (topFocusId && this.focusedModalId !== topFocusId && this.cx && !checking()) {
+        this.focusedModalId = topFocusId;
+        this.cx.spawn(async (taskCx) => {
+          await taskCx.sleep(20);
+          if (!this.alive || this.focusedModalId !== topFocusId) return;
+          this.focusHandles.get(topFocusId)?.focus();
+          taskCx.notify();
+        });
+      }
+    } else if (this.focusedModalId) {
+      this.focusedModalId = null;
+    }
 
     return root;
   }
