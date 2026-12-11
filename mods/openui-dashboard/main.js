@@ -3,6 +3,7 @@ import { InputState, TextView, Textarea, TextareaState } from "gpui-base";
 import { appHome, checking, closeOverlay, focused, layout, openOverlay, props, run, spaces, theme } from "herdr";
 import { coordinator } from "./coordinator.js";
 import { formatDuration, parentPageId, parseDashboardLink } from "./core.js";
+import { windowFrame, windowSize } from "./window-frame.js";
 import { RADIUS, TYPE, renderOpenUI } from "./openui-herdr-js/index.js";
 
 function appIcon(program, size, t) {
@@ -140,17 +141,23 @@ function toggleSidebarCollapse() {
   }
 }
 
-// A rendered image's click: pop it out to fit, zoom and pan (render's "image" mode).
+// A rendered image's click: pop it out in a floating window to fit, zoom and pan
+// (render's "image" mode). One window: opening another image replaces it in place.
+const IMAGE_WINDOW = "openui-dashboard-image";
 function openImageLightbox(src, alt) {
   openOverlay({
     mod: "openui-dashboard",
-    kind: "dialog",
-    width: 0.88,
-    height: 0.88,
-    key: "openui-dashboard-image-lightbox",
+    kind: "window",
+    key: IMAGE_WINDOW,
     props: { mode: "image", src, alt },
   });
 }
+
+// Floating windows this mod opens, by render mode: their window key and sizes.
+const WINDOWS = {
+  window: { key: "openui-dashboard", size: { w: 940, h: 640 }, min: { w: 540, h: 360 } },
+  image: { key: IMAGE_WINDOW, size: { w: 1100, h: 760 }, min: { w: 360, h: 260 } },
+};
 
 export default class OpenUIDashboard extends View {
   init(_props, cx) {
@@ -163,9 +170,23 @@ export default class OpenUIDashboard extends View {
     this.selectedPageId = null;
     this.scope = "this"; // "this" | "all" in floating window
     this.expandedEarlier = new Set();
-    this.popoutW = 940;
-    this.popoutH = 640;
-    this.resizeDrag = null;
+    // A floating window's frame (see window-frame.js); null for panes and the sidebar.
+    const p = props() ?? {};
+    const win = WINDOWS[p.mode ?? (p.page ? "page" : "window")];
+    if (win && p.overlay) {
+      this.key = win.key;
+      this.frameMin = win.min;
+      this.frame = windowSize(win.key, win.size, win.min);
+      this.resize = null;
+    }
+    if (p.mode === "image") {
+      // A window overlay doesn't take the keyboard on open; focus it so Esc closes it.
+      this.lbFocus = cx.focus_handle();
+      cx.spawn(async (taskCx) => {
+        await taskCx.sleep(0);
+        this.lbFocus.focus();
+      });
+    }
     // View-owned GPUI text editors (both composer and Form inputs) so closing
     // another view never releases an entity this view still renders.
     this.textStates = new Map(); // key -> { state, resetSeq? }
@@ -467,8 +488,17 @@ export default class OpenUIDashboard extends View {
         .on_click(onClick)
         .child(label);
 
-    return div()
-      .size_full()
+    const close = () => {
+      if (overlayId) closeOverlay(overlayId);
+    };
+    const view = div()
+      .id("lightbox")
+      .track_focus(this.lbFocus)
+      .on_key_down((e, cx) => {
+        if (e.key !== "escape") return;
+        cx.stop_propagation();
+        close();
+      })
       .bg(t.surface)
       .border_1()
       .border_color(t.border)
@@ -477,6 +507,8 @@ export default class OpenUIDashboard extends View {
       .flex()
       .flex_col()
       .child(
+        // The title bar is where the window drags from: nothing on it but its
+        // buttons stops the press.
         div()
           .h(38)
           .px(12)
@@ -527,9 +559,9 @@ export default class OpenUIDashboard extends View {
               .text_color(t.muted)
               .hover((s) => s.bg(t.hover).text_color(t.foreground))
               .cursor_pointer()
-              .on_click(() => {
-                if (overlayId) closeOverlay(overlayId);
-              })
+              .tooltip("Close (Esc)")
+              .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+              .on_click(close)
               .child("✕")
           )
       )
@@ -570,7 +602,7 @@ export default class OpenUIDashboard extends View {
           .on_scroll_wheel((e, cx) => {
             if (!dims) return;
             if (e.modifiers.platform || e.modifiers.control) {
-              zoomBy(Math.exp(-e.delta.y / 300), e.local_position, cx);
+              zoomBy(Math.exp(e.delta.y / 300), e.local_position, cx); // wheel up zooms in
               return;
             }
             if (this.lbScale == null) this.lbScale = scale;
@@ -592,6 +624,7 @@ export default class OpenUIDashboard extends View {
                 : div().size_full().p(16).flex().items_center().justify_center().child(image(src).size_full())
           )
       );
+    return this.frame ? windowFrame(view, this, this.frameMin) : view;
   }
 
   renderContextMenu(pageId, overlayId) {
@@ -1727,31 +1760,11 @@ export default class OpenUIDashboard extends View {
       }
     }
 
-    const isFloating = Boolean(p.overlay);
-    return div()
+    const view = div()
       .relative()
       .flex()
       .flex_col()
-      .when(isFloating, (el) =>
-        el
-          .w(this.popoutW)
-          .h(this.popoutH)
-          .on_window_mouse_move((e, cx) => {
-            if (!this.resizeDrag) return;
-            if (e.pressed_button !== "left") {
-              this.resizeDrag = null;
-              return;
-            }
-            const { startX, startY, startW, startH } = this.resizeDrag;
-            this.popoutW = Math.max(540, Math.min(1440, Math.round(startW + (e.position.x - startX))));
-            this.popoutH = Math.max(360, Math.min(1000, Math.round(startH + (e.position.y - startY))));
-            cx.notify();
-          })
-          .on_window_mouse_up("left", () => {
-            this.resizeDrag = null;
-          })
-      )
-      .when(!isFloating, (el) => el.size_full())
+      .size_full()
       .bg(t.background)
       .text_color(t.foreground)
       .child(
@@ -1840,37 +1853,7 @@ export default class OpenUIDashboard extends View {
               .h_full()
               .child(this.renderPageView(this.selectedPageId, { inWindow: true, overlay: p.overlay ?? null }))
           )
-      )
-      .when(isFloating, (el) =>
-        el.child(
-          div()
-            .id("win-resize-grip")
-            .absolute()
-            .right(0)
-            .bottom(0)
-            .w(16)
-            .h(16)
-            .flex()
-            .items_end()
-            .justify_end()
-            .pr(3)
-            .pb(2)
-            .cursor_nwse_resize()
-            .text_size(10)
-            .text_color(t.dim)
-            .hover((s) => s.text_color(t.foreground))
-            .tooltip("Drag to resize")
-            .on_mouse_down("left", (e, cx) => {
-              cx.stop_propagation();
-              this.resizeDrag = {
-                startX: e.position.x,
-                startY: e.position.y,
-                startW: this.popoutW,
-                startH: this.popoutH,
-              };
-            })
-            .child("◢")
-        )
       );
+    return this.frame ? windowFrame(view, this, this.frameMin) : view;
   }
 }
