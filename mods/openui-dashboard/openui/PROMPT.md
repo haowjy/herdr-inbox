@@ -26,7 +26,7 @@ StepsItem(title: string, details: string) — One numbered step inside Steps: ti
 TagBlock(tags: string[], size?: "sm" | "md" | "lg") — Row of string tags. tags: string[]. size: "sm"|"md"|"lg".
 Table(columns: Col[]) — Data table built from Col definitions. Works with static arrays or plucked Query fields (e.g. q.files.file).
 Col(label: string, data: any, type?: "string" | "number" | "action") — Column definition for Table: label, data (array of values or components), optional type.
-MermaidDiagram(code: string, title?: string) — Renders a Mermaid diagram (flowchart, sequence, state, class, ER). Put the diagram-type header on its own line (use \n for newlines) and keep it under ~40 nodes. Optional title.
+MermaidDiagram(code: string, title?: string) — Use only Mermaid flowcharts, sequence diagrams, state diagrams, class diagrams, or ER diagrams. Put the diagram header on its own line, using \n for newlines. Aim for fewer than 40 nodes.
 Separator(orientation?: "horizontal" | "vertical", decorative?: boolean) — Visual divider line. orientation: "horizontal" (default) | "vertical".
 TextCallout(variant?: "neutral" | "info" | "warning" | "success" | "danger", title?: string, description?: string) — Compact inline callout. variant: "neutral"|"info"|"warning"|"success"|"danger".
 Tabs(items: TabItem[]) — Tabbed sections for organizing dense dashboards without long scrolling.

@@ -175,7 +175,7 @@ export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []
       title: z.string().optional(),
     }),
     description:
-      "Renders a Mermaid diagram (flowchart, sequence, state, class, ER). Put the diagram-type header on its own line (use \\n for newlines) and keep it under ~40 nodes. Optional title.",
+      "Use only Mermaid flowcharts, sequence diagrams, state diagrams, class diagrams, or ER diagrams. Put the diagram header on its own line, using \\n for newlines. Aim for fewer than 40 nodes.",
   });
 
   const Separator = defineComponent({
