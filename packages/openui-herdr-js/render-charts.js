@@ -370,7 +370,7 @@ function renderInlineLegend(items, opts) {
 function renderStackedLegend(items, opts) {
   const { t, compact, interactive, keyId, hiddenSet, hoveredIdx, onToggle, onHover } = opts;
   if (compact || items.length === 0) return null;
-  return div()
+  let list = div()
     .w_full()
     .flex()
     .flex_col()
@@ -381,16 +381,18 @@ function renderStackedLegend(items, opts) {
         const isHovered = hoveredIdx === idx;
         let row = div()
           .w_full()
+          .h(32)
+          .flex_none()
           .flex()
           .flex_row()
           .items_center()
           .justify_between()
-          .gap(12)
-          .px(6)
-          .py(3)
-          .rounded(RADIUS.sm)
+          .gap(10)
+          .px(8)
+          .py(4)
+          .rounded(RADIUS.md)
           .when(isHovered, (el) => el.bg(t.raised))
-          .when(isHidden, (el) => el.opacity(0.4))
+          .when(isHidden, (el) => el.opacity(0.3))
           .child(
             div()
               .flex()
@@ -398,21 +400,20 @@ function renderStackedLegend(items, opts) {
               .items_center()
               .gap(8)
               .min_w(0)
-              .child(div().w(8).h(8).flex_none().rounded(2).bg(it.color))
+              .child(div().w(10).h(10).flex_none().rounded(2).bg(it.color))
               .child(
                 div()
                   .text_size(TYPE.sm)
-                  .text_color(isHidden ? t.dim : t.foreground)
-                  .when(isHidden, (el) => el.line_through())
+                  .text_color(t.foreground)
+                  .truncate()
                   .child(String(it.label))
               )
           )
           .child(
             div()
               .flex_none()
-              .text_size(TYPE.xs)
-              .font_medium()
-              .text_color(t.muted)
+              .text_size(TYPE.sm)
+              .text_color(t.foreground)
               .child(String(it.rightText ?? ""))
           );
         if (interactive) {
@@ -430,6 +431,10 @@ function renderStackedLegend(items, opts) {
         return row;
       })
     );
+  if (items.length > 9) {
+    list = list.h(296).overflow_y_scrollbar();
+  }
+  return list;
 }
 
 function renderChartTooltip(title, rows, opts) {
@@ -801,7 +806,8 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
     }
 
     case "PieChart": {
-      const slices = normalizeSlices(p.labels, p.values);
+      const slices = [...normalizeSlices(p.labels, p.values)].sort((a, b) => b.value - a.value);
+      if (slices.length === 0 || slices.every((s) => s.value <= 0)) return div();
       const isDonut = p.variant === "donut";
       const isSemi = p.appearance === "semiCircular";
       const stateBase = chartStateBaseKey(keyId, node, slices.map((s) => s.label));
@@ -815,17 +821,17 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         .filter((s) => !hiddenSet.has(s.origIdx) && s.value > 0);
       const total = visibleEntries.reduce((acc, s) => acc + s.value, 0);
 
-      const svgW = compact ? (isSemi ? 132 : 96) : isSemi ? 248 : 204;
-      const svgH = compact ? (isSemi ? 72 : 96) : isSemi ? 132 : 204;
+      const svgW = compact ? (isSemi ? 132 : 96) : isSemi ? 380 : 296;
+      const svgH = compact ? (isSemi ? 72 : 96) : isSemi ? 210 : 296;
       const cx = svgW / 2;
-      const cy = isSemi ? svgH - 8 : svgH / 2;
-      const outerR = isSemi ? Math.min(svgW * 0.45, svgH - 14) : svgW * 0.45;
-      const bandInnerR = isDonut ? outerR * 0.88 : 0;
+      const cy = isSemi ? svgH - 12 : svgH / 2;
+      const outerR = isSemi ? Math.min(svgW * 0.45, svgH - 20) : svgW * 0.45;
+      const bandInnerR = isDonut ? outerR * 0.9 : 0;
       const holeR = isDonut ? bandInnerR * 0.28 : 0;
 
       const startAngleBase = isSemi ? -Math.PI : -Math.PI / 2;
       const totalSweep = isSemi ? Math.PI : Math.PI * 2;
-      const padAngle = visibleEntries.length > 1 ? (isDonut ? 0.016 : 0.008) : 0;
+      const padAngle = visibleEntries.length > 1 && isDonut ? (0.5 * Math.PI) / 180 : 0;
 
       const graphic = div().relative().w(svgW).h(svgH).flex_none();
 
@@ -854,28 +860,44 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
 
         for (const sec of sectors) {
           const color = palette[sec.origIdx % palette.length];
-          const isDimmed = hoveredIdx >= 0 && hoveredIdx !== sec.origIdx;
+          const isHovered = hoveredIdx === sec.origIdx;
+          const isDimmed = hoveredIdx >= 0 && !isHovered;
+          const canPop = isHovered && !compact && sec.a1 - sec.a0 < Math.PI * 2 - 1e-4;
+          let trackPath = sec.trackPath;
+          let bandPath = sec.bandPath;
+          let wedgePath = sec.wedgePath;
+          if (canPop) {
+            const midA = (sec.a0 + sec.a1) / 2;
+            const popCx = cx + Math.cos(midA) * 8;
+            const popCy = cy + Math.sin(midA) * 8;
+            if (isDonut) {
+              trackPath = buildArcSectorPath(popCx, popCy, holeR, bandInnerR - 1, sec.a0, sec.a1, false);
+              bandPath = buildArcSectorPath(popCx, popCy, bandInnerR, outerR, sec.a0, sec.a1, false);
+            } else {
+              wedgePath = buildArcSectorPath(popCx, popCy, 0, outerR, sec.a0, sec.a1, false);
+            }
+          }
           if (isDonut) {
-            if (sec.trackPath) {
+            if (trackPath) {
               graphic.child(
-                paintPathEl(sec.trackPath, Background.solid(t.raised).opacity(isDimmed ? 0.35 : 0.92))
+                paintPathEl(trackPath, Background.solid(t.raised).opacity(isDimmed ? 0.35 : 0.92))
               );
             }
-            if (sec.bandPath) {
+            if (bandPath) {
               graphic.child(
-                paintPathEl(sec.bandPath, Background.solid(color).opacity(isDimmed ? 0.3 : 1))
+                paintPathEl(bandPath, Background.solid(color).opacity(isDimmed ? 0.3 : 1))
               );
             }
-          } else if (sec.wedgePath) {
+          } else if (wedgePath) {
             graphic.child(
-              paintPathEl(sec.wedgePath, Background.solid(color).opacity(isDimmed ? 0.3 : 1))
+              paintPathEl(wedgePath, Background.solid(color).opacity(isDimmed ? 0.3 : 1))
             );
           }
 
           if (interactive && !compact) {
             const midA = (sec.a0 + sec.a1) / 2;
             const hitR = isDonut ? (holeR + outerR) / 2 : outerR * 0.62;
-            const hitSize = Math.max(18, Math.min(34, Math.round(outerR * Math.sin(Math.min(Math.PI / 2, (sec.a1 - sec.a0) / 2)))));
+            const hitSize = Math.max(22, Math.min(48, Math.round(outerR * Math.sin(Math.min(Math.PI / 2, (sec.a1 - sec.a0) / 2)))));
             const hx = Math.round(cx + hitR * Math.cos(midA) - hitSize / 2);
             const hy = Math.round(cy + hitR * Math.sin(midA) - hitSize / 2);
             graphic.child(
@@ -892,64 +914,57 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
             );
           }
         }
-      } else {
-        graphic.child(div().w_full().h_full().rounded(RADIUS.full).bg(t.raised));
       }
 
       const legendItems = slices.map((s, i) => {
         const pct = total > 0 && !hiddenSet.has(i) ? `${((s.value / total) * 100).toFixed(1)}%` : "0.0%";
         return {
           label: s.label,
-          rightText: `${formatCompactNum(s.value)} (${pct})`,
+          rightText: pct,
           color: palette[i % palette.length],
         };
       });
 
-      const hoveredSlice = hoveredIdx >= 0 && hoveredIdx < slices.length ? slices[hoveredIdx] : null;
-      const hoveredPct = hoveredSlice && total > 0 ? ((hoveredSlice.value / total) * 100).toFixed(1) : "0.0";
+      if (compact) {
+        return div().w_full().min_w(0).flex().justify_center().child(graphic);
+      }
 
       return div()
         .relative()
         .w_full()
         .min_w(0)
         .flex()
-        .flex_col()
+        .flex_row()
         .items_center()
-        .gap(compact ? 6 : 12)
-        .child(graphic)
-        .when(!compact && legendItems.length > 0, (el) =>
+        .gap(20)
+        .child(div().flex_1().min_w(0).flex().items_center().justify_center().child(graphic))
+        .when(legendItems.length > 0, (el) =>
           el.child(
-            renderStackedLegend(legendItems, {
-              t,
-              compact,
-              interactive,
-              keyId,
-              hiddenSet,
-              hoveredIdx,
-              onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, slices.length, getUiState, setUiState),
-              onHover: (idx, hovered) => makeHoverSetter(hoverKey, idx, getUiState, setUiState)(hovered),
-            })
-          )
-        )
-        .when(Boolean(hoveredSlice) && !compact, (el) =>
-          el.child(
-            renderChartTooltip(
-              hoveredSlice.label,
-              [
-                {
-                  color: palette[hoveredIdx % palette.length],
-                  label: "Share",
-                  value: `${formatTooltipNum(hoveredSlice.value)} (${hoveredPct}%)`,
-                },
-              ],
-              { t, popoverBg, alignRight: true }
-            )
+            div()
+              .flex_1()
+              .min_w(0)
+              .flex()
+              .flex_col()
+              .justify_center()
+              .child(
+                renderStackedLegend(legendItems, {
+                  t,
+                  compact,
+                  interactive,
+                  keyId,
+                  hiddenSet,
+                  hoveredIdx,
+                  onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, slices.length, getUiState, setUiState),
+                  onHover: (idx, hovered) => makeHoverSetter(hoverKey, idx, getUiState, setUiState)(hovered),
+                })
+              )
           )
         );
     }
 
     case "RadialChart": {
-      const slices = normalizeSlices(p.labels, p.values);
+      const slices = [...normalizeSlices(p.labels, p.values)].sort((a, b) => b.value - a.value);
+      if (slices.length === 0 || slices.every((s) => s.value <= 0)) return div();
       const stateBase = chartStateBaseKey(keyId, node, slices.map((s) => s.label));
       const hiddenKey = `${stateBase}-hidden`;
       const hoverKey = `${stateBase}-hover`;
@@ -962,14 +977,14 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
       const maxVal = Math.max(...visibleEntries.map((s) => s.value), 1);
       const total = visibleEntries.reduce((acc, s) => acc + s.value, 0);
 
-      const size = compact ? 96 : 204;
+      const size = compact ? 96 : 296;
       const cx = size / 2;
       const cy = size / 2;
       const maxR = size * 0.45;
-      const minR = maxR * 0.26;
+      const minR = maxR * 0.25;
       const n = Math.max(1, visibleEntries.length);
       const bandStep = (maxR - minR) / n;
-      const barGap = Math.min(2.5, bandStep * 0.22);
+      const barGap = 2;
 
       const graphic = div().relative().w(size).h(size).flex_none();
 
@@ -977,81 +992,87 @@ export function renderChartNode(node, keyId, _activeFormKey, ctx) {
         const radSig = `rad:${compact ? 1 : 0}:${hiddenSignature(hiddenSet)}`;
         const rings = getCachedPaths(node, radSig, () =>
           visibleEntries.map((entry, idx) => {
-            const ringIdx = n - 1 - idx;
-            const innerR = minR + ringIdx * bandStep + barGap / 2;
-            const outerR = minR + (ringIdx + 1) * bandStep - barGap / 2;
-            const bgRing = buildArcSectorPath(cx, cy, innerR, outerR, -Math.PI / 2, Math.PI * 1.5 - 0.001, false);
-            const maxSweep = n > 1 ? Math.PI * 2 * 0.88 : Math.PI * 2;
-            const sweep = (entry.value / maxVal) * maxSweep;
+            // Largest item sits on the innermost ring, matching React's RadialBars.
+            const innerR = minR + idx * bandStep + barGap;
+            const outerR = minR + (idx + 1) * bandStep;
+            const sweep = (entry.value / maxVal) * Math.PI * 2;
             const arcPath =
               sweep > 0.01
                 ? buildArcSectorPath(cx, cy, innerR, outerR, -Math.PI / 2, -Math.PI / 2 + sweep, true)
                 : null;
-            return { origIdx: entry.origIdx, bgRing, arcPath };
+            return { origIdx: entry.origIdx, innerR, outerR, sweep, arcPath };
           })
         );
         for (const ring of rings) {
           const color = palette[ring.origIdx % palette.length];
           const isDimmed = hoveredIdx >= 0 && hoveredIdx !== ring.origIdx;
-          if (ring.bgRing) {
-            graphic.child(paintPathEl(ring.bgRing, Background.solid(t.raised).opacity(0.4)));
-          }
           if (ring.arcPath) {
             graphic.child(paintPathEl(ring.arcPath, Background.solid(color).opacity(isDimmed ? 0.3 : 1)));
           }
+          if (interactive && !compact && ring.sweep > 0.01) {
+            const midA = -Math.PI / 2 + Math.min(ring.sweep / 2, Math.PI * 0.75);
+            const midR = (ring.innerR + ring.outerR) / 2;
+            const hitSize = Math.max(12, Math.round(ring.outerR - ring.innerR));
+            const hx = Math.round(cx + midR * Math.cos(midA) - hitSize / 2);
+            const hy = Math.round(cy + midR * Math.sin(midA) - hitSize / 2);
+            graphic.child(
+              div()
+                .id(`${keyId}-rhit-${ring.origIdx}`)
+                .absolute()
+                .left(hx)
+                .top(hy)
+                .w(hitSize)
+                .h(hitSize)
+                .rounded(RADIUS.full)
+                .cursor_pointer()
+                .on_hover(makeHoverSetter(hoverKey, ring.origIdx, getUiState, setUiState))
+            );
+          }
         }
-      } else {
-        graphic.child(div().w_full().h_full().rounded(RADIUS.full).bg(t.raised));
       }
 
       const legendItems = slices.map((s, i) => {
         const pct = total > 0 && !hiddenSet.has(i) ? `${((s.value / total) * 100).toFixed(1)}%` : "0.0%";
         return {
           label: s.label,
-          rightText: `${formatCompactNum(s.value)} (${pct})`,
+          rightText: pct,
           color: palette[i % palette.length],
         };
       });
 
-      const hoveredSlice = hoveredIdx >= 0 && hoveredIdx < slices.length ? slices[hoveredIdx] : null;
-      const hoveredPct = hoveredSlice && total > 0 ? ((hoveredSlice.value / total) * 100).toFixed(1) : "0.0";
+      if (compact) {
+        return div().w_full().min_w(0).flex().justify_center().child(graphic);
+      }
 
       return div()
         .relative()
         .w_full()
         .min_w(0)
         .flex()
-        .flex_col()
+        .flex_row()
         .items_center()
-        .gap(compact ? 6 : 12)
-        .child(graphic)
-        .when(!compact && legendItems.length > 0, (el) =>
+        .gap(20)
+        .child(div().flex_1().min_w(0).flex().items_center().justify_center().child(graphic))
+        .when(legendItems.length > 0, (el) =>
           el.child(
-            renderStackedLegend(legendItems, {
-              t,
-              compact,
-              interactive,
-              keyId,
-              hiddenSet,
-              hoveredIdx,
-              onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, slices.length, getUiState, setUiState),
-              onHover: (idx, hovered) => makeHoverSetter(hoverKey, idx, getUiState, setUiState)(hovered),
-            })
-          )
-        )
-        .when(Boolean(hoveredSlice) && !compact, (el) =>
-          el.child(
-            renderChartTooltip(
-              hoveredSlice.label,
-              [
-                {
-                  color: palette[hoveredIdx % palette.length],
-                  label: "Value",
-                  value: `${formatTooltipNum(hoveredSlice.value)} (${hoveredPct}%)`,
-                },
-              ],
-              { t, popoverBg, alignRight: true }
-            )
+            div()
+              .flex_1()
+              .min_w(0)
+              .flex()
+              .flex_col()
+              .justify_center()
+              .child(
+                renderStackedLegend(legendItems, {
+                  t,
+                  compact,
+                  interactive,
+                  keyId,
+                  hiddenSet,
+                  hoveredIdx,
+                  onToggle: (idx) => toggleHiddenIndex(hiddenKey, idx, slices.length, getUiState, setUiState),
+                  onHover: (idx, hovered) => makeHoverSetter(hoverKey, idx, getUiState, setUiState)(hovered),
+                })
+              )
           )
         );
     }
