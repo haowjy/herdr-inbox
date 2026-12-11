@@ -2,7 +2,7 @@ import { View, div, image, svg } from "gpui-kit";
 import { InputState, ScrollHandle, TextView, Textarea, TextareaState } from "gpui-base";
 import { appHome, checking, closeOverlay, focused, layout, openOverlay, props, run, spaces, theme } from "herdr";
 import { coordinator } from "./coordinator.js";
-import { formatDuration, parentPageId, parseDashboardLink } from "./core.js";
+import { formatDuration, parentPageId, parseDashboardLink, parsePageId } from "./core.js";
 import { windowFrame, windowSize } from "./window-frame.js";
 import { RADIUS, TYPE, renderOpenUI } from "./openui-herdr-js/index.js";
 
@@ -220,6 +220,7 @@ export default class OpenUIDashboard extends View {
       popout: initialMode === "window",
     });
     this.lastPropPage = initialMode === "window" ? initialPage ?? null : null;
+    this.ownPaneId = null;
     if (initialMode === "window" && initialPage) {
       this.selectInWindow(initialPage);
     }
@@ -278,7 +279,7 @@ export default class OpenUIDashboard extends View {
     this.copiedAnswersSeq += 1;
     const target = coordinator.pages.get(pageId);
     const activeSpace = focused()?.space ?? (spaces() ?? []).find((s) => s.active)?.id ?? null;
-    if (target?.space && activeSpace && target.space !== activeSpace) {
+    if (target && activeSpace && target.space !== activeSpace) {
       this.scope = "all";
     }
   }
@@ -596,6 +597,7 @@ export default class OpenUIDashboard extends View {
     this.focusHandles.clear();
     this.pendingFocus.clear();
     this.dockScroll.release();
+    coordinator.releasePagePane(this, this.ownPaneId);
     coordinator.showPage(this, null, { immediate: true });
     coordinator.unsubscribe(this.cx);
   }
@@ -618,11 +620,10 @@ export default class OpenUIDashboard extends View {
     }
     if (mode === "page") {
       const resolvedPage = coordinator.resolvePageId(p.page);
-      return this.renderPageView(resolvedPage, {
-        split: Boolean(p.split),
-        overlay: p.overlay ?? null,
-        inWindow: false,
-      });
+      if (!p.overlay && !checking() && resolvedPage && !this.ownPaneId) {
+        this.ownPaneId = coordinator.adoptPagePane(this, resolvedPage);
+      }
+      return this.renderPageView(resolvedPage, { inWindow: false });
     }
     return this.renderWindow();
   }
@@ -985,8 +986,8 @@ export default class OpenUIDashboard extends View {
 
     if (!page.ended && page.ownPane) {
       menu.child(
-        menuItem("ctx-split", "split", "Open beside agent", (cx) => {
-          coordinator.splitBesideAgent(page.pageId, cx);
+        menuItem("ctx-split", "split", "Open beside agent", () => {
+          coordinator.splitBesideAgent(page.pageId);
         })
       );
     }
@@ -997,7 +998,7 @@ export default class OpenUIDashboard extends View {
     );
     menu.child(
       menuItem("ctx-popout", "popout", "Pop out window", () => {
-        coordinator.popOutPage(page.pageId, false);
+        coordinator.popOutPage(page.pageId);
       })
     );
     if (!page.ended && page.isLiveAgent) {
@@ -1346,7 +1347,7 @@ export default class OpenUIDashboard extends View {
           }
           cx.notify();
         } else {
-          coordinator.openPageDefault(page.pageId, cx);
+          coordinator.openPageDefault(page.pageId);
         }
       })
       .child(header);
@@ -1374,12 +1375,10 @@ export default class OpenUIDashboard extends View {
     return card;
   }
 
-  renderPageView(pageId, viewOpts = {}) {
+  renderPageView(pageId, { inWindow = false } = {}) {
     this.shownPage = pageId ?? null;
     const t = theme();
     const page = pageId ? coordinator.pages.get(pageId) : null;
-    const isSplit = Boolean(viewOpts.split);
-    const inWindow = Boolean(viewOpts.inWindow);
 
     if (!page) {
       const promptPath = `${appHome()}/mods/openui-dashboard/openui/PROMPT.md`;
@@ -1445,6 +1444,10 @@ export default class OpenUIDashboard extends View {
     const longIdle = coordinator.isLongIdle(page);
     const stagedCount = page.staged?.size ?? 0;
 
+    const { canAttach, canMoveToTab } = inWindow
+      ? { canAttach: false, canMoveToTab: false }
+      : coordinator.getPagePaneActions(this.ownPaneId, page);
+
     // Slim native-style header bar (~28px, matching herdr's pane header)
     const parentId = parentPageId(page.pageId);
     const hasParent = Boolean(parentId && coordinator.pages.has(parentId));
@@ -1484,7 +1487,7 @@ export default class OpenUIDashboard extends View {
                     this.selectInWindow(parentId);
                     cx?.notify();
                   } else {
-                    coordinator.openPageDefault(parentId, cx);
+                    coordinator.openPageDefault(parentId);
                   }
                 },
                 t,
@@ -1593,24 +1596,24 @@ export default class OpenUIDashboard extends View {
                   : statusLabel(page)
               )
           )
-          .when(!inWindow && !isSplit && !page.ended && Boolean(page.ownPane), (el) =>
+          .when(canAttach, (el) =>
             el.child(
               iconBtn(
                 `attach-agent-${page.pageId}`,
                 "split",
                 "Attach beside agent",
-                (_e, cx) => coordinator.attachBesideAgent(page.pageId, cx),
+                () => coordinator.attachBesideAgent(page.pageId, this.ownPaneId),
                 t
               )
             )
           )
-          .when(!inWindow && isSplit, (el) =>
+          .when(canMoveToTab, (el) =>
             el.child(
               iconBtn(
                 `move-tab-${page.pageId}`,
                 "tab",
                 "Move to tab",
-                () => coordinator.moveToTab(page.pageId),
+                () => coordinator.moveToTab(page.pageId, this.ownPaneId),
                 t
               )
             )
@@ -1621,7 +1624,7 @@ export default class OpenUIDashboard extends View {
                 `popout-page-${page.pageId}`,
                 "popout",
                 "Pop out into floating window",
-                () => coordinator.popOutPage(page.pageId, true),
+                () => coordinator.popOutPage(page.pageId, this.ownPaneId),
                 t
               )
             )
@@ -1734,7 +1737,13 @@ export default class OpenUIDashboard extends View {
               this.selectInWindow(targetId);
               cx?.notify();
             } else {
-              coordinator.openPageDefault(targetId, cx);
+              const src = parsePageId(page.pageId);
+              const dst = parsePageId(targetId);
+              if (dst.subName && dst.terminalAddr === src.terminalAddr) {
+                coordinator.popOutPage(targetId);
+              } else {
+                coordinator.openPageDefault(targetId);
+              }
             }
             return;
           }
@@ -2227,7 +2236,7 @@ export default class OpenUIDashboard extends View {
               .min_w(0)
               .h_full()
               .overflow_hidden()
-              .child(this.renderPageView(this.selectedPageId, { inWindow: true, overlay: p.overlay ?? null }))
+              .child(this.renderPageView(this.selectedPageId, { inWindow: true }))
           )
       );
     return this.frame ? windowFrame(view, this, this.frameMin) : view;
