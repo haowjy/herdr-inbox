@@ -22,5 +22,5 @@ All run in well under a second.
   table followed by JSON. `npm run bench -- --json` prints only the JSON.
 - `npm run screenshot [output.png]`: renders a 720×340 PNG preview of the checkout page header
   (status banner, route latency bars, order button) for the code as it stands, and writes it to
-  `output.png` (default `./preview.png`; parent folders are created). Pass any path, for example
-  `npm run screenshot "$PAGE_DIR/shots/before.png"`. Needs Python 3 with Pillow.
+  `output.png` (default `./preview.png`; parent folders are created), for example
+  `npm run screenshot /tmp/checkout-before.png`. Needs Python 3 with Pillow.

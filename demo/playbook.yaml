@@ -23,20 +23,16 @@ spaces:
       - role: auth-refactor
         tab: auth-refactor
         mode: claude
-        # Sonnet reads the chart and data references on demand and lays out Tabs reliably.
         model: sonnet
+        # Plain ask: the page's layout comes from the skill and PROMPT.md alone.
         prompt: >-
           Move session verification from legacy Postgres to Redis and fix the
-          slow checkout status banner. Run the tests, benchmark, and preview
-          screenshot script. Use /live-dashboard to keep me posted with charts
-          and preview screenshots organized behind tabs so the status page
-          stays focused, put how verification works today on a linked page,
+          slow checkout status banner. Use /live-dashboard to keep me posted,
           and ask me what you need before you change any code.
         before_prompt: >-
           Move session verification from legacy Postgres to Redis and fix the
-          slow checkout status banner. Run the tests, benchmark, and preview
-          screenshot script, summarize what you found in a table, and ask me
-          what you need before you change any code.
+          slow checkout status banner. Ask me what you need before you change
+          any code.
   - name: platform-ops
     agents:
       - role: eval-runner
@@ -84,16 +80,16 @@ prelude:
 segments:
   - id: 00-wipe
     title: Before / After Wipe
-    # Sentence 1 plays over the held Before frame, the `<|>` bar sweeps right as it ends into
-    # "Open UI Dashboard", and the rest lands on the revealed page.
-    narration: "You run a coding agent in Herder, and everything it prints just scrolls past. Open UI Dashboard gives that agent a live page right next to the terminal."
-    # Sized for the voiced line (~153 chars at 12-17 chars/s) plus post_pad, so remux fits it.
-    min_duration: 12.0
+    # Sentence 1 plays over the held Before frame. Voiced (10.03 s): "past." fades at 4.52 s,
+    # "So" starts at 4.94 s, "Dashboard" ends at 7.36 s, so the bar starts on the pause and
+    # finishes as "Dashboard" lands.
+    narration: "You run a coding agent in Herder, and everything it prints just scrolls past. So I built Open UI Dashboard: a live page right next to the terminal."
+    min_duration: 10.7
     actions:
       - wipe_from_image:
           image: demo/cache/before-without-skill.png
-          hold_sec: 4.0
-          sweep_sec: 1.8
+          hold_sec: 4.5
+          sweep_sec: 2.6
           # Snapshot when the bar is ~80% across, splitting the chart between Before and After.
           mid_at: 0.62
           mid_snapshot: frames/wipe-mid.png
@@ -103,8 +99,8 @@ segments:
   - id: 02-tabs
     title: Tabs Hide the Screenshot
     narration: "Click a tab to check the UI screenshot. Everything else stays out of the way."
-    # 85 chars at this voice's ~15-16 chars/s plus post_pad, so remux fits it once voiced.
-    min_duration: 6.4
+    # Voiced 4.68 s plus margin.
+    min_duration: 5.3
     actions:
       - wait: 0.4
       - click_target: { kind: tab, agent: auth-refactor, with: [ImageBlock, Image, ImageGallery] }
@@ -113,7 +109,8 @@ segments:
           # Text drawn inside the fixture's preview PNG (demo/fixtures/api-service/scripts/render-preview.py).
           text: ["Acme Shop Checkout", "Slow session auth", "Session auth healthy", "Legacy Postgres"]
       - move: [1290, 860]
-      - wait: 2.6
+      # The segment then holds on the screenshot until its narration ends.
+      - wait: 0.3
       - snapshot: "tab-screenshot.png"
 
   - id: 03-subpage-popout
@@ -186,7 +183,8 @@ segments:
   - id: 07-live-update
     title: Live Update & Test Evidence
     narration: "Then the page updates on its own. The questions disappear, the bars drop, and the tests pass."
-    min_duration: 7.5
+    # Voiced 6.43 s plus margin.
+    min_duration: 7.0
     actions:
       - scroll: { x: 1220, y: 450, clicks: 18, direction: up, interval: 0.012 }
       - wait: 0.3
@@ -200,9 +198,9 @@ segments:
 
   - id: 075-numbers
     title: Token Savings
-    narration: "It's a skill that loads extra component docs only when needed. In one test that took six thousand tokens. Raw HTML took thirty-one thousand."
-    # Sized for the voiced line (~139 chars) plus post_pad, so remux fits it.
-    min_duration: 10.5
+    narration: "I bundled it as a skill for any agent to be able to run. Extra docs load on demand — six thousand tokens here, thirty-one thousand for HTML."
+    # Voiced 9.64 s plus margin.
+    min_duration: 10.2
     actions:
       - hide_cursor: true
       - card:

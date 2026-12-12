@@ -896,6 +896,20 @@ def locate_target(
             return re.sub(r"\s*\(recommended\)\s*", " ", s, flags=re.IGNORECASE).strip()
 
         needles = [_strip_rec(chosen) or chosen]
+        # The same label can sit in another group (group 1's "Redis only" vs group 2's "Redis only
+        # (recommended)"), so prefer the match with one of this group's own other options nearby.
+        other_labels = {_strip_rec(o) for gi, g in enumerate(groups) if gi != group_idx for o in g}
+        siblings = [t for t in (_strip_rec(o) for o in opts if o != chosen) if t and t not in other_labels]
+
+        def _pick_decision(stripped_boxes: list[dict]) -> dict | None:
+            hits = [b for b in stripped_boxes if _match_score(needles[0], b["text"]) >= 0.72]
+            if not hits:
+                return None
+            sib_ys = [b["cy"] for b in stripped_boxes if any(_match_score(t, b["text"]) >= 0.72 for t in siblings)]
+            if not sib_ys:
+                return max(hits, key=lambda h: _match_score(needles[0], h["text"]))
+            return min(hits, key=lambda h: min(abs(h["cy"] - y) for y in sib_ys))
+
         region = [dash_x1, 70, width, height - 155]
         max_scrolls = int(spec.get("max_scrolls", 8))
         # `direction: up` searches upward from where the pane is (e.g. the page bottom after the subpage link).
@@ -905,7 +919,7 @@ def locate_target(
             boxes = _scan_ocr(recorder, ocr, root, region)
             last_seen = [b["text"] for b in boxes]
             stripped_boxes = [{**b, "text": _strip_rec(b["text"])} for b in boxes]
-            hit = _best_box(stripped_boxes, needles, min_score=0.72)
+            hit = _pick_decision(stripped_boxes)
             if hit is not None:
                 # Leave clearance for the expanded answer dock ("Details for ...") once an option is staged.
                 if hit["cy"] > height - 220 and attempt < max_scrolls:
@@ -1719,6 +1733,9 @@ def setup_claude_workspace(ws_dir: Path, sandbox_home: Path, with_skill: bool = 
         f"Read({abs_live_cfg}/**)",
         f"Edit({abs_live_cfg}/**)",
         f"Write({abs_live_cfg}/**)",
+        # Claude Code's interactive question picker holds the turn open until someone answers in
+        # the terminal, so the scripted run would never see the turn end; questions go in text.
+        "AskUserQuestion",
     ]
     allow = [
         "Read(./**)",
@@ -1739,6 +1756,20 @@ def setup_claude_workspace(ws_dir: Path, sandbox_home: Path, with_skill: bool = 
         "Bash(node --test*)",
         "Bash(ls *)",
         "Bash(cat *)",
+        # Read-only helpers agents chain while exploring. Unlisted ones go to auto mode's
+        # classifier, whose occasional "no usable answer" prints a red "1 failed" on camera.
+        "Bash(cd *)",
+        "Bash(echo *)",
+        "Bash(head *)",
+        "Bash(tail *)",
+        "Bash(wc *)",
+        "Bash(xargs *)",
+        "Bash(grep *)",
+        "Bash(find *)",
+        "Bash(git ls-files*)",
+        "Bash(git status*)",
+        "Bash(git log*)",
+        "Bash(git diff*)",
     ]
     if not with_skill:
         # The user's global ~/.claude/skills carries live-dashboard too; keep it out of the "before" run.
@@ -1768,6 +1799,9 @@ def setup_claude_workspace(ws_dir: Path, sandbox_home: Path, with_skill: bool = 
         ref_text = ref_text.replace("~/.config/herdr-app", str(resolved_home))
         herdr_ref.write_text(ref_text, encoding="utf-8")
 
+    # The sandbox path, the guardrails the scripted answer flow needs, and one reading
+    # preference. A pure-skill take (cut 15, Sonnet) put the screenshot and a Mermaid diagram
+    # inline with no chart, Tabs or linked page, and the locked narration shows all three.
     (ws_dir / ".claude" / "CLAUDE.md").write_text(
         "# Live Dashboard (Herdr sandbox)\n\n"
         f"- `HERDR_APP_HOME`: `{resolved_home}`\n"
@@ -1775,18 +1809,14 @@ def setup_claude_workspace(ws_dir: Path, sandbox_home: Path, with_skill: bool = 
         f"- `PROMPT.md`: `{resolved_home}/mods/openui-dashboard/openui/PROMPT.md`\n"
         f"- `PAGE_DIR`: `{resolved_home}/data/pages/$HC_TERMINAL_ID`\n\n"
         f"Always use `{resolved_home}` for dashboard reads and patches; never touch `~/.config/herdr-app`.\n\n"
-        # The demo answers by clicking radios and sending once; Haiku otherwise drifts to
+        # The demo answers by clicking radios and sending once; agents otherwise drift to
         # per-option @ToAssistant Buttons or free-text fields about one take in three.
         "Ask each decision on the page as a RadioGroup question (recommended option first) so the "
         "answers go back together in one Send; don't ask free-text questions on the page, and don't add "
         "your own send/submit Button: the dashboard's answer dock sends them.\n\n"
-        # Camera layout: the cold open reveals the top of the page, so the colorful chart must sit there.
-        "Status page layout, top to bottom: a short header, one row of 3-4 compact KPI cards, then Tabs "
-        "whose first (default) tab is the latency BarChart (p50 and p95 series per route) and whose second "
-        "tab is the UI preview screenshot as an ImageBlock (`shots/<name>.png`, written by "
-        "`npm run screenshot \"$PAGE_DIR/shots/<name>.png\"`); then 2-3 concise RadioGroup questions; "
-        "the link to the subpage goes last. On the linked page, draw today's verification path as a "
-        "MermaidDiagram. Keep the terminal reply to a line or two.\n",
+        "I read the page in a pane beside the terminal, so keep the status page short: benchmark "
+        "numbers as a chart near the top, the UI preview screenshot behind a tab next to it, and how "
+        "verification works today on its own linked page.\n",
         encoding="utf-8",
     )
 
