@@ -11,7 +11,7 @@ Protocol (JSON lines on stdin -> JSON line "ok" on stdout):
   {"op": "click", "x": 120, "y": 240, "button": 1, "duration": 0.4}
   {"op": "type", "text": "keep the old store read-only", "char_delay": 0.045}
   {"op": "key", "keysym": "Return", "mods": []}
-  {"op": "scroll", "x": 900, "y": 400, "clicks": 3, "direction": "down"}
+  {"op": "scroll", "x": 900, "y": 400, "clicks": 3, "direction": "down", "interval": 0.05}
   {"op": "hide_cursor"}
   {"op": "quit"}
 """
@@ -126,7 +126,7 @@ class InputController:
         self._publish()
         time.sleep(0.08)
 
-    def scroll(self, tx: float, ty: float, clicks: int = 3, direction: str = "down") -> None:
+    def scroll(self, tx: float, ty: float, clicks: int = 3, direction: str = "down", interval: float = 0.05) -> None:
         if math.hypot(tx - self.x, ty - self.y) > 2:
             self.move(tx, ty, duration=0.25)
         btn = 5 if direction == "down" else 4
@@ -134,7 +134,7 @@ class InputController:
             xtest.fake_input(self.d, X.ButtonPress, btn)
             xtest.fake_input(self.d, X.ButtonRelease, btn)
             self.d.sync()
-            time.sleep(0.05)
+            time.sleep(interval)
 
     def key(self, keysym: str, mods=()) -> None:
         sym = XK.string_to_keysym(keysym)
@@ -218,6 +218,7 @@ def main() -> None:
                 req["y"],
                 req.get("clicks", 3),
                 req.get("direction", "down"),
+                req.get("interval", 0.05),
             )
         elif op == "type":
             ctrl.type_text(req["text"], req.get("char_delay", 0.042))

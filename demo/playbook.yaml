@@ -14,6 +14,8 @@ tts:
 
 # Spaces and agents created by `scripts/demo-video up`.
 # `auth-refactor` runs a real Claude Code session in a throwaway api-service git repo.
+# `before_prompt` is what the same agent is asked in the "before" sandbox, launched
+# without the live-dashboard skill (see before_frame).
 # Background workers in platform-ops are neutral scenery for a lived-in sidebar.
 spaces:
   - name: api-service
@@ -27,6 +29,10 @@ spaces:
           /live-dashboard to keep me posted, put what you found and how
           verification works today on a linked page so the status page stays
           focused, and ask me what you need before you change any code.
+        before_prompt: >-
+          Move session verification from legacy Postgres to Redis. Summarize
+          what you found, compare the cutover options in a table, and ask me
+          what you need before you change any code.
   - name: platform-ops
     agents:
       - role: eval-runner
@@ -43,52 +49,47 @@ spaces:
 # Space shown when recording starts.
 focus_space: api-service
 
+# The cold open wipes from this still to the live page. `record` captures it when
+# it is missing (or with --recapture-before): a separate sandbox with the same
+# geometry and spaces, where `agent` runs `before_prompt` without the skill and
+# answers in its full-width terminal.
+before_frame:
+  agent: auth-refactor
+  image: demo/cache/before-without-skill.png
+  timeout: 240
+
+# Runs after `up`, before the first frame is encoded: the camera opens on the
+# finished first turn, its page already split open beside the terminal.
+prelude:
+  - send_prompt: auth-refactor
+  - wait_initial_page: { agent: auth-refactor, timeout: 180 }
+  - click_target: { kind: sidebar_card, agent: auth-refactor }
+  - wait: 1.0
+  - wait_no_toast: { timeout: 12 }
+  - hide_cursor: true
+
 # Narration spells herdr "Herder" so the voice says it right (the text is also the TTS cache key).
 # Each segment runs its actions, then holds until its narration ends
-# (min_duration when it has no audio). Dynamic UI targets (move_target,
-# click_target) combine page.oui parsing with RapidOCR on the live frame so
-# clicks stay sturdy as Claude's generated layout varies per take.
+# (min_duration when it has no audio, or longer when the voiced line is longer).
+# Dynamic UI targets (move_target, click_target) combine page.oui parsing with
+# RapidOCR on the live frame so clicks stay sturdy as Claude's generated layout
+# varies per take.
 # A `speedup: { target_sec: N }` action buffers live frames and re-times them
 # on `speedup: { factor: 1 }` (or segment end) so the sped-up window lands near
 # N seconds with an on-screen badge showing the actual speed-up factor.
 segments:
-  - id: 00-title
-    title: Title Card
-    min_duration: 2.5
-    actions:
-      - card:
-          title: "openui-dashboard"
-          subtitle: "Live pages for your coding agents"
-          fade_in: 0
-      - snapshot: true
-      - wait: 2.0
-      - hide_card: true
-      - wait: 0.5
-
-  - id: 01-sidebar
-    title: Prompt & Sidebar Dashboards
-    narration: "Herder is a desktop app for terminals and coding agents. With Open UI Dashboard, each agent keeps a live page: its status, its questions, its results. When one needs you, its card shows it's waiting."
+  - id: 00-wipe
+    title: Before / After Wipe
+    narration: "If you use Herder to run terminal agents, they normally reply in text. Add Open UI Dashboard, and the terminal stays brief with a live page beside it."
+    # Sized for the voiced line (~150 chars at 12-17 chars/s) plus post_pad, so remux fits it.
     min_duration: 12.0
     actions:
-      - wait: 0.5
-      - send_prompt: auth-refactor
-      - wait: 0.9
-      - speedup: { target_sec: 11.0 }
-      - wait_initial_page: { agent: auth-refactor, timeout: 150 }
-      - speedup: { factor: 1 }
-      - wait: 0.4
-      - move_target: { kind: sidebar_card, agent: auth-refactor }
-      - wait: 0.8
-      - snapshot: true
-      - wait_no_toast: { timeout: 6 }
-
-  - id: 02-open-page
-    title: Split Page Beside Terminal
-    narration: "Click it, and the agent's page opens right beside its terminal."
-    min_duration: 4.3
-    actions:
-      - click_target: { kind: sidebar_card, agent: auth-refactor }
-      - wait: 0.7
+      - wipe_from_image:
+          image: demo/cache/before-without-skill.png
+          hold_sec: 2.1
+          sweep_sec: 1.8
+          mid_snapshot: frames/wipe-mid.png
+      - wait: 0.3
       - snapshot: "status-page.png"
 
   - id: 03-subpage-popout
@@ -96,8 +97,12 @@ segments:
     narration: "What it found gets a page of its own. One click opens it in a window, diagram and all, and the status page stays put."
     min_duration: 6.5
     actions:
-      - click_target: { kind: subpage_link, agent: auth-refactor }
-      - inspect_subpage: { agent: auth-refactor, hold_sec: 2.5 }
+      - click_target: { kind: subpage_link, agent: auth-refactor, from_bottom: true }
+      # The popout opening and the OCR search for its diagram run sped up; the zoomed diagram then holds at 1x.
+      - speedup: { target_sec: 1.5 }
+      - inspect_subpage: { agent: auth-refactor }
+      - speedup: { factor: 1 }
+      - wait: 2.0
       - snapshot: "subpage-popout.png"
 
   - id: 04-decision
@@ -107,25 +112,24 @@ segments:
     actions:
       - close_lightbox: { timeout: 4 }
       - click_target: { kind: popout_close, agent: auth-refactor }
-      - wait: 0.25
-      - scroll: { x: 1220, y: 450, clicks: 18, direction: up }
-      - wait: 0.2
+      - wait: 0.15
+      - scroll: { x: 1220, y: 450, clicks: 18, direction: up, interval: 0.012 }
       - move_target: { kind: decision, agent: auth-refactor }
-      - wait: 0.5
+      - wait: 0.3
       - snapshot: true
 
   - id: 05-pick-and-note
     title: Pick Option & Add Note
     narration: "Pick your answers, and add a note if you want."
-    min_duration: 5.0
+    min_duration: 3.3
     actions:
-      - speedup: { target_sec: 3.5 }
+      - speedup: { target_sec: 1.8 }
       - answer_radios: { agent: auth-refactor }
-      - speedup: { factor: 1 }
       - click_target: { kind: composer, agent: auth-refactor }
-      - wait: 0.2
-      - type: { text: "keep the old store read-only", char_delay: 0.025 }
-      - wait: 0.35
+      - speedup: { factor: 1 }
+      - wait: 0.1
+      - type: { text: "add tests for the new path", char_delay: 0.018 }
+      - wait: 0.3
       - snapshot: true
 
   - id: 06-send-and-enter
@@ -145,12 +149,14 @@ segments:
     title: Agent Implementing (Sped Up)
     min_duration: 0
     actions:
-      - speedup: { target_sec: 8.0 }
+      - speedup: { target_sec: 4.0 }
       - wait_agent_done:
           agent: auth-refactor
           require_page_changed: true
           require_no_radio: true
           timeout: 180
+      # Clear the "Claude Code finished" toast inside the sped-up window so 07 opens clean.
+      - wait_no_toast: { timeout: 12 }
       - snapshot: true
 
   - id: 07-live-update
@@ -165,13 +171,17 @@ segments:
 
   - id: 075-numbers
     title: Token Savings
-    narration: "It's cheap, too. In one test, the page cost the agent about six thousand tokens. Raw HTML took thirty-one thousand."
-    min_duration: 7.0
+    narration: "As a progressively loaded skill, it loads extra component docs only on demand: six thousand tokens versus thirty-one thousand for raw HTML."
+    # Sized for the voiced line (~139 chars) plus post_pad, so remux fits it.
+    min_duration: 10.5
     actions:
       - hide_cursor: true
       - card:
           title: "5x fewer tokens than raw HTML"
           subtitle: "6,183 vs 31,217 output tokens  ·  55 s vs 4 min 10 s  ·  one 2-turn test, Claude Opus"
+          callout:
+            label: "Progressively loaded skill"
+            steps: ["SKILL.md", "core PROMPT.md", "6 component refs, loaded only on demand"]
       - wait: 1.0
       - snapshot: true
 

@@ -5,9 +5,11 @@ Subcommands:
   up       Start isolated headless sandbox, install mod, create throwaway api-service repo,
            launch real Claude Code + background scenery workers, and wait for Claude's
            interactive prompt.
-  record   Generate TTS (or silent fallback), run `up`, record the playbook with
-           GStreamer + Cairo cursor, speed-up badge and title/end card overlay,
-           mux video+audio into demo/out/demo.mp4, and build demo/out/contact-sheet.png.
+  record   Generate TTS (or silent fallback); capture the before_frame still in a
+           skill-less sandbox if it isn't cached (or --recapture-before); run `up`
+           and the off-camera prelude; record the playbook with GStreamer + Cairo
+           cursor, before/after wipe, speed-up badge and cards; mux video+audio into
+           demo/out/demo.mp4, and build demo/out/contact-sheet.png.
   remux    Lay current playbook narration over an existing recorded MP4 using its
            timings.json (no new Claude run or screen capture), verifying every
            voiced line fits inside its segment with post_pad margin.
@@ -666,14 +668,14 @@ def _best_box_tight(
     return best if best_sc >= min_ratio else None
 
 
-def _scan_ocr(recorder: "ScreenRecorder", ocr: OcrClient, root: Path, region: list[int]) -> list[dict]:
+def _scan_ocr(recorder: "ScreenRecorder | DisplayGrabber", ocr: OcrClient, root: Path, region: list[int]) -> list[dict]:
     tmp_img = root / "ocr-frame.png"
     recorder.capture_frame(tmp_img, raw=True)
     return ocr.scan(tmp_img, region)
 
 
-def _scroll_pane(inp: InputClient, x: int, y: int, clicks: int, direction: str = "down") -> None:
-    inp.send({"op": "scroll", "x": x, "y": y, "clicks": clicks, "direction": direction})
+def _scroll_pane(inp: InputClient, x: int, y: int, clicks: int, direction: str = "down", interval: float = 0.05) -> None:
+    inp.send({"op": "scroll", "x": x, "y": y, "clicks": clicks, "direction": direction, "interval": interval})
     time.sleep(0.2)
 
 
@@ -682,7 +684,8 @@ def _popout_header_region(width: int) -> list[int]:
 
 
 def _lightbox_header_region(width: int) -> list[int]:
-    return [int(width * 0.52), 45, int(width * 0.90), 155]
+    # Just the zoom controls ("- 83% + Fit x") of the diagram lightbox: a small crop keeps each OCR pass fast.
+    return [int(width * 0.70), 60, int(width * 0.86), 125]
 
 
 _SEND_BUTTON_RE = re.compile(r"^send(?:\s*\d+)?(?:\s*answers?|\s*\+\s*note)?$", re.IGNORECASE)
@@ -753,6 +756,11 @@ def locate_target(
             )
         region = [dash_x1, 70, width, height - 115]
         max_scrolls = int(spec.get("max_scrolls", 8))
+        # Agents put the subpage link near the end of the page: `from_bottom` jumps there and
+        # searches upward, saving a scan-and-scroll pass per screenful on camera.
+        from_bottom = bool(spec.get("from_bottom", False))
+        if from_bottom:
+            _scroll_pane(inp, dash_mid_x, dash_mid_y, clicks=40, interval=0.008)
         last_seen: list[str] = []
         for attempt in range(max_scrolls + 1):
             boxes = _scan_ocr(recorder, ocr, root, region)
@@ -762,21 +770,14 @@ def locate_target(
             if hit is not None:
                 return int(hit["cx"]), int(hit["cy"])
             if attempt < max_scrolls:
-                _scroll_pane(inp, dash_mid_x, dash_mid_y, clicks=8)
+                _scroll_pane(inp, dash_mid_x, dash_mid_y, clicks=8, direction="up" if from_bottom else "down")
         raise RuntimeError(
             f"OCR could not find subpage_link {needles!r} in dashboard pane after {max_scrolls} scrolls; "
             f"last seen: {last_seen}"
         )
 
     if kind == "popout_diagram":
-        # Verify the floating window actually opened before targeting its diagram.
-        hdr_region = _popout_header_region(width)
-        hdr_boxes = _scan_ocr(recorder, ocr, root, hdr_region)
-        if _best_box(hdr_boxes, ["All spaces", "This space"], min_score=0.70) is None:
-            seen = [b["text"] for b in hdr_boxes]
-            raise RuntimeError(
-                f"Popout window did not open (missing 'All spaces'/'This space' in {hdr_region}); saw: {seen}"
-            )
+        # The caller (inspect_subpage) has already verified the popout window is open.
         subpages = find_subpages(root, tid)
         mermaid_needles: list[str] = []
         node_needles: list[str] = []
@@ -952,6 +953,9 @@ class ScreenRecorder:
         self._error: str | None = None
 
         self._fit: dict | None = None
+        self._wipe: dict | None = None
+        # While paused, frames still serve snapshots/OCR but are not encoded (off-camera prelude).
+        self._paused = False
         self._push_lock = threading.Lock()
         self._segment_max_speedup: int = 1
         self._video_pts_ns: int = 0
@@ -1097,6 +1101,61 @@ class ScreenRecorder:
         ctx.show_text(label)
         ctx.restore()
 
+    def _draw_wipe(self, ctx: cairo.Context, before: cairo.ImageSurface, x: float) -> None:
+        """Before/after slider: `before` covers everything right of x; a `<|>` handle rides the divider."""
+        w, h = self.width, self.height
+        ctx.save()
+        ctx.rectangle(x, 0, w - x, h)
+        ctx.clip()
+        ctx.set_source_surface(before, 0, 0)
+        ctx.paint()
+        ctx.restore()
+        if x <= 0.5 or x >= w - 0.5:
+            return
+
+        ctx.save()
+        # Soft shadow either side of the hairline so it reads on the dark theme.
+        for off, alpha in ((6, 0.10), (4, 0.16), (2, 0.24)):
+            ctx.rectangle(x - off, 0, off * 2, h)
+            ctx.set_source_rgba(0, 0, 0, alpha)
+            ctx.fill()
+        ctx.rectangle(x - 1.0, 0, 2.0, h)
+        ctx.set_source_rgba(0.93, 0.96, 1.0, 0.92)
+        ctx.fill()
+
+        cy, r = h / 2.0, 25.0
+        ctx.arc(x + 1.5, cy + 2.5, r + 1.5, 0, 2 * math.pi)
+        ctx.set_source_rgba(0, 0, 0, 0.40)
+        ctx.fill()
+        ctx.arc(x, cy, r, 0, 2 * math.pi)
+        ctx.set_source_rgba(0.95, 0.97, 1.0, 0.98)
+        ctx.fill()
+        ctx.set_source_rgba(0.08, 0.10, 0.14, 0.95)
+        ctx.set_line_width(2.6)
+        ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+        ctx.set_line_join(cairo.LINE_JOIN_ROUND)
+        for sign in (-1, 1):
+            tip = x + sign * 15.0
+            ctx.move_to(tip + -sign * 6.0, cy - 7.0)
+            ctx.line_to(tip, cy)
+            ctx.line_to(tip + -sign * 6.0, cy + 7.0)
+            ctx.stroke()
+        ctx.move_to(x, cy - 9.0)
+        ctx.line_to(x, cy + 9.0)
+        ctx.stroke()
+        ctx.restore()
+
+    def _wipe_x(self, wipe: dict, now: float) -> float | None:
+        """Divider x for the wipe at `now`, or None once the sweep has finished."""
+        t = now - wipe["t0"] - wipe["hold"]
+        if t >= wipe["sweep"]:
+            return None
+        if t <= 0:
+            return 0.0
+        u = t / wipe["sweep"]
+        eased = 4 * u**3 if u < 0.5 else 1 - (-2 * u + 2) ** 3 / 2
+        return eased * self.width
+
     def _draw_card(self, ctx: cairo.Context, card: dict, elapsed: float, hiding_for: float | None) -> None:
         fade_in = float(card.get("fade_in", 0.55))
         alpha = 1.0 if fade_in <= 0 else min(1.0, max(0.0, elapsed / fade_in))
@@ -1121,40 +1180,103 @@ class ScreenRecorder:
         title = card.get("title", "openui-dashboard")
         subtitle = card.get("subtitle", "")
         install = card.get("install", "")
+        callout = card.get("callout")  # {label, steps}: an accent label then steps joined by arrows, in a pill
 
-        ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-        ctx.set_font_size(64)
-        ext = ctx.text_extents(title)
-        ctx.set_source_rgba(0.95, 0.97, 1.0, ease)
-        ctx.move_to(cx - ext.width / 2.0 - ext.x_bearing, cy - 48)
-        ctx.show_text(title)
-
+        # Stack the lines and centre the block vertically (cap heights, not font sizes, so it looks centred).
+        rows: list[tuple[str, float, float]] = [("title", 46.0, 0.0)]
         if subtitle:
-            ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-            ctx.set_font_size(26)
-            ext = ctx.text_extents(subtitle)
-            ctx.set_source_rgba(0.68, 0.74, 0.82, ease)
-            ctx.move_to(cx - ext.width / 2.0 - ext.x_bearing, cy + 8)
-            ctx.show_text(subtitle)
-
+            rows.append(("subtitle", 19.0, 38.0))
         if install:
-            ctx.select_font_face("Monospace", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-            ctx.set_font_size(22)
-            ext = ctx.text_extents(install)
-            pw = ext.width + 56
-            ph = 52
-            px = cx - pw / 2.0
-            py = cy + 48
-            self._rounded_rect(ctx, px, py, pw, ph, 10)
-            ctx.set_source_rgba(0.11, 0.14, 0.19, 0.95 * ease)
-            ctx.fill_preserve()
-            ctx.set_source_rgba(0.22, 0.74, 0.97, 0.55 * ease)
-            ctx.set_line_width(1.5)
-            ctx.stroke()
+            rows.append(("install", 52.0, 34.0))
+        if callout:
+            rows.append(("callout", 56.0, 44.0))
+        block_h = sum(hgt + gap for _, hgt, gap in rows)
+        y = cy - 20 - block_h / 2.0
 
-            ctx.set_source_rgba(0.49, 0.87, 0.99, ease)
-            ctx.move_to(cx - ext.width / 2.0 - ext.x_bearing, py + 33)
-            ctx.show_text(install)
+        for kind, hgt, gap in rows:
+            y += gap
+            if kind == "title":
+                ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+                ctx.set_font_size(64)
+                ext = ctx.text_extents(title)
+                ctx.set_source_rgba(0.95, 0.97, 1.0, ease)
+                ctx.move_to(cx - ext.width / 2.0 - ext.x_bearing, y + hgt)
+                ctx.show_text(title)
+            elif kind == "subtitle":
+                ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+                ctx.set_font_size(26)
+                ext = ctx.text_extents(subtitle)
+                ctx.set_source_rgba(0.68, 0.74, 0.82, ease)
+                ctx.move_to(cx - ext.width / 2.0 - ext.x_bearing, y + hgt)
+                ctx.show_text(subtitle)
+            elif kind == "install":
+                ctx.select_font_face("Monospace", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+                ctx.set_font_size(22)
+                ext = ctx.text_extents(install)
+                pw = ext.width + 56
+                px = cx - pw / 2.0
+                self._rounded_rect(ctx, px, y, pw, hgt, 10)
+                ctx.set_source_rgba(0.11, 0.14, 0.19, 0.95 * ease)
+                ctx.fill_preserve()
+                ctx.set_source_rgba(0.22, 0.74, 0.97, 0.55 * ease)
+                ctx.set_line_width(1.5)
+                ctx.stroke()
+                ctx.set_source_rgba(0.49, 0.87, 0.99, ease)
+                ctx.move_to(cx - ext.width / 2.0 - ext.x_bearing, y + 33)
+                ctx.show_text(install)
+            elif kind == "callout":
+                label = callout.get("label", "")
+                steps = [str(st) for st in callout.get("steps", [])]
+                # The toy "Sans" face has no arrow glyph, so arrows between steps are drawn as paths.
+                arrow_w = 44.0
+                ctx.set_font_size(21)
+                ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+                lab_w = ctx.text_extents(label).x_advance if label else 0.0
+                ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+                step_ws = [ctx.text_extents(st).x_advance for st in steps]
+                txt_w = sum(step_ws) + arrow_w * max(0, len(steps) - 1)
+                sep = 34.0 if label and steps else 0.0
+                pw = lab_w + sep + txt_w + 64
+                px = cx - pw / 2.0
+                self._rounded_rect(ctx, px, y, pw, hgt, hgt / 2.0)
+                ctx.set_source_rgba(0.22, 0.74, 0.97, 0.08 * ease)
+                ctx.fill_preserve()
+                ctx.set_source_rgba(0.22, 0.74, 0.97, 0.45 * ease)
+                ctx.set_line_width(1.5)
+                ctx.stroke()
+                tx = px + 32
+                base = y + hgt / 2.0 + 7.5
+                if label:
+                    ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+                    ctx.set_source_rgba(0.49, 0.87, 0.99, ease)
+                    ctx.move_to(tx, base)
+                    ctx.show_text(label)
+                    tx += lab_w + sep
+                    if steps:
+                        ctx.set_source_rgba(0.49, 0.87, 0.99, 0.35 * ease)
+                        ctx.rectangle(tx - sep / 2.0 - 0.75, y + 16, 1.5, hgt - 32)
+                        ctx.fill()
+                ctx.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+                for i, (st, sw) in enumerate(zip(steps, step_ws)):
+                    if i:
+                        ay = base - 7.0
+                        ax0, ax1 = tx + 13.0, tx + arrow_w - 13.0
+                        ctx.set_source_rgba(0.49, 0.87, 0.99, 0.85 * ease)
+                        ctx.set_line_width(2.0)
+                        ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+                        ctx.set_line_join(cairo.LINE_JOIN_ROUND)
+                        ctx.move_to(ax0, ay)
+                        ctx.line_to(ax1, ay)
+                        ctx.move_to(ax1 - 5.0, ay - 5.0)
+                        ctx.line_to(ax1, ay)
+                        ctx.line_to(ax1 - 5.0, ay + 5.0)
+                        ctx.stroke()
+                        tx += arrow_w
+                    ctx.set_source_rgba(0.86, 0.90, 0.95, ease)
+                    ctx.move_to(tx, base)
+                    ctx.show_text(st)
+                    tx += sw
+            y += hgt
 
         ctx.restore()
 
@@ -1179,6 +1301,11 @@ class ScreenRecorder:
                     card = self._card
                     card_t0 = self._card_t0
                     hide_t0 = self._card_hide_t0
+                    wipe = self._wipe
+                    wipe_x = self._wipe_x(wipe, now) if wipe is not None else None
+                    if wipe is not None and wipe_x is None:
+                        self._wipe = wipe = None
+                    paused = self._paused
                     snap = self._snapshot_path
                     snap_raw = self._snapshot_raw
                     if snap is not None:
@@ -1209,6 +1336,8 @@ class ScreenRecorder:
                 ctx = cairo.Context(surface)
                 if card is not None:
                     self._draw_card(ctx, card, now - card_t0, None if hide_t0 is None else now - hide_t0)
+                elif wipe is not None:
+                    self._draw_wipe(ctx, wipe["before"], wipe_x)
                 else:
                     self._draw_cursor(ctx, ptr)
                 surface.flush()
@@ -1238,7 +1367,8 @@ class ScreenRecorder:
                     finally:
                         self._snapshot_event.set()
 
-                self._push_frame_bytes(bytes(arr), frame_dur)
+                if not paused:
+                    self._push_frame_bytes(bytes(arr), frame_dur)
         except Exception as exc:
             self._error = f"Recorder pump error: {exc}"
             self._snapshot_event.set()
@@ -1348,6 +1478,18 @@ class ScreenRecorder:
     def video_time_sec(self) -> float:
         with self._lock:
             return self._video_pts_ns / 1e9
+
+    def pause(self) -> None:
+        with self._lock:
+            self._paused = True
+
+    def resume(self) -> None:
+        with self._lock:
+            self._paused = False
+
+    def start_wipe(self, before: cairo.ImageSurface, hold_sec: float, sweep_sec: float) -> None:
+        with self._lock:
+            self._wipe = {"before": before, "t0": time.monotonic(), "hold": hold_sec, "sweep": sweep_sec}
 
     def show_card(self, card: dict) -> None:
         with self._lock:
@@ -1500,8 +1642,13 @@ def build_contact_sheet(frames: list[dict], out_path: Path) -> None:
 # Throwaway repo & Claude Code session helpers
 # ---------------------------------------------------------------------------
 
-def setup_claude_workspace(ws_dir: Path, sandbox_home: Path) -> None:
-    """Create a fresh throwaway git repo with the live-dashboard skill and scoped permissions."""
+def setup_claude_workspace(ws_dir: Path, sandbox_home: Path, with_skill: bool = True) -> None:
+    """Create a fresh throwaway git repo with scoped permissions.
+
+    with_skill=False builds the "before" workspace: no live-dashboard skill, no
+    dashboard CLAUDE.md, and Skill/Read of the user's own skills denied, so the
+    agent answers in the terminal the way it would without openui-dashboard.
+    """
     live_cfg = (Path.home() / ".config" / "herdr-app").resolve()
     resolved_home = sandbox_home.resolve()
     if resolved_home == live_cfg or str(resolved_home).startswith(str(live_cfg) + "/"):
@@ -1510,6 +1657,40 @@ def setup_claude_workspace(ws_dir: Path, sandbox_home: Path) -> None:
     if ws_dir.exists():
         shutil.rmtree(ws_dir)
     shutil.copytree(FIXTURE_REPO, ws_dir)
+
+    (ws_dir / ".claude").mkdir(parents=True, exist_ok=True)
+    abs_home = "/" + str(resolved_home)
+    abs_ws = "/" + str(ws_dir.resolve())
+    abs_live_cfg = "/" + str(live_cfg)
+    deny = [
+        f"Read({abs_live_cfg}/**)",
+        f"Edit({abs_live_cfg}/**)",
+        f"Write({abs_live_cfg}/**)",
+    ]
+    allow = [
+        "Read(./**)",
+        f"Read({abs_ws}/**)",
+        "Glob",
+        "Grep",
+        "Edit(src/**)",
+        "Edit(tests/**)",
+        "Write(src/**)",
+        "Write(tests/**)",
+        f"Edit({abs_ws}/src/**)",
+        f"Edit({abs_ws}/tests/**)",
+        f"Write({abs_ws}/src/**)",
+        f"Write({abs_ws}/tests/**)",
+        "Bash(npm test*)",
+        "Bash(node --test*)",
+        "Bash(ls *)",
+        "Bash(cat *)",
+    ]
+    if not with_skill:
+        # The user's global ~/.claude/skills carries live-dashboard too; keep it out of the "before" run.
+        deny += ["Skill", f"Read(/{Path.home() / '.claude'}/**)"]
+        _write_workspace_settings(ws_dir, allow, deny)
+        _git_init(ws_dir)
+        return
 
     skill_dst = ws_dir / ".claude" / "skills" / "live-dashboard"
     skill_dst.parent.mkdir(parents=True, exist_ok=True)
@@ -1531,57 +1712,41 @@ def setup_claude_workspace(ws_dir: Path, sandbox_home: Path) -> None:
         f"- `MOD_DIR`: `{resolved_home}/mods/openui-dashboard`\n"
         f"- `PROMPT.md`: `{resolved_home}/mods/openui-dashboard/openui/PROMPT.md`\n"
         f"- `PAGE_DIR`: `{resolved_home}/data/pages/$HC_TERMINAL_ID`\n\n"
-        f"Always use `{resolved_home}` for dashboard reads and patches; never touch `~/.config/herdr-app`.\n",
+        f"Always use `{resolved_home}` for dashboard reads and patches; never touch `~/.config/herdr-app`.\n\n"
+        # The demo answers by clicking radios and sending once; Haiku otherwise drifts to
+        # per-option @ToAssistant Buttons or free-text fields about one take in three.
+        "Ask each decision on the page as a RadioGroup question (recommended option first) so the "
+        "answers go back together in one Send; don't ask free-text questions on the page.\n",
         encoding="utf-8",
     )
 
     # Scoped permissions (no blanket bypass): workspace reads/edits, sandbox page writes,
     # mod PROMPT.md reads, live-dashboard skill, and test runner.
-    abs_home = "/" + str(resolved_home)
-    abs_ws = "/" + str(ws_dir.resolve())
-    abs_live_cfg = "/" + str(live_cfg)
-    settings = {
-        "permissions": {
-            "deny": [
-                f"Read({abs_live_cfg}/**)",
-                f"Edit({abs_live_cfg}/**)",
-                f"Write({abs_live_cfg}/**)",
-            ],
-            "allow": [
-                "Skill(live-dashboard)",
-                "Read(./**)",
-                f"Read({abs_ws}/**)",
-                f"Read({abs_home}/mods/openui-dashboard/**)",
-                f"Read({abs_home}/data/pages/**)",
-                "Glob",
-                "Grep",
-                "Edit(src/**)",
-                "Edit(tests/**)",
-                "Write(src/**)",
-                "Write(tests/**)",
-                f"Edit({abs_ws}/src/**)",
-                f"Edit({abs_ws}/tests/**)",
-                f"Write({abs_ws}/src/**)",
-                f"Write({abs_ws}/tests/**)",
-                f"Write({abs_home}/data/pages/**)",
-                "Bash(npm test*)",
-                "Bash(node --test*)",
-                "Bash(mkdir -p *)",
-                "Bash(ls *)",
-                "Bash(cat *)",
-                "Bash(date *)",
-                "Bash(mv *)",
-                "Bash(echo *)",
-                "Bash(env*)",
-                "Bash(printenv*)",
-                "Bash(printf *)",
-            ]
-        }
-    }
+    allow += [
+        "Skill(live-dashboard)",
+        f"Read({abs_home}/mods/openui-dashboard/**)",
+        f"Read({abs_home}/data/pages/**)",
+        f"Write({abs_home}/data/pages/**)",
+        "Bash(mkdir -p *)",
+        "Bash(date *)",
+        "Bash(mv *)",
+        "Bash(echo *)",
+        "Bash(env*)",
+        "Bash(printenv*)",
+        "Bash(printf *)",
+    ]
+    _write_workspace_settings(ws_dir, allow, deny)
+    _git_init(ws_dir)
+
+
+def _write_workspace_settings(ws_dir: Path, allow: list[str], deny: list[str]) -> None:
+    settings = {"permissions": {"deny": deny, "allow": allow}}
     (ws_dir / ".claude" / "settings.json").write_text(
         json.dumps(settings, indent=2) + "\n", encoding="utf-8"
     )
 
+
+def _git_init(ws_dir: Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=ws_dir, check=True)
     subprocess.run(["git", "config", "user.name", "Demo User"], cwd=ws_dir, check=True)
     subprocess.run(["git", "config", "user.email", "demo@example.com"], cwd=ws_dir, check=True)
@@ -1754,6 +1919,13 @@ def wait_for_claude_initial_page(
         raise RuntimeError(
             f"Claude ({role}, {tid}) finished without a RadioGroup/RadioItem decision in page.oui:\n{content}"
         )
+    # The demo answers by clicking radios; a free-text or checkbox question would stay unanswered on camera.
+    other_inputs = re.findall(r"\b(TextArea|Input|CheckBoxGroup|Select|SwitchGroup|Slider|DatePicker)\s*\(", content)
+    if other_inputs:
+        raise RuntimeError(
+            f"Claude ({role}, {tid}) asked a non-radio question ({sorted(set(other_inputs))}); "
+            f"the demo can only answer radios, so retake.\npage.oui:\n{content}"
+        )
     subpages = find_subpages(root, tid)
     sub_with_mermaid = [
         name
@@ -1792,8 +1964,12 @@ def _bg_worker_argv(role: str, state: str) -> list[str]:
     return ["python3", "-c", code]
 
 
-def setup_sandbox(playbook: dict) -> tuple[Path, dict[str, str], InputClient]:
-    """Tear down any old demo sandbox, start fresh, install mod, launch agents, wait for prompt."""
+def setup_sandbox(playbook: dict, with_skill: bool = True) -> tuple[Path, dict[str, str], InputClient]:
+    """Tear down any old demo sandbox, start fresh, install mod, launch agents, wait for prompt.
+
+    with_skill=False launches the Claude agents without the live-dashboard skill
+    (and with skills disabled) for the "before" frame.
+    """
     run_sb(playbook, "down", check=False)
     root = sb_root(playbook)
     home = root / "home"
@@ -1859,7 +2035,7 @@ def setup_sandbox(playbook: dict) -> tuple[Path, dict[str, str], InputClient]:
         for idx, ag in enumerate(space["agents"]):
             mode = ag.get("mode", "bg")
             if mode == "claude":
-                setup_claude_workspace(ws_dir, home)
+                setup_claude_workspace(ws_dir, home, with_skill=with_skill)
                 model = ag.get("model", "haiku")
                 argv = [
                     "env",
@@ -1868,6 +2044,8 @@ def setup_sandbox(playbook: dict) -> tuple[Path, dict[str, str], InputClient]:
                     "--model",
                     model,
                 ]
+                if not with_skill:
+                    argv.append("--disable-slash-commands")
                 claude_agents.append(ag)
             else:
                 argv = _bg_worker_argv(ag["role"], ag.get("state", "working"))
@@ -1957,6 +2135,26 @@ def setup_sandbox(playbook: dict) -> tuple[Path, dict[str, str], InputClient]:
 # Playbook action execution
 # ---------------------------------------------------------------------------
 
+def _snapshot_to(recorder: ScreenRecorder, path: Path, frame_out: Path, captured: list[bool]) -> None:
+    """Save the composed frame to `path`; it doubles as the segment's contact-sheet frame if none yet."""
+    recorder.capture_frame(path)
+    if not captured[0]:
+        shutil.copy2(path, frame_out)
+        captured[0] = True
+
+
+def load_wipe_image(path: Path, width: int, height: int) -> cairo.ImageSurface:
+    if not path.is_file():
+        raise FileNotFoundError(f"Wipe image not found: {path} (record captures it via before_frame)")
+    img = cairo.ImageSurface.create_from_png(str(path))
+    if (img.get_width(), img.get_height()) != (width, height):
+        raise RuntimeError(
+            f"Wipe image {path} is {img.get_width()}x{img.get_height()}, not the {width}x{height} capture; "
+            "recapture it with --recapture-before"
+        )
+    return img
+
+
 def execute_action(
     action: dict,
     playbook: dict,
@@ -1995,6 +2193,7 @@ def execute_action(
                 "y": sc["y"],
                 "clicks": sc.get("clicks", 3),
                 "direction": sc.get("direction", "down"),
+                "interval": float(sc.get("interval", 0.05)),
             }
         )
     elif "type" in action:
@@ -2035,7 +2234,6 @@ def execute_action(
     elif "inspect_subpage" in action:
         w = action["inspect_subpage"]
         role = w if isinstance(w, str) else w.get("agent", "auth-refactor")
-        hold_sec = 2.5 if isinstance(w, str) else float(w.get("hold_sec", 2.5))
         tid = tids[role]
         # Wait for the popout window header to appear.
         hdr_region = _popout_header_region(width)
@@ -2058,7 +2256,7 @@ def execute_action(
         )
         if has_diagram:
             wait_for_mermaid_cache(root, min_count=1, timeout=15.0)
-            time.sleep(1.0)
+            time.sleep(0.4)
             x, y = locate_target(
                 {"kind": "popout_diagram", "agent": role},
                 root,
@@ -2080,19 +2278,17 @@ def execute_action(
                 if _best_box(lb_boxes, ["Fit"], min_score=0.80) is not None:
                     print(f"[verify] Diagram lightbox opened (saw: {last_lb})")
                     break
-                time.sleep(0.2)
+                time.sleep(0.1)
             else:
                 raise RuntimeError(
                     f"Diagram lightbox did not open within 5.0s (missing 'Fit' in {lb_hdr_region}); "
                     f"last seen: {last_lb}"
                 )
             inp.send({"op": "move", "x": 1280, "y": 760})
-            time.sleep(0.6)
             state["lightbox_open"] = True
         else:
-            print(f"[subpage] No MermaidDiagram on subpage; showing subpage for {hold_sec:.1f}s")
+            print("[subpage] No MermaidDiagram on subpage; showing the subpage itself")
             inp.send({"op": "move", "x": 1280, "y": 760})
-            time.sleep(hold_sec)
             state["lightbox_open"] = False
     elif "answer_radios" in action:
         ar = action["answer_radios"]
@@ -2130,9 +2326,9 @@ def execute_action(
             if m:
                 matched_counts = (int(m.group(1)), int(m.group(2)))
                 break
-        if matched_counts is None or matched_counts[0] < expected_n:
+        if matched_counts is None or matched_counts[0] < expected_n or matched_counts[0] != matched_counts[1]:
             raise RuntimeError(
-                f"answer_radios verification failed: expected at least {expected_n} answered "
+                f"answer_radios verification failed: expected all {expected_n} answered "
                 f"in dock {dock_region}, got {matched_counts!r}; saw: {dock_texts}"
             )
         print(f"[verify] Answer dock confirmed: {matched_counts[0]} of {matched_counts[1]} answered")
@@ -2161,22 +2357,22 @@ def execute_action(
         timeout = 4.0 if isinstance(w, bool) else float(w.get("timeout", 4.0))
         lb_hdr_region = _lightbox_header_region(width)
         inp.send({"op": "key", "keysym": "Escape", "mods": []})
-        time.sleep(0.25)
-        boxes = _scan_ocr(recorder, ocr, root, lb_hdr_region)
-        fit_hit = _best_box(boxes, ["Fit"], min_score=0.80)
-        if fit_hit is not None:
-            # Fallback: click the close button immediately to the right of "Fit".
-            inp.send({"op": "click", "x": int(fit_hit["x2"] + 26), "y": int(fit_hit["cy"]), "duration": 0.25})
-            time.sleep(0.25)
+        time.sleep(0.15)
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        clicked = False
+        while True:
             boxes = _scan_ocr(recorder, ocr, root, lb_hdr_region)
-            if _best_box(boxes, ["Fit"], min_score=0.80) is None:
+            fit_hit = _best_box(boxes, ["Fit"], min_score=0.80)
+            if fit_hit is None:
                 state["lightbox_open"] = False
                 break
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"Diagram lightbox did not close within {timeout}s")
+            if not clicked:
+                # Escape didn't take: click the close button immediately to the right of "Fit".
+                inp.send({"op": "click", "x": int(fit_hit["x2"] + 26), "y": int(fit_hit["cy"]), "duration": 0.25})
+                clicked = True
             time.sleep(0.2)
-        else:
-            raise RuntimeError(f"Diagram lightbox did not close within {timeout}s")
     elif "wait_no_toast" in action:
         w = action["wait_no_toast"]
         timeout = 6.0 if isinstance(w, bool) else float(w.get("timeout", 6.0))
@@ -2253,6 +2449,14 @@ def execute_action(
         timeout = float(w.get("timeout", 12.0))
         min_count = int(w.get("min_count", 2))
         wait_for_mermaid_cache(root, min_count=min_count, timeout=timeout)
+    elif "wipe_from_image" in action:
+        spec = action["wipe_from_image"]
+        hold, sweep = float(spec.get("hold_sec", 2.0)), float(spec.get("sweep_sec", 1.8))
+        recorder.start_wipe(load_wipe_image(REPO_ROOT / spec["image"], width, height), hold, sweep)
+        time.sleep(hold + sweep / 2.0)
+        if spec.get("mid_snapshot"):
+            _snapshot_to(recorder, OUT_DIR / spec["mid_snapshot"], frame_out, captured)
+        time.sleep(sweep / 2.0 + 0.1)
     elif "card" in action:
         recorder.show_card(action["card"])
     elif "hide_card" in action:
@@ -2260,10 +2464,7 @@ def execute_action(
     elif "snapshot" in action:
         snap_val = action["snapshot"]
         if isinstance(snap_val, str):
-            recorder.capture_frame(OUT_DIR / snap_val)
-            if not captured[0]:
-                shutil.copy2(OUT_DIR / snap_val, frame_out)
-                captured[0] = True
+            _snapshot_to(recorder, OUT_DIR / snap_val, frame_out, captured)
         elif snap_val:
             recorder.capture_frame(frame_out)
             captured[0] = True
@@ -2274,6 +2475,76 @@ def execute_action(
 # ---------------------------------------------------------------------------
 # Subcommands
 # ---------------------------------------------------------------------------
+
+def run_actions(actions: list[dict], playbook: dict, root: Path, tids: dict[str, str], inp: InputClient,
+                ocr: OcrClient, recorder: ScreenRecorder, frame_out: Path, captured: list[bool], state: dict) -> None:
+    for act in actions:
+        t0 = time.monotonic()
+        execute_action(act, playbook, root, tids, inp, ocr, recorder, frame_out, captured, state)
+        dt = time.monotonic() - t0
+        if dt >= 0.4:
+            print(f"[time]   {next(iter(act))}: {dt:.2f}s")
+
+
+class DisplayGrabber:
+    """One-shot frame grabs of the sandbox display, for OCR and stills when no recorder runs."""
+
+    def __init__(self, display: str) -> None:
+        self.display = display
+
+    def capture_frame(self, path: Path, timeout: float = 10.0, raw: bool = True) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["gst-launch-1.0", "-q", "ximagesrc", f"display-name={self.display}", "use-damage=false",
+             "show-pointer=false", "num-buffers=1", "!", "videoconvert", "!", "pngenc", "!",
+             "filesink", f"location={path}"],
+            check=True, capture_output=True, timeout=timeout,
+        )
+
+
+def capture_before_frame(playbook: dict, ocr: OcrClient) -> Path:
+    """Run the agent's before_prompt in a skill-less sandbox and save its finished terminal as a still."""
+    spec = playbook["before_frame"]
+    role = spec["agent"]
+    out = REPO_ROOT / spec["image"]
+    video = playbook.get("video", {})
+    width, height = int(video.get("width", 1600)), int(video.get("height", 900))
+    prompt = next(
+        str(ag["before_prompt"]).strip()
+        for sp in playbook["spaces"] for ag in sp["agents"] if ag.get("role") == role
+    )
+    root, tids, inp = setup_sandbox(playbook, with_skill=False)
+    try:
+        tid = tids[role]
+        grab = DisplayGrabber(sb_display(root))
+        print(f"[before] Sending before_prompt to {role} ({tid}) without the live-dashboard skill...")
+        hc_send(playbook, tid, prompt)
+        _wait_for_claude_turn(
+            playbook, root, tid, role,
+            timeout=float(spec.get("timeout", 240)),
+            page_ready=lambda _exists, _content, _parsed: True,
+            label="before turn",
+            idle_settle=2.0,
+        )
+        if (root / "home" / "data" / "pages" / tid).exists():
+            raise RuntimeError(f"Before run wrote a dashboard page for {role}; the skill leaked into the run")
+        toast_region = [width - 370, height - 120, width, height]
+        deadline = time.monotonic() + 15.0
+        while True:
+            boxes = _scan_ocr(grab, ocr, root, toast_region)
+            if _best_box(boxes, ["Claude Code finished", "finished"], min_score=0.70) is None:
+                break
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"Toast did not clear before the before-frame grab; saw {[b['text'] for b in boxes]}")
+            time.sleep(0.5)
+        time.sleep(0.3)
+        grab.capture_frame(out)
+        print(f"[before] Saved {out}")
+        return out
+    finally:
+        inp.close()
+        run_sb(playbook, "down", check=False)
+
 
 def cmd_up(playbook: dict) -> None:
     _, _, inp = setup_sandbox(playbook)
@@ -2302,7 +2573,13 @@ def _dump_agent_pages(root: Path, tids: dict[str, str], out_pages: Path) -> None
             )
 
 
-def cmd_record(playbook: dict, keep: bool = False, out_mp4: Path | None = None, no_tts: bool = False) -> None:
+def cmd_record(
+    playbook: dict,
+    keep: bool = False,
+    out_mp4: Path | None = None,
+    no_tts: bool = False,
+    recapture_before: bool = False,
+) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     frames_dir = OUT_DIR / "frames"
     if frames_dir.exists():
@@ -2329,16 +2606,29 @@ def cmd_record(playbook: dict, keep: bool = False, out_mp4: Path | None = None, 
 
     try:
         ocr = OcrClient()
+        before = playbook.get("before_frame")
+        if before and (recapture_before or not (REPO_ROOT / before["image"]).is_file()):
+            capture_before_frame(playbook, ocr)
         root, tids, inp = setup_sandbox(playbook)
         pointer_file = root / "pointer.json"
         recorder = ScreenRecorder(sb_display(root), width, height, fps, pointer_file, raw_video)
 
+        recorder.pause()
+        recorder.start()
+        recorder_started = True
+        prelude = playbook.get("prelude") or []
+        if prelude:
+            print("[record] Running prelude off camera...")
+            run_actions(prelude, playbook, root, tids, inp, ocr, recorder, frames_dir / "prelude.png", [True], state)
+
+        # Put the first overlay up before the first encoded frame, so the video opens on it.
         first_actions = playbook["segments"][0].get("actions", [])
         if first_actions and "card" in first_actions[0]:
             recorder.show_card(first_actions[0]["card"])
-
-        recorder.start()
-        recorder_started = True
+        elif first_actions and "wipe_from_image" in first_actions[0]:
+            spec = first_actions[0]["wipe_from_image"]
+            recorder.start_wipe(load_wipe_image(REPO_ROOT / spec["image"], width, height), 3600.0, 1.0)
+        recorder.resume()
         print(f"[record] Recording started ({width}x{height}@{fps}fps)...")
 
         for seg in playbook["segments"]:
@@ -2354,10 +2644,7 @@ def cmd_record(playbook: dict, keep: bool = False, out_mp4: Path | None = None, 
             recorder.reset_segment_speedup()
 
             try:
-                for act in seg.get("actions", []):
-                    execute_action(
-                        act, playbook, root, tids, inp, ocr, recorder, frame_out, captured, state
-                    )
+                run_actions(seg.get("actions", []), playbook, root, tids, inp, ocr, recorder, frame_out, captured, state)
 
                 verify_no_page_errors(root, tids)
                 if not captured[0]:
@@ -2518,6 +2805,11 @@ def main() -> None:
     ap.add_argument("--timings", default="", help="Timings JSON for remux (default: demo/out/timings.json)")
     ap.add_argument("--out", default="", help="Optional output MP4 path (default: demo/out/demo.mp4)")
     ap.add_argument("--no-tts", action="store_true", help="Use cached TTS only; leave uncached lines silent")
+    ap.add_argument(
+        "--recapture-before",
+        action="store_true",
+        help="Re-run the skill-less before_frame take even if its cached image exists",
+    )
     args = ap.parse_args()
 
     playbook = yaml.safe_load(Path(args.playbook).read_text(encoding="utf-8"))
@@ -2527,7 +2819,7 @@ def main() -> None:
         cmd_down(playbook)
     elif args.command == "record":
         out_mp4 = Path(args.out).resolve() if args.out else None
-        cmd_record(playbook, keep=args.keep, out_mp4=out_mp4, no_tts=args.no_tts)
+        cmd_record(playbook, keep=args.keep, out_mp4=out_mp4, no_tts=args.no_tts, recapture_before=args.recapture_before)
     elif args.command == "remux":
         in_mp4 = Path(args.in_mp4).resolve() if args.in_mp4 else None
         timings_path = Path(args.timings).resolve() if args.timings else None
