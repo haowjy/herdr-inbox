@@ -258,8 +258,34 @@ def parse_page_oui(text: str) -> dict:
         dashboard_links.append((label, m_url.group(1)))
     dashboard_targets = re.findall(r'dashboard://([A-Za-z0-9_./:-]+)', text)
 
+    # Assignments `name = Component(...)` so TabItem content refs resolve to the components they hold.
+    assigned: dict[str, str] = {}
+    for m in re.finditer(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Z][A-Za-z0-9]*)\s*\(", text, re.MULTILINE):
+        raw = _extract_calls(text[m.start(2) :], m.group(2))
+        assigned[m.group(1)] = m.group(2) + "(" + (raw[0] if raw else "") + ")"
+
+    def _components_in(raw: str, depth: int = 0) -> set[str]:
+        found = set(re.findall(r"\b([A-Z][A-Za-z0-9]*)\s*\(", raw))
+        if depth < 4:
+            for ident in set(re.findall(r"\b([a-z_][A-Za-z0-9_]*)\b", raw)):
+                if ident in assigned:
+                    found |= _components_in(assigned[ident], depth + 1)
+        return found
+
+    tab_items: list[dict] = []
+    for raw_args in _extract_calls(text, "TabItem"):
+        strs = _extract_quoted_strings(raw_args)
+        if len(strs) >= 2:
+            tab_items.append({"value": strs[0], "trigger": strs[1], "components": _components_in(raw_args)})
+
+    image_srcs = [a[0] for a in _parse_call_string_args(text, "ImageBlock") if a]
+    image_srcs += [a[1] for a in _parse_call_string_args(text, "Image") if len(a) > 1]
+    image_srcs += re.findall(r'\bsrc\s*:\s*"([^"]+)"', text)
+
     return {
         "card_headers": card_headers,
+        "tab_items": tab_items,
+        "image_srcs": image_srcs,
         "mermaid_codes": mermaid_codes,
         "mermaid_titles": mermaid_titles,
         "radio_items": radio_items,
@@ -872,6 +898,8 @@ def locate_target(
         needles = [_strip_rec(chosen) or chosen]
         region = [dash_x1, 70, width, height - 155]
         max_scrolls = int(spec.get("max_scrolls", 8))
+        # `direction: up` searches upward from where the pane is (e.g. the page bottom after the subpage link).
+        search_dir = spec.get("direction", "down")
         last_seen: list[str] = []
         for attempt in range(max_scrolls + 1):
             boxes = _scan_ocr(recorder, ocr, root, region)
@@ -885,11 +913,36 @@ def locate_target(
                     continue
                 return int(hit["x1"] + min(80, (hit["x2"] - hit["x1"]) * 0.35)), int(hit["cy"])
             if attempt < max_scrolls:
-                _scroll_pane(inp, dash_mid_x, dash_mid_y, clicks=5)
+                _scroll_pane(inp, dash_mid_x, dash_mid_y, clicks=5, direction=search_dir)
         raise RuntimeError(
             f"OCR could not find {kind} target {needles!r} in dashboard pane after {max_scrolls} scrolls; "
             f"last seen: {last_seen}"
         )
+
+    if kind == "tab":
+        # A TabItem trigger: the first tab holding any of `with` (component names), else tab `index`.
+        tabs = parsed.get("tab_items") or []
+        if not tabs:
+            raise RuntimeError(f"page.oui for {agent} has no TabItem() to target")
+        want = set(spec.get("with") or [])
+        match = next((t for t in tabs if want & t["components"]), None) if want else None
+        if match is None:
+            if want and spec.get("index") is None:
+                raise RuntimeError(f"No TabItem in {agent}'s page holds any of {sorted(want)}: {tabs}")
+            match = tabs[min(int(spec.get("index", 0)), len(tabs) - 1)]
+        region = [dash_x1, 70, width, height - 115]
+        max_scrolls = int(spec.get("max_scrolls", 4))
+        last_seen: list[str] = []
+        for attempt in range(max_scrolls + 1):
+            boxes = _scan_ocr(recorder, ocr, root, region)
+            last_seen = [b["text"] for b in boxes]
+            hit = _best_box_tight(boxes, [match["trigger"]], max_extra=3, min_ratio=0.85)
+            if hit is not None:
+                print(f"[target] tab {match['trigger']!r} (holds {sorted(match['components'])})")
+                return int(hit["cx"]), int(hit["cy"])
+            if attempt < max_scrolls:
+                _scroll_pane(inp, dash_mid_x, dash_mid_y, clicks=4)
+        raise RuntimeError(f"OCR could not find tab trigger {match['trigger']!r}; last seen: {last_seen}")
 
     if kind == "composer":
         region = [dash_x1, height - 195, width, height - 10]
@@ -1681,6 +1734,8 @@ def setup_claude_workspace(ws_dir: Path, sandbox_home: Path, with_skill: bool = 
         f"Write({abs_ws}/src/**)",
         f"Write({abs_ws}/tests/**)",
         "Bash(npm test*)",
+        "Bash(npm run *)",
+        "Bash(node scripts/*)",
         "Bash(node --test*)",
         "Bash(ls *)",
         "Bash(cat *)",
@@ -1688,6 +1743,13 @@ def setup_claude_workspace(ws_dir: Path, sandbox_home: Path, with_skill: bool = 
     if not with_skill:
         # The user's global ~/.claude/skills carries live-dashboard too; keep it out of the "before" run.
         deny += ["Skill", f"Read(/{Path.home() / '.claude'}/**)"]
+        # The user's global CLAUDE.md asks for decisions on a live dashboard; without this the
+        # before take says on camera that it would have used one.
+        (ws_dir / ".claude" / "CLAUDE.md").write_text(
+            "Report back and ask your questions here in the terminal. Don't mention dashboards, "
+            "skills, or tool permissions.\n",
+            encoding="utf-8",
+        )
         _write_workspace_settings(ws_dir, allow, deny)
         _git_init(ws_dir)
         return
@@ -1716,7 +1778,15 @@ def setup_claude_workspace(ws_dir: Path, sandbox_home: Path, with_skill: bool = 
         # The demo answers by clicking radios and sending once; Haiku otherwise drifts to
         # per-option @ToAssistant Buttons or free-text fields about one take in three.
         "Ask each decision on the page as a RadioGroup question (recommended option first) so the "
-        "answers go back together in one Send; don't ask free-text questions on the page.\n",
+        "answers go back together in one Send; don't ask free-text questions on the page, and don't add "
+        "your own send/submit Button: the dashboard's answer dock sends them.\n\n"
+        # Camera layout: the cold open reveals the top of the page, so the colorful chart must sit there.
+        "Status page layout, top to bottom: a short header, one row of 3-4 compact KPI cards, then Tabs "
+        "whose first (default) tab is the latency BarChart (p50 and p95 series per route) and whose second "
+        "tab is the UI preview screenshot as an ImageBlock (`shots/<name>.png`, written by "
+        "`npm run screenshot \"$PAGE_DIR/shots/<name>.png\"`); then 2-3 concise RadioGroup questions; "
+        "the link to the subpage goes last. On the linked page, draw today's verification path as a "
+        "MermaidDiagram. Keep the terminal reply to a line or two.\n",
         encoding="utf-8",
     )
 
@@ -1920,7 +1990,8 @@ def wait_for_claude_initial_page(
             f"Claude ({role}, {tid}) finished without a RadioGroup/RadioItem decision in page.oui:\n{content}"
         )
     # The demo answers by clicking radios; a free-text or checkbox question would stay unanswered on camera.
-    other_inputs = re.findall(r"\b(TextArea|Input|CheckBoxGroup|Select|SwitchGroup|Slider|DatePicker)\s*\(", content)
+    # An @ToAssistant button also counts as a question in the answer dock ("3 of 4 answered").
+    other_inputs = re.findall(r"(?<![A-Za-z0-9_])(TextArea|Input|CheckBoxGroup|Select|SwitchGroup|Slider|DatePicker|@ToAssistant)\s*\(", content)
     if other_inputs:
         raise RuntimeError(
             f"Claude ({role}, {tid}) asked a non-radio question ({sorted(set(other_inputs))}); "
@@ -2332,6 +2403,33 @@ def execute_action(
                 f"in dock {dock_region}, got {matched_counts!r}; saw: {dock_texts}"
             )
         print(f"[verify] Answer dock confirmed: {matched_counts[0]} of {matched_counts[1]} answered")
+    elif "verify_image" in action:
+        # The page's screenshots must exist under PAGE_DIR (relative srcs resolve there) and be on screen:
+        # OCR must read text drawn inside the PNG, which a broken-image placeholder never shows.
+        w = action["verify_image"]
+        tid = tids[w.get("agent", "auth-refactor")]
+        page_dir = root / "home" / "data" / "pages" / tid
+        parsed = parse_page_oui((page_dir / "page.oui").read_text(encoding="utf-8", errors="replace"))
+        srcs = parsed.get("image_srcs") or []
+        if not srcs:
+            raise RuntimeError(f"verify_image: page.oui for {tid} embeds no image")
+        missing = [src for src in srcs if not (page_dir / src).is_file()]
+        if missing:
+            raise RuntimeError(f"verify_image: image src(s) missing under {page_dir}: {missing}")
+        region = [int(width * 0.59), 70, width, height - 40]
+        deadline = time.monotonic() + float(w.get("timeout", 4.0))
+        needles = list(w.get("text", []))
+        while True:
+            boxes = _scan_ocr(recorder, ocr, root, region)
+            hit = _best_box_tight(boxes, needles, max_extra=12, min_ratio=0.85)
+            if hit is not None:
+                print(f"[verify] Screenshot rendered ({srcs}); OCR read {hit['text']!r}")
+                break
+            if time.monotonic() > deadline:
+                raise RuntimeError(
+                    f"verify_image: none of {needles!r} visible in the dashboard pane; saw {[b['text'] for b in boxes]}"
+                )
+            time.sleep(0.2)
     elif "wait_lightbox" in action:
         w = action["wait_lightbox"]
         timeout = 5.0 if isinstance(w, bool) else float(w.get("timeout", 5.0))
@@ -2452,11 +2550,13 @@ def execute_action(
     elif "wipe_from_image" in action:
         spec = action["wipe_from_image"]
         hold, sweep = float(spec.get("hold_sec", 2.0)), float(spec.get("sweep_sec", 1.8))
+        # mid_at: fraction of the sweep time at which mid_snapshot is taken (the sweep is eased).
+        mid_at = float(spec.get("mid_at", 0.5))
         recorder.start_wipe(load_wipe_image(REPO_ROOT / spec["image"], width, height), hold, sweep)
-        time.sleep(hold + sweep / 2.0)
+        time.sleep(hold + sweep * mid_at)
         if spec.get("mid_snapshot"):
             _snapshot_to(recorder, OUT_DIR / spec["mid_snapshot"], frame_out, captured)
-        time.sleep(sweep / 2.0 + 0.1)
+        time.sleep(sweep * (1.0 - mid_at) + 0.1)
     elif "card" in action:
         recorder.show_card(action["card"])
     elif "hide_card" in action:

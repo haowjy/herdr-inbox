@@ -5,6 +5,7 @@ import { verifySession } from "../src/auth/verify.js";
 import { LegacyPgSessionStore } from "../src/session/legacy-pg.js";
 import { RedisSessionStore } from "../src/session/redis.js";
 import { createSessionStore } from "../src/session/store.js";
+import { checkoutBanner } from "../src/status/banner.js";
 
 const future = () => Date.now() + 60_000;
 
@@ -49,4 +50,14 @@ test("LegacyPgSessionStore enforces readOnly mode on writes", async () => {
     () => pg.set("tok_x", { userId: "usr_1", expiresAt: future() }),
     /read-only/,
   );
+});
+
+test("checkoutBanner warns when checkout p95 is over budget", () => {
+  const routes = [{ route: "/checkout", p50: 300, p95: 412 }];
+  assert.deepEqual(checkoutBanner({ backend: "postgres", routes }), {
+    tone: "warning",
+    title: "Slow session auth",
+    detail: "Legacy Postgres · 412ms p95",
+  });
+  assert.equal(checkoutBanner({ backend: "redis", routes: [{ route: "/checkout", p50: 18, p95: 22 }] }).tone, "ok");
 });

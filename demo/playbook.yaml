@@ -23,15 +23,19 @@ spaces:
       - role: auth-refactor
         tab: auth-refactor
         mode: claude
-        model: haiku
+        # Sonnet reads the chart and data references on demand and lays out Tabs reliably.
+        model: sonnet
         prompt: >-
-          Move session verification from legacy Postgres to Redis. Use
-          /live-dashboard to keep me posted, put what you found and how
-          verification works today on a linked page so the status page stays
-          focused, and ask me what you need before you change any code.
+          Move session verification from legacy Postgres to Redis and fix the
+          slow checkout status banner. Run the tests, benchmark, and preview
+          screenshot script. Use /live-dashboard to keep me posted with charts
+          and preview screenshots organized behind tabs so the status page
+          stays focused, put how verification works today on a linked page,
+          and ask me what you need before you change any code.
         before_prompt: >-
-          Move session verification from legacy Postgres to Redis. Summarize
-          what you found, compare the cutover options in a table, and ask me
+          Move session verification from legacy Postgres to Redis and fix the
+          slow checkout status banner. Run the tests, benchmark, and preview
+          screenshot script, summarize what you found in a table, and ask me
           what you need before you change any code.
   - name: platform-ops
     agents:
@@ -56,13 +60,13 @@ focus_space: api-service
 before_frame:
   agent: auth-refactor
   image: demo/cache/before-without-skill.png
-  timeout: 240
+  timeout: 300
 
 # Runs after `up`, before the first frame is encoded: the camera opens on the
 # finished first turn, its page already split open beside the terminal.
 prelude:
   - send_prompt: auth-refactor
-  - wait_initial_page: { agent: auth-refactor, timeout: 180 }
+  - wait_initial_page: { agent: auth-refactor, timeout: 300 }
   - click_target: { kind: sidebar_card, agent: auth-refactor }
   - wait: 1.0
   - wait_no_toast: { timeout: 12 }
@@ -80,17 +84,37 @@ prelude:
 segments:
   - id: 00-wipe
     title: Before / After Wipe
-    narration: "If you use Herder to run terminal agents, they normally reply in text. Add Open UI Dashboard, and the terminal stays brief with a live page beside it."
-    # Sized for the voiced line (~150 chars at 12-17 chars/s) plus post_pad, so remux fits it.
+    # Sentence 1 plays over the held Before frame, the `<|>` bar sweeps over "With Open UI
+    # Dashboard in Herder", and the rest lands on the revealed page.
+    narration: "Terminal agents scroll state, tables, and questions out of sight. With Open UI Dashboard in Herder, each agent keeps a focused live page right beside it."
+    # Sized for the voiced line (~153 chars at 12-17 chars/s) plus post_pad, so remux fits it.
     min_duration: 12.0
     actions:
       - wipe_from_image:
           image: demo/cache/before-without-skill.png
-          hold_sec: 2.1
+          hold_sec: 4.0
           sweep_sec: 1.8
+          # Snapshot when the bar is ~80% across, splitting the chart between Before and After.
+          mid_at: 0.62
           mid_snapshot: frames/wipe-mid.png
       - wait: 0.3
       - snapshot: "status-page.png"
+
+  - id: 02-tabs
+    title: Tabs Hide the Screenshot
+    narration: "Tabs tuck screenshots and extra detail behind a click, keeping the status page clean."
+    # 85 chars at this voice's ~15-16 chars/s plus post_pad, so remux fits it once voiced.
+    min_duration: 6.4
+    actions:
+      - wait: 0.4
+      - click_target: { kind: tab, agent: auth-refactor, with: [ImageBlock, Image, ImageGallery] }
+      - verify_image:
+          agent: auth-refactor
+          # Text drawn inside the fixture's preview PNG (demo/fixtures/api-service/scripts/render-preview.py).
+          text: ["Acme Shop Checkout", "Slow session auth", "Session auth healthy", "Legacy Postgres"]
+      - move: [1290, 860]
+      - wait: 2.6
+      - snapshot: "tab-screenshot.png"
 
   - id: 03-subpage-popout
     title: Sub-Dashboard Popout
@@ -113,8 +137,8 @@ segments:
       - close_lightbox: { timeout: 4 }
       - click_target: { kind: popout_close, agent: auth-refactor }
       - wait: 0.15
-      - scroll: { x: 1220, y: 450, clicks: 18, direction: up, interval: 0.012 }
-      - move_target: { kind: decision, agent: auth-refactor }
+      # The pane is still at the page bottom (03 jumped there for the link); the questions sit just above it.
+      - move_target: { kind: decision, agent: auth-refactor, direction: up }
       - wait: 0.3
       - snapshot: true
 
@@ -161,12 +185,17 @@ segments:
 
   - id: 07-live-update
     title: Live Update & Test Evidence
-    narration: "The page updates live: the questions disappear and the passing tests appear."
-    min_duration: 6.0
+    narration: "The page updates live: the questions clear, latency drops on the chart, and the passing tests appear."
+    min_duration: 7.5
     actions:
-      - wait: 0.6
-      - scroll: { x: 1220, y: 500, clicks: 8, direction: down }
-      - wait: 0.6
+      - scroll: { x: 1220, y: 450, clicks: 18, direction: up, interval: 0.012 }
+      - wait: 0.3
+      # 02-tabs left the screenshot tab open; bring the latency chart back.
+      - click_target: { kind: tab, agent: auth-refactor, with: [BarChart, HorizontalBarChart, LineChart] }
+      - move: [1290, 860]
+      # Hold the top: header, KPI cards (tests, checkout p95 "was ...") and the chart say it all, and a
+      # scroll here would leave the cursor hovering a chart tooltip.
+      - wait: 2.2
       - snapshot: true
 
   - id: 075-numbers
