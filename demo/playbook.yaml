@@ -198,17 +198,17 @@ segments:
 
   - id: 075-numbers
     title: Token Savings
-    narration: "I bundled it as a skill for any agent to be able to run. Extra docs load on demand — six thousand tokens here, thirty-one thousand for HTML."
-    # Voiced 9.64 s plus margin.
-    min_duration: 10.2
+    narration: "I bundled it as a skill so you can use it with the Herder mod, or even without it. And it takes about a fifth of the tokens raw HTML does."
+    # Voiced 8.20 s plus margin.
+    min_duration: 8.8
     actions:
       - hide_cursor: true
       - card:
           title: "5x fewer tokens than raw HTML"
           subtitle: "6,183 vs 31,217 output tokens  ·  55 s vs 4 min 10 s  ·  one 2-turn test, Claude Opus"
           callout:
-            label: "Progressively loaded skill"
-            steps: ["SKILL.md", "core PROMPT.md", "6 component refs, loaded only on demand"]
+            label: "Bundled as a skill"
+            steps: ["Works with the Herdr mod, or standalone in your browser"]
       - wait: 1.0
       - snapshot: true
 
