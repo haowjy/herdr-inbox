@@ -207,8 +207,8 @@ const prog = generateProgressivePrompt(ui, [...allComponents, customComp], {
   groups: componentGroups,
 });
 assert.equal(prog.stats.totalComponents, 84);
-assert.equal(prog.stats.coreCount, 31);
-assert.equal(prog.stats.referenceCount, 53);
+assert.equal(prog.stats.coreCount, 39);
+assert.equal(prog.stats.referenceCount, 45);
 assert.ok(prog.references.some((r) => r.file === "custom.md" && r.components.includes("CustomBadge")));
 assert.ok(!prog.references.some((r) => r.markdown.includes("## Syntax Rules")), "Reference files should not repeat Syntax Rules");
 assert.ok(!prog.references.some((r) => r.markdown.includes("## Hoisting & Streaming")), "Reference files should not repeat Hoisting & Streaming");
