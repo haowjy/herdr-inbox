@@ -84,9 +84,9 @@ prelude:
 segments:
   - id: 00-wipe
     title: Before / After Wipe
-    # Sentence 1 plays over the held Before frame, the `<|>` bar sweeps over "With Open UI
-    # Dashboard in Herder", and the rest lands on the revealed page.
-    narration: "Terminal agents scroll state, tables, and questions out of sight. With Open UI Dashboard in Herder, each agent keeps a focused live page right beside it."
+    # Sentence 1 plays over the held Before frame, the `<|>` bar sweeps right as it ends into
+    # "Open UI Dashboard", and the rest lands on the revealed page.
+    narration: "You run a coding agent in Herder, and everything it prints just scrolls past. Open UI Dashboard gives that agent a live page right next to the terminal."
     # Sized for the voiced line (~153 chars at 12-17 chars/s) plus post_pad, so remux fits it.
     min_duration: 12.0
     actions:
@@ -102,7 +102,7 @@ segments:
 
   - id: 02-tabs
     title: Tabs Hide the Screenshot
-    narration: "Tabs tuck screenshots and extra detail behind a click, keeping the status page clean."
+    narration: "Click a tab to check the UI screenshot. Everything else stays out of the way."
     # 85 chars at this voice's ~15-16 chars/s plus post_pad, so remux fits it once voiced.
     min_duration: 6.4
     actions:
@@ -185,7 +185,7 @@ segments:
 
   - id: 07-live-update
     title: Live Update & Test Evidence
-    narration: "The page updates live: the questions clear, latency drops on the chart, and the passing tests appear."
+    narration: "Then the page updates on its own. The questions disappear, the bars drop, and the tests pass."
     min_duration: 7.5
     actions:
       - scroll: { x: 1220, y: 450, clicks: 18, direction: up, interval: 0.012 }
@@ -200,7 +200,7 @@ segments:
 
   - id: 075-numbers
     title: Token Savings
-    narration: "As a progressively loaded skill, it loads extra component docs only on demand: six thousand tokens versus thirty-one thousand for raw HTML."
+    narration: "It's a skill that loads extra component docs only when needed. In one test that took six thousand tokens. Raw HTML took thirty-one thousand."
     # Sized for the voiced line (~139 chars) plus post_pad, so remux fits it.
     min_duration: 10.5
     actions:
