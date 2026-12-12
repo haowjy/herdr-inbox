@@ -26,11 +26,17 @@ StepsItem(title: string, details: string) — One numbered step inside Steps: ti
 TagBlock(tags: string[], size?: "sm" | "md" | "lg") — Row of string tags. tags: string[]. size: "sm"|"md"|"lg".
 Table(columns: Col[]) — Data table built from Col definitions. Works with static arrays or plucked Query fields (e.g. q.files.file).
 Col(label: string, data: any, type?: "string" | "number" | "action") — Column definition for Table: label, data (array of values or components), optional type.
+CodeBlock(language: string, codeString: string) — Monospace code block with language label.
 MermaidDiagram(code: string, title?: string) — Use only Mermaid flowcharts, sequence diagrams, state diagrams, class diagrams, or ER diagrams. Put the diagram header on its own line, using \n for newlines. Aim for fewer than 40 nodes.
 Separator(orientation?: "horizontal" | "vertical", decorative?: boolean) — Visual divider line. orientation: "horizontal" (default) | "vertical".
+Series(category: string, values: number[]) — One named numeric series for BarChart, LineChart, or other multi-series charts: category, values (number[]).
+BarChart(labels: string[], series: Series[], variant?: "grouped" | "stacked", xLabel?: string, yLabel?: string, height?: number) — Bar chart comparing values across categories with one or more Series.
+LineChart(labels: string[], series: Series[], variant?: "linear" | "natural" | "step", xLabel?: string, yLabel?: string, height?: number) — Trend chart over ordered categories/time with one or more Series.
 TextCallout(variant?: "neutral" | "info" | "warning" | "success" | "danger", title?: string, description?: string) — Compact inline callout. variant: "neutral"|"info"|"warning"|"success"|"danger".
 Tabs(items: TabItem[]) — Tabbed sections for organizing dense dashboards without long scrolling.
 TabItem(value: string, trigger: string, content: any[]) — One tab inside Tabs: value (unique id), trigger (tab label), content (Component[]).
+Accordion(items: AccordionItem[]) — Expandable/collapsible sections for background context and details on demand.
+AccordionItem(value: string, trigger: string, content: any[]) — Collapsible section inside Accordion: value (unique id), trigger (title), content (Component[]).
 SwitchGroup(name: string, items: SwitchItem[], variant?: "clear" | "card" | "sunk", value?: Record<string, boolean>) — Group of boolean toggle switches inside a Form.
 SwitchItem(label?: string, description?: string, name: string, defaultChecked?: boolean) — Individual toggle switch inside SwitchGroup: label, description, name, optional defaultChecked.
 Buttons(buttons: Button[], direction?: "row" | "column") — Group of alternative Button choices (counts as one control). direction: "row" (default) | "column".
@@ -42,6 +48,8 @@ RadioItem(label: string, description: string, value: string) — One radio optio
 TextArea(name: string, placeholder?: string, rows?: number, rules?: any, value?: string) — Multi-line text area inside a FormControl.
 InlineHeader(heading: string, description?: string) — Compact section heading with an optional one-line description, for use inside cards.
 Icon(name: string, category?: string) — Lucide icon by kebab-case name (e.g. 'circle-check', 'rocket'). Optional category for topical fallback.
+ImageBlock(src: string, alt?: string) — Standalone image block with caption/alt fallback; src is a URL, an absolute path, or a path relative to the page folder (shots/x.png).
+ImageGallery(images: {src: string, alt?: string, details?: string}[]) — Responsive grid gallery of images ({ src, alt?, details? }).
 IconText(icon: any, iconVariant?: "neutral" | "info" | "success" | "warning" | "danger" | "inverted" | "filled" | "soft", iconSize?: "xs" | "s" | "m" | "l" | "xl" | "sm" | "md" | "lg", title: string, subtitle?: string, bold?: boolean, layout?: "horizontal" | "vertical") — Icon badge with title and optional subtitle.
 MetricIndicatorInline(value: string, subtext?: string, trend?: {direction: "up" | "down", value: number}) — Headline metric value with optional +/- trend and subtext on one line.
 OverviewCardItem(id?: string, top: any, bottom?: any) — KPI overview card: top (IconText|ImageText|Text) and optional bottom MetricIndicatorInline.
@@ -95,8 +103,8 @@ Before finishing, walk your output and verify:
 | Reference file | When to read |
 |---|---|
 | `reference/forms.md` | Read when you need multi-select checkboxes, dropdown selects, visual option cards, filter chips, numeric sliders, date pickers, short text inputs, or icon buttons (13 components) |
-| `reference/data.md` | Read when you need inline-editable tables, key-value entity lists, structured lists, styled tags, images/galleries, or syntax-highlighted code blocks (9 components) |
+| `reference/data.md` | Read when you need inline-editable tables, key-value entity lists, structured lists, styled tags, or inline images (6 components) |
 | `reference/cards.md` | Read when you need comparison/feature card grids, strikethrough before/after metrics, or image-header cards (13 components) |
-| `reference/charts.md` | Read when comparing numbers visually: bar/stacked/horizontal bars, line/area trends, pie/donut shares, radar, radial progress, or X/Y scatter plots (13 components) |
-| `reference/layout.md` | Read when tucking dense detail into collapsible accordions, swipeable carousels, or confirmation modals (4 components) |
+| `reference/charts.md` | Read when you need specialized charts beyond BarChart/LineChart: stacked/horizontal bars, area trends, pie/donut shares, radar, radial progress, or X/Y scatter plots (10 components) |
+| `reference/layout.md` | Read when you need swipeable carousels or confirmation modals (2 components) |
 | `reference/live-tools.md` | Read when the page should auto-refresh live data via Query(...): git_status, git_diff_stat, agents, command (your own command) |

@@ -202,7 +202,7 @@ export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []
       category: z.string(),
       values: z.array(z.number()),
     }),
-    description: "One named numeric series for BarChart or HorizontalBarChart: category, values (number[]).",
+    description: "One named numeric series for BarChart, LineChart, or other multi-series charts: category, values (number[]).",
   });
 
   const BarChart = defineComponent({
@@ -576,7 +576,7 @@ export function createOpenUIHerdrLibrary(ui, config = null, extraComponents = []
       src: z.string(),
       alt: z.string().optional(),
     }),
-    description: "Standalone image block with caption/alt fallback; src as in Image.",
+    description: "Standalone image block with caption/alt fallback; src is a URL, an absolute path, or a path relative to the page folder (shots/x.png).",
   });
 
   const ImageGallery = defineComponent({
@@ -1116,10 +1116,15 @@ export const DEFAULT_CORE_COMPONENTS = [
   "InlineHeader",
   "Tabs",
   "TabItem",
+  "Accordion",
+  "AccordionItem",
   "Separator",
   "TextContent",
   "MarkDownRenderer",
+  "CodeBlock",
   "MermaidDiagram",
+  "ImageBlock",
+  "ImageGallery",
   "Callout",
   "TextCallout",
   "TagBlock",
@@ -1132,6 +1137,9 @@ export const DEFAULT_CORE_COMPONENTS = [
   "OverviewCardItem",
   "Table",
   "Col",
+  "BarChart",
+  "LineChart",
+  "Series",
   "Buttons",
   "Button",
   "Form",
@@ -1174,7 +1182,7 @@ export const COMPONENT_GROUPS = [
   {
     name: "Data",
     summary:
-      "Read when you need inline-editable tables, key-value entity lists, structured lists, styled tags, images/galleries, or syntax-highlighted code blocks",
+      "Read when you need inline-editable tables, key-value entity lists, structured lists, styled tags, or inline images",
     components: [
       "EditableTable",
       "EntityList",
@@ -1219,7 +1227,7 @@ export const COMPONENT_GROUPS = [
   {
     name: "Charts",
     summary:
-      "Read when comparing numbers visually: bar/stacked/horizontal bars, line/area trends, pie/donut shares, radar, radial progress, or X/Y scatter plots",
+      "Read when you need specialized charts beyond BarChart/LineChart: stacked/horizontal bars, area trends, pie/donut shares, radar, radial progress, or X/Y scatter plots",
     components: [
       "SingleStackedBarChart",
       "BarChart",
@@ -1239,7 +1247,7 @@ export const COMPONENT_GROUPS = [
   {
     name: "Layout",
     summary:
-      "Read when tucking dense detail into collapsible accordions, swipeable carousels, or confirmation modals",
+      "Read when you need swipeable carousels or confirmation modals",
     components: [
       "InlineHeader",
       "Tabs",
