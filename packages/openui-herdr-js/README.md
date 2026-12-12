@@ -4,7 +4,7 @@ Native GPUI renderer and component library for [OpenUI Lang](https://openui.com)
 
 ## What it provides
 
-- `library.js` — the 82 OpenUI component schemas from `@openuidev/react-ui`'s `openuiLibrary` plus `MermaidDiagram` built with `@openuidev/lang-core`, plus `DEFAULT_CORE_COMPONENTS` (31 dashboard-core component names) and `COMPONENT_GROUPS` (5 default category groups for prompt splitting).
+- `library.js` — the 82 OpenUI component schemas from `@openuidev/react-ui`'s `openuiLibrary` plus `MermaidDiagram` built with `@openuidev/lang-core`, plus `DEFAULT_CORE_COMPONENTS` (39 dashboard-core component names) and `COMPONENT_GROUPS` (5 default category groups for prompt splitting).
 - `renderer.js` + `render-{shared,layout,content,cards,charts,forms}.js` — pure GPUI renderer (`gpui-kit` + `gpui-base`) with no app-specific coupling. State, form edits, and actions pass through a plain `callbacks` object.
 - `actions.js` — pure button-action parser (`extractButtonAction`, no GPUI or Herdr imports).
 - `ui-tokens.js` — Herdr typography (`TYPE`, `COMPACT_TYPE`) and radius (`RADIUS`) scale.

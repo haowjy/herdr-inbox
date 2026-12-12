@@ -6,10 +6,15 @@
     "InlineHeader",
     "Tabs",
     "TabItem",
+    "Accordion",
+    "AccordionItem",
     "Separator",
     "TextContent",
     "MarkDownRenderer",
+    "CodeBlock",
     "MermaidDiagram",
+    "ImageBlock",
+    "ImageGallery",
     "Callout",
     "TextCallout",
     "TagBlock",
@@ -22,6 +27,9 @@
     "OverviewCardItem",
     "Table",
     "Col",
+    "BarChart",
+    "LineChart",
+    "Series",
     "Buttons",
     "Button",
     "Form",
@@ -54,17 +62,14 @@
     },
     {
       "name": "Data",
-      "summary": "Read when you need inline-editable tables, key-value entity lists, structured lists, styled tags, images/galleries, or syntax-highlighted code blocks",
+      "summary": "Read when you need inline-editable tables, key-value entity lists, structured lists, styled tags, or inline images",
       "components": [
         "EditableTable",
         "EntityList",
         "ListBlock",
         "ListItem",
         "Tag",
-        "Image",
-        "ImageBlock",
-        "ImageGallery",
-        "CodeBlock"
+        "Image"
       ]
     },
     {
@@ -88,17 +93,14 @@
     },
     {
       "name": "Charts",
-      "summary": "Read when comparing numbers visually: bar/stacked/horizontal bars, line/area trends, pie/donut shares, radar, radial progress, or X/Y scatter plots",
+      "summary": "Read when you need specialized charts beyond BarChart/LineChart: stacked/horizontal bars, area trends, pie/donut shares, radar, radial progress, or X/Y scatter plots",
       "components": [
         "SingleStackedBarChart",
-        "BarChart",
         "HorizontalBarChart",
-        "LineChart",
         "AreaChart",
         "RadarChart",
         "PieChart",
         "RadialChart",
-        "Series",
         "Slice",
         "Point",
         "ScatterSeries",
@@ -107,10 +109,8 @@
     },
     {
       "name": "Layout",
-      "summary": "Read when tucking dense detail into collapsible accordions, swipeable carousels, or confirmation modals",
+      "summary": "Read when you need swipeable carousels or confirmation modals",
       "components": [
-        "Accordion",
-        "AccordionItem",
         "Carousel",
         "Modal"
       ]
